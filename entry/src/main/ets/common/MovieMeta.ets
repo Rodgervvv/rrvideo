@@ -1,0 +1,98 @@
+// 影片元数据启发式：源方分类/角标数据不可靠时的轻量识别（分类纠偏、进度标注共用）
+export class MovieMeta {
+  private static readonly SERIES_REMARK_RE: RegExp = /已完结|完结|更新至|连载|第\s*\d+\s*[集话話期]|共\s*\d+\s*集|\d+\s*集全/;
+
+  // 剧集特征角标（完结/更新至第X集/第X期/共X集）；电影角标通常是 HD/TC/中字 等画质标记
+  /**
+   * 解析源站时间串（"2026-10-16 18:52:02" 或 "2026-09-11"）为毫秒时间戳；无法解析返回 0。
+   * 用 Date.UTC 构造，只用于"谁更新得更近"的相对比较，不受设备时区影响。
+   */
+  static timeMs(s: string): number {
+    const t = s.trim();
+    if (t.length < 10) {
+      return 0;
+    }
+    const d = t.substring(0, 10).split('-');
+    if (d.length !== 3) {
+      return 0;
+    }
+    const y = Number(d[0]);
+    const mo = Number(d[1]);
+    const da = Number(d[2]);
+    if (!Number.isFinite(y) || !Number.isFinite(mo) || !Number.isFinite(da) || y < 1970 || mo < 1 || da < 1) {
+      return 0;
+    }
+    let hh = 0;
+    let mi = 0;
+    let ss = 0;
+    if (t.length >= 19) {
+      const hp = t.substring(11, 19).split(':');
+      if (hp.length === 3) {
+        hh = Number(hp[0]) || 0;
+        mi = Number(hp[1]) || 0;
+        ss = Number(hp[2]) || 0;
+      }
+    }
+    return Date.UTC(y, mo - 1, da, hh, mi, ss);
+  }
+
+  static isSeriesRemark(remark: string): boolean {
+    return MovieMeta.SERIES_REMARK_RE.test(remark);
+  }
+
+  // 电影类目判定：含"电影/片"，且不含剧集类字样（连续剧/综艺/动漫/纪录/短剧等）
+  static isMovieCategory(name: string): boolean {
+    return name.length > 0 && !/连续|综艺|动漫|纪录|短剧|剧/.test(name) && /电影|片/.test(name);
+  }
+
+  // 简介是否中文：含假名（日文）→ 非中文；中日韩字符占比 < 30% → 非中文
+  static isChineseText(text: string): boolean {
+    if (text.trim().length === 0) {
+      return true; // 空文本交给"缺失"逻辑处理
+    }
+    let cjk = 0;
+    let kana = 0;
+    let letters = 0;
+    for (let i = 0; i < text.length; i++) {
+      const c = text.charCodeAt(i);
+      if ((c >= 0x4E00 && c <= 0x9FFF) || (c >= 0x3400 && c <= 0x4DBF)) {
+        cjk++;
+        letters++;
+      } else if ((c >= 0x3040 && c <= 0x30FF) || (c >= 0x31F0 && c <= 0x31FF)) {
+        kana++;
+        letters++;
+      } else if ((c >= 0x41 && c <= 0x5A) || (c >= 0x61 && c <= 0x7A)
+        || (c >= 0xAC00 && c <= 0xD7AF) || (c >= 0x30 && c <= 0x39)) {
+        letters++;
+      }
+    }
+    if (kana > 0 && kana * 4 >= letters) {
+      return false; // 假名占比可观 → 日文，视为非中文
+    }
+    return letters === 0 || cjk * 10 >= letters * 3;
+  }
+
+  // 翻译源语言推断（mymemory langpair 用）
+  static langOf(text: string): string {
+    let kana = 0;
+    let hangul = 0;
+    let latin = 0;
+    for (let i = 0; i < text.length && i < 600; i++) {
+      const c = text.charCodeAt(i);
+      if ((c >= 0x3040 && c <= 0x30FF) || (c >= 0x31F0 && c <= 0x31FF)) {
+        kana++;
+      } else if (c >= 0xAC00 && c <= 0xD7AF) {
+        hangul++;
+      } else if ((c >= 0x41 && c <= 0x5A) || (c >= 0x61 && c <= 0x7A)) {
+        latin++;
+      }
+    }
+    if (kana > 0) {
+      return 'ja';
+    }
+    if (hangul > 0) {
+      return 'ko';
+    }
+    return 'en';
+  }
+}

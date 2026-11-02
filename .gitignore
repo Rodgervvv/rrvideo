@@ -1,0 +1,32 @@
+# RR影视 版本控制忽略规则（2026-10-16 工程整理新增）
+# 目的：只把「源码 + 文档 + 配置」纳入版本管理，构建产物/IDE/凭据一律不入库。
+
+# ---- 构建产物与增量缓存（可再生；交接或打包时用 scripts/clean.sh deep）----
+/entry/build/
+/entry/.cxx/
+/.hvigor/
+/oh_modules/
+/node_modules/
+/build/
+*.hap
+*.app
+*.abc
+
+# ---- IDE 与 macOS ----
+/.idea/
+*.iml
+.DS_Store
+**/.DS_Store
+
+# ---- 签名与本地凭据（绝不入库；本机材料在 ~/.ohos/config/）----
+*.p12
+*.cer
+*.p7b
+
+# ---- Agent/工具本地状态（`.workbuddy/memory/` 是交接用的长期记忆，保留纳入）----
+/.zcode/
+/.workbuddy-ai/
+
+# ---- 合规红线资产（绝不携带/公开：原始 101 源与净化快照，已移出工程）----
+/R18.json
+/yw_clean.json

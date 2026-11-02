@@ -1,0 +1,6 @@
+{
+  "name": "libjspider.so",
+  "types": "./index.d.ts",
+  "version": "1.0.0",
+  "description": "QuickJS spider runtime for TVBox HarmonyOS"
+}

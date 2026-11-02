@@ -1,0 +1,7 @@
+{
+  "string": [
+    { "name": "module_desc", "value": "RR影视 HarmonyOS entry module" },
+    { "name": "ability_desc", "value": "RR影视 main ability" },
+    { "name": "ability_label", "value": "RR影视" }
+  ]
+}

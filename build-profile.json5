@@ -1,0 +1,61 @@
+{
+  "app": {
+    // 2026-11-02 改名 RR影视：bundleName 已改为 com.rodger.rrvideo，原调试证书的 p7b 里
+    // bundle-name 仍是 com.scovis.tvbox，签名必然报 00303074 不匹配 → 暂不在此硬编码签名材料。
+    // 本机签名请用 DevEco：File > Project Structure > Signing Configs > 勾选
+    // "Automatically generate signature" 登录华为账号后 Apply（会自动回写本文件）。
+    // 未签名的 assembleHap 产物为 entry-default-unsigned.hap，可直接编译验证、不可装机。
+    /*
+    "signingConfigs": [
+      {
+        "name": "default",
+        "type": "HarmonyOS",
+        "material": {
+          "certpath": "/Users/Rodger/.ohos/config/default_TVBoxHarmony_KNyhjWfUkRBwFR5LjgQowO-ZDBJ7giiI2hg8H9g1UMM=.cer",
+          "keyAlias": "debugKey",
+          "keyPassword": "0000001B893BDCC2A3E47D7381E1AD8FF6D1313308A306B669714B79F7B385CEF561762F87B910E8F17D67",
+          "profile": "/Users/Rodger/.ohos/config/default_TVBoxHarmony_KNyhjWfUkRBwFR5LjgQowO-ZDBJ7giiI2hg8H9g1UMM=.p7b",
+          "signAlg": "SHA256withECDSA",
+          "storeFile": "/Users/Rodger/.ohos/config/default_TVBoxHarmony_KNyhjWfUkRBwFR5LjgQowO-ZDBJ7giiI2hg8H9g1UMM=.p12",
+          "storePassword": "0000001B10EDB26FA0CE1186E2DCCE8DF3EC4164FAF4CBA7B9F6BC6C76C2E302F092691E6D7F4B850D857E"
+        }
+      }
+    ],
+    */
+    "products": [
+      {
+        "name": "default",
+        "compatibleSdkVersion": "26.0.0",
+        "targetSdkVersion": "26.0.0",
+        "runtimeOS": "HarmonyOS",
+        "buildOption": {
+          "strictMode": {
+            "caseSensitiveCheck": true
+          }
+        }
+      }
+    ],
+    "buildModeSet": [
+      {
+        "name": "debug"
+      },
+      {
+        "name": "release"
+      }
+    ]
+  },
+  "modules": [
+    {
+      "name": "entry",
+      "srcPath": "./entry",
+      "targets": [
+        {
+          "name": "default",
+          "applyToProducts": [
+            "default"
+          ]
+        }
+      ]
+    }
+  ]
+}

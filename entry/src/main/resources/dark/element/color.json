@@ -1,0 +1,80 @@
+{
+  "color": [
+    {
+      "name": "tv_bg",
+      "value": "#000000"
+    },
+    {
+      "name": "tv_bg_card",
+      "value": "#1A1A22"
+    },
+    {
+      "name": "tv_bg_card_hover",
+      "value": "#24242E"
+    },
+    {
+      "name": "tv_primary",
+      "value": "#FF6A00"
+    },
+    {
+      "name": "tv_text",
+      "value": "#EDEDF2"
+    },
+    {
+      "name": "tv_text_sub",
+      "value": "#9A9AA5"
+    },
+    {
+      "name": "tv_text_faint",
+      "value": "#63636E"
+    },
+    {
+      "name": "tv_divider",
+      "value": "#26262E"
+    },
+    {
+      "name": "tv_red",
+      "value": "#E5484D"
+    },
+    {
+      "name": "tv_yellow",
+      "value": "#D9B44A"
+    },
+    {
+      "name": "tv_blue",
+      "value": "#6E9BEA"
+    },
+    {
+      "name": "tv_green",
+      "value": "#46A758"
+    },
+    {
+      "name": "skeleton",
+      "value": "#26262F"
+    },
+    {
+      "name": "tv_bg_alpha0",
+      "value": "#00000000"
+    },
+    {
+      "name": "start_window_background",
+      "value": "#000000"
+    },
+    {
+      "name": "tv_glass_bg",
+      "value": "#40000000"
+    },
+    {
+      "name": "tv_glass_txt",
+      "value": "#FFFFFF"
+    },
+    {
+      "name": "tv_glass_thin",
+      "value": "#1F000000"
+    },
+    {
+      "name": "tv_glass_line",
+      "value": "#1FFFFFFF"
+    }
+  ]
+}

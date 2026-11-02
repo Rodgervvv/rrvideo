@@ -1,0 +1,12 @@
+{
+ "storeHouse": [
+  {
+   "sourceName": "精选源(多仓合并·本机实测可用)",
+   "sourceUrl": "builtin://merged.json"
+  },
+  {
+   "sourceName": "R18内置源",
+   "sourceUrl": "builtin://config.json"
+  }
+ ]
+}
