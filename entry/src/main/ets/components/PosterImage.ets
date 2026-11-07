@@ -14,6 +14,17 @@ import { Logger } from '../common/Logger';
 
 const MAX_RETRY: number = 2;
 
+/**
+ * 低清判定阈值：**源像素 / 实际绘制像素** 的最小可接受比。
+ * 取 0.62（两边都是 px，同单位）：
+ *   270×405（采集站常态）在 1080px 宽屏 → 0.25   → 判低清
+ *   540×810（豆瓣 m_ratio） 在 1080px 宽屏 → 0.50   → 判低清（放大 2× 必糊）
+ *   1080×1620（豆瓣 l_ratio）在 1080px 屏  → 1.00   → 不判
+ *   1080×1620 在 1260px 旗舰               → 0.857  → 不判
+ * 低于 0.62 即至少被放大 1.6 倍，全屏下肉眼可辨。
+ */
+const LOW_RES_RATIO: number = 0.62;
+
 @Reusable
 @Component
 export struct PosterImage {
@@ -44,6 +55,19 @@ export struct PosterImage {
     w = w;
     h = h;
   };
+  /**
+   * 是否上报「这张图偏小、放大后发虚」。默认关闭：
+   * 网格卡片是 110vp 的小图，源站 270 宽绰绰有余，判定没有意义还多一次计算。
+   * 只有首屏全屏大图（HomeView 的 Hero）需要打开。
+   */
+  @Prop reportLowRes: boolean = false;
+  /**
+   * 低清上报（加载完成且判定为偏小时触发，同一个 url 只报一次）。
+   * 调用方据此决定是否去补高清封面。
+   */
+  onLowRes: (url: string) => void = (url: string): void => {
+    url = url;
+  };
   @State loaded: boolean = false;
   @State failed: boolean = false;
   @State sweep: boolean = false;   // 扫光进行中（延迟启动；加载完成/失败即停）
@@ -55,6 +79,7 @@ export struct PosterImage {
   private revealTimer: number = -1;
   private retry: number = 0;
   private altIdx: number = 0;
+  private lowResReported: boolean = false; // 同一 url 只上报一次低清
 
   /**
    * 统一"来源变化"处理（url 热更新 / 复用重挂载）：重置加载状态并强制重建 Image 组件。
@@ -72,8 +97,32 @@ export struct PosterImage {
     this.failed = false;
     this.retry = 0;
     this.altIdx = 0;
+    this.lowResReported = false;
     this.applyUrl(this.url); // ★先写好 imgUrl，再翻分支（顺序见 setImg 注释）
     this.armSweep();
+  }
+
+  /**
+   * 低清判定：源像素相对**实际绘制像素**是否偏小。
+   *
+   * ★必须按 `fit` 分叉才是数学正确的：
+   *   Cover   scale = max(cw/w, ch/h) → 实际像素比 = 1/scale = min(w/cw, h/ch)
+   *   Contain scale = min(cw/w, ch/h) → 实际像素比 = 1/scale = max(w/cw, h/ch)
+   * 用单一公式的后果：1920×1080 横图在竖屏 Contain 下被误判低清（实际 1:1 呈现）。
+   *
+   * 判定输入不可用时一律返回 false（宁可漏判，不可误判 —— 误判会导致本来清晰的图被反复请求）。
+   */
+  private isLowRes(w: number, h: number, cw: number, ch: number): boolean {
+    if (!this.reportLowRes) {
+      return false;
+    }
+    if (w <= 0 || h <= 0 || cw <= 1 || ch <= 1) {
+      return false;
+    }
+    const sx = w / cw;
+    const sy = h / ch;
+    const ratio = this.fit === ImageFit.Contain ? Math.max(sx, sy) : Math.min(sx, sy);
+    return ratio < LOW_RES_RATIO;
   }
 
   /**
@@ -328,12 +377,21 @@ export struct PosterImage {
       .onComplete((ev) => {
         const w = ev !== undefined ? ev.width : 0;
         const h = ev !== undefined ? ev.height : 0;
+        const cw = ev !== undefined ? ev.componentWidth : 0;
+        const ch = ev !== undefined ? ev.componentHeight : 0;
         const u = this.url; // 固化当时的逻辑地址，避免延后执行时 url 已换代
+        const low = this.isLowRes(w, h, cw, ch);
         setTimeout(() => {
           this.loaded = true;
           this.stopSweep();
           if (w > 0 && h > 0) {
             this.onLoadedSize(u, w, h);
+          }
+          if (low && !this.lowResReported) {
+            this.lowResReported = true;
+            Logger.info('PosterImage',
+              `low-res w=${w} cw=${cw} ratio=${cw > 0 ? (w / cw).toFixed(2) : '?'} ${u.substring(0, 72)}`);
+            this.onLowRes(u);
           }
         }, 0);
       })

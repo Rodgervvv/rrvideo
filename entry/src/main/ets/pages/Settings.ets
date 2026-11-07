@@ -10,7 +10,8 @@ import { Toast } from '../common/Toast';
 import { NavStack } from '../common/NavStack';
 import { DialogCenter } from '../common/DialogCenter';
 import { SettingNavRow, SettingSwitchRow, SettingActionRow } from '../components/SettingRows';
-import { ProxyConf } from '../api/Http';
+import { GlassHeader } from '../components/GlassHeader';
+import { glassBlurOptions, GLASS_RADIUS_VP, GLASS_TAIL_VP } from '../common/GlassBlur';
 
 const TAG: string = 'Settings';
 
@@ -164,124 +165,6 @@ struct ConfigDialog {
               return;
             }
             this.onConfirm(this.entryName, this.entryUrl);
-            this.controller?.close();
-          })
-      }
-      .width('100%')
-    }
-    .padding(20)
-    .backgroundColor($r('app.color.tv_bg_card'))
-    .borderRadius(Theme.RADIUS)
-  }
-}
-
-/**
- * §3.2 全局网络代理：抓包（Charles/Fiddler）与内网调试场景。
- * 开关 + 主机/端口/认证；保存即生效（Http.setProxy），全部请求走该代理。
- * ★认证为可选项（SDK HttpProxy 原生支持 username/password，API 12+）。
- */
-@CustomDialog
-struct ProxyDialog {
-  controller?: CustomDialogController;
-  @Link proxyOn: boolean;
-  @Link proxyHost: string;
-  @Link proxyPort: string;
-  @Link proxyUser: string;
-  @Link proxyPass: string;
-  onConfirm: (on: boolean, host: string, port: string, user: string, pass: string) => void = () => {};
-
-  build() {
-    Column({ space: 14 }) {
-      Text('全局网络代理')
-        .fontSize(17)
-        .fontWeight(FontWeight.Bold)
-        .fontColor($r('app.color.tv_text'))
-        .width('100%')
-
-      SettingSwitchRow({
-        icon: $r('app.media.ic_settings'),
-        title: '启用代理',
-        sub: '开启后全部网络请求经代理发出',
-        on: this.proxyOn,
-        onToggle: (v: boolean) => {
-          this.proxyOn = v;
-        }
-      })
-
-      TextInput({ placeholder: '主机，如 192.168.1.10', text: this.proxyHost })
-        .height(42)
-        .fontSize(13)
-        .fontColor($r('app.color.tv_text'))
-        .placeholderColor($r('app.color.tv_text_faint'))
-        .backgroundColor($r('app.color.tv_bg'))
-        .borderRadius(Theme.RADIUS_SM)
-        .onChange((v: string) => {
-          this.proxyHost = v;
-        })
-
-      TextInput({ placeholder: '端口，如 8888', text: this.proxyPort })
-        .height(42)
-        .fontSize(13)
-        .fontColor($r('app.color.tv_text'))
-        .placeholderColor($r('app.color.tv_text_faint'))
-        .backgroundColor($r('app.color.tv_bg'))
-        .borderRadius(Theme.RADIUS_SM)
-        .onChange((v: string) => {
-          this.proxyPort = v;
-        })
-
-      TextInput({ placeholder: '认证用户名（选填）', text: this.proxyUser })
-        .height(42)
-        .fontSize(13)
-        .fontColor($r('app.color.tv_text'))
-        .placeholderColor($r('app.color.tv_text_faint'))
-        .backgroundColor($r('app.color.tv_bg'))
-        .borderRadius(Theme.RADIUS_SM)
-        .onChange((v: string) => {
-          this.proxyUser = v;
-        })
-
-      TextInput({ placeholder: '认证密码（选填）', text: this.proxyPass })
-        .height(42)
-        .fontSize(13)
-        .fontColor($r('app.color.tv_text'))
-        .placeholderColor($r('app.color.tv_text_faint'))
-        .backgroundColor($r('app.color.tv_bg'))
-        .borderRadius(Theme.RADIUS_SM)
-        .type(InputType.Password)
-        .onChange((v: string) => {
-          this.proxyPass = v;
-        })
-
-      Text('抓包/内网调试用；日常使用请保持关闭，否则断网时无法加载任何内容')
-        .fontSize(10)
-        .fontColor($r('app.color.tv_text_faint'))
-        .width('100%')
-
-      Row({ space: 10 }) {
-        Button('取消')
-          .layoutWeight(1)
-          .height(40)
-          .fontSize(14)
-          .fontColor($r('app.color.tv_text'))
-          .backgroundColor($r('app.color.tv_bg'))
-          .borderRadius(Theme.RADIUS_SM)
-          .onClick(() => {
-            this.controller?.close();
-          })
-        Button('保存')
-          .layoutWeight(1)
-          .height(40)
-          .fontSize(14)
-          .fontColor('#FFFFFF')
-          .backgroundColor($r('app.color.tv_primary'))
-          .borderRadius(Theme.RADIUS_SM)
-          .onClick(() => {
-            const p = parseInt(this.proxyPort, 10);
-            if (this.proxyOn && (this.proxyHost.trim().length === 0 || isNaN(p) || p <= 0 || p > 65535)) {
-              return; // 开启但信息不完整：不保存不关闭
-            }
-            this.onConfirm(this.proxyOn, this.proxyHost, this.proxyPort, this.proxyUser, this.proxyPass);
             this.controller?.close();
           })
       }
@@ -673,6 +556,7 @@ struct AddSourceDialog {
 @Component
 export struct Settings {
   @StorageProp('safeTop') safeTop: number = 0;
+  @StorageProp('winHeight') winHeight: number = 720;
   @StorageProp('safeBottom') safeBottom: number = 0;
   @State pageIn: boolean = false; // 页面入场动效门控（aboutToAppear 后翻 true）
   @State configList: ConfigEntry[] = [];
@@ -701,11 +585,6 @@ export struct Settings {
   @State repoPickList: RepoEntry[] = [];
   @State autoNext: boolean = false;      // 自动连播
   @State autoSrc: boolean = true;        // 播放失败自动换源（§2.1）
-  @State proxyOn: boolean = false;       // 全局代理（§3.2）
-  @State proxyHost: string = '';
-  @State proxyPort: string = '';
-  @State proxyUser: string = '';
-  @State proxyPass: string = '';
   @State autoResumeOn: boolean = true;   // 自动续播
   @State castCompatOn: boolean = false;  // 投屏兼容模式
   @State introTranslateOn: boolean = true; // 简介机翻兜底
@@ -756,21 +635,6 @@ export struct Settings {
     customStyle: true,
     alignment: DialogAlignment.Center
   });
-  proxyDialogController: CustomDialogController = new CustomDialogController({
-    builder: ProxyDialog({
-      proxyOn: $proxyOn,
-      proxyHost: $proxyHost,
-      proxyPort: $proxyPort,
-      proxyUser: $proxyUser,
-      proxyPass: $proxyPass,
-      onConfirm: (on: boolean, host: string, port: string, user: string, pass: string) => {
-        this.saveProxy(on, host, port, user, pass);
-      }
-    }),
-    autoCancel: false, // 表单弹窗不响应遮罩关闭（与 Config/Emby 弹窗同一约定）
-    customStyle: true,
-    alignment: DialogAlignment.Center
-  });
   dialogController: CustomDialogController = new CustomDialogController({
     builder: ConfigDialog({
       entryName: $dlgName,
@@ -800,14 +664,6 @@ export struct Settings {
     this.appearance = AppState.appearance;
     this.autoNext = AppState.autoPlayNext();
     this.autoSrc = AppState.playAutoSource();
-    const p = AppState.netProxy();
-    if (p !== null) {
-      this.proxyOn = p.on;
-      this.proxyHost = p.host;
-      this.proxyPort = p.port > 0 ? `${p.port}` : '';
-      this.proxyUser = p.user;
-      this.proxyPass = p.pass;
-    }
     this.autoResumeOn = AppState.autoResume();
     this.castCompatOn = AppState.castCompat();
     this.introTranslateOn = AppState.introTranslate();
@@ -828,30 +684,6 @@ export struct Settings {
   refreshList(): void {
     this.configList = AppState.getConfigList();
     this.activeId = AppState.getActiveConfigId();
-  }
-
-  /** §3.2 保存代理：AppState.setNetProxy 内部会调 Http.setProxy，立即生效 */
-  private saveProxy(on: boolean, host: string, port: string, user: string, pass: string): void {
-    const conf = new ProxyConf();
-    conf.on = on;
-    conf.host = host.trim();
-    conf.port = parseInt(port, 10) || 0;
-    conf.user = user.trim();
-    conf.pass = pass;
-    this.proxyOn = conf.on;
-    this.proxyHost = conf.host;
-    this.proxyPort = port;
-    this.proxyUser = conf.user;
-    this.proxyPass = pass;
-    AppState.setNetProxy(conf);
-    Toast.success(conf.on ? '代理已开启' : '代理已关闭');
-  }
-
-  private proxyLabel(): string {
-    if (!this.proxyOn || this.proxyHost.length === 0) {
-      return '关闭（抓包/内网调试用）';
-    }
-    return `${this.proxyHost}:${this.proxyPort}`;
   }
 
   // 点击"添加"：打开分类选择面板（网络配置源 / 媒体服务器）
@@ -1303,25 +1135,6 @@ export struct Settings {
     .borderRadius(Theme.RADIUS)
   }
 
-  // 网络与调试：全局代理（§3.2 抓包/内网调试场景）
-  @Builder
-  NetCard() {
-    Column() {
-      SettingActionRow({
-        icon: $r('app.media.ic_settings'),
-        title: '全局网络代理',
-        sub: this.proxyLabel(),
-        onTap: () => {
-          this.proxyDialogController.open();
-        }
-      })
-    }
-    .width('100%')
-    .padding({ top: 6, bottom: 6 })
-    .backgroundColor($r('app.color.tv_bg_card'))
-    .borderRadius(Theme.RADIUS)
-  }
-
   // 首页：聚合总开关 + 高级设置入口（二级页）
   @Builder
   HomeCard() {
@@ -1457,46 +1270,49 @@ export struct Settings {
     .margin({ bottom: 12 + this.safeBottom })
   }
 
+  // 顶栏：由 GlassHeader 承载（毛玻璃，内容从下面滚过）
+  @Builder
+  TitleBar() {
+    Row({ space: 6 }) {
+      Button() {
+        Image($r('app.media.ic_back'))
+          .width(20)
+          .height(20)
+          .fillColor($r('app.color.tv_text'))
+      }
+      .type(ButtonType.Circle)
+      .backgroundColor(Color.Transparent)
+      .width(38)
+      .height(38)
+      .clickEffect({ level: ClickEffectLevel.LIGHT, scale: Theme.SCALE_ICON })
+      .accessibilityText('返回')
+      .onClick(() => {
+        NavStack.pop();
+      })
+
+      Text('设置')
+        .fontSize(17)
+        .fontWeight(FontWeight.Bold)
+        .fontColor($r('app.color.tv_text'))
+        .layoutWeight(1)
+    }
+    .width('100%')
+    .height(50)
+    .padding({ left: 8, right: 8 })
+  }
+
   build() {
     NavDestination() {
-      Column() {
-        Row({ space: 6 }) {
-          Button() {
-            Image($r('app.media.ic_back'))
-              .width(20)
-              .height(20)
-              .fillColor($r('app.color.tv_text'))
-          }
-          .type(ButtonType.Circle)
-          .backgroundColor(Color.Transparent)
-          .width(38)
-          .height(38)
-          .clickEffect({ level: ClickEffectLevel.LIGHT, scale: Theme.SCALE_ICON })
-          .accessibilityText('返回')
-          .onClick(() => {
-            NavStack.pop();
-          })
-
-          Text('设置')
-            .fontSize(17)
-            .fontWeight(FontWeight.Bold)
-            .fontColor($r('app.color.tv_text'))
-            .layoutWeight(1)
-        }
-        .width('100%')
-        .height(50)
-        .padding({ left: 8, right: 8 })
-
+      Stack({ alignContent: Alignment.Top }) {
         Scroll() {
           Column({ space: 10 }) {
+            // 页头占位（随滚动滚走 → 内容可穿到毛玻璃下面）
+            Blank().height(this.safeTop + 50 + GLASS_TAIL_VP)
             this.SectionLabel('内容源')
             this.ConfigListCard()
 
             this.SectionLabel('播放与投屏')
             this.PlayCard()
-
-            this.SectionLabel('网络')
-            this.NetCard()
 
             this.SectionLabel('首页')
             this.HomeCard()
@@ -1513,13 +1329,23 @@ export struct Settings {
           .padding({ left: 14, right: 14, top: 2, bottom: 10 })
           .constraintSize({ minHeight: '100%' }) // 内容不足一屏时也占满，避免 Scroll 垂直居中
         }
-        .layoutWeight(1)
+        .width('100%')
+        .height('100%')
         .scrollBar(BarState.Off)
+        .edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true })
+        // ★页头变半径模糊：模糊对象是滚动内容自己，渐变锚定视口
+        .linearGradientBlur(
+          vp2px(GLASS_RADIUS_VP),
+          glassBlurOptions(this.safeTop + 50 + GLASS_TAIL_VP, this.winHeight)
+        )
+
+        GlassHeader({ bandH: 50 + GLASS_TAIL_VP }) {
+          this.TitleBar()
+        }
       }
       .width('100%')
       .height('100%')
       .backgroundColor($r('app.color.tv_bg'))
-      .padding({ top: this.safeTop })
       // 入场动效（2026-10-18）：配合 aboutToAppear 的 animateTo，只播一次
       .opacity(this.pageIn ? 1 : 0)
       .translate({ y: this.pageIn ? 0 : 16 })

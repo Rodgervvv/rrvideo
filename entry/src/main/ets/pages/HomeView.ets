@@ -1,4 +1,4 @@
-import { componentUtils, curves, display, window } from '@kit.ArkUI';
+import { componentUtils, curves, display, window, LengthMetrics } from '@kit.ArkUI';
 import { KeyCode } from '@kit.InputKit';
 import { Haptic } from '../common/Haptic';
 import { common } from '@kit.AbilityKit';
@@ -22,6 +22,8 @@ import { NavStack } from '../common/NavStack';
 import { ClassTree } from '../common/ClassTree';
 import { TitleKey } from '../common/TitleKey';
 import { Toast } from '../common/Toast';
+import { glassBlurOptions, GLASS_RADIUS_VP, GLASS_TAIL_VP } from '../common/GlassBlur';
+import { CoverApi, CoverCandidate, CoverResult } from '../api/CoverApi';
 
 const TAG: string = 'Index';
 const PROBE_TTL_MS: number = 5 * 60 * 1000; // 片源探测结果会话缓存时长
@@ -42,6 +44,27 @@ class HeroCand {
   movie: Movie = new Movie();
   score: number = 0;
 }
+
+/**
+ * 单张首屏海报的高清补拉状态（2026-11-06）。
+ * 替代原先「64 秒 8 轮后永久放弃」的定时器——那种做法遇到豆瓣限流会整段空转，
+ * 之后本会话再也不补，用户看到的就是「等很久也不变高清」。
+ */
+class CoverJob {
+  attempts: number = 0;   // 已失败次数（成功即清零）
+  nextAt: number = 0;     // 退避到期时间（ms）
+  dead: boolean = false;  // 全源确定性否定：本会话不再试
+}
+
+/** 每次进入首页最多解析几部（不是全部 12 张，只补当前可见的 1~3 张） */
+const COVER_BUDGET_PER_ENTRY: number = 3;
+/** 失败退避序列（ms）；到末尾后保持 60s */
+const COVER_BACKOFF_MS: number[] = [3000, 8000, 20000, 60000];
+const COVER_MAX_ATTEMPTS: number = 4;
+/** 撞上豆瓣限流时整泵暂停时长 */
+const COVER_RATE_PAUSE_MS: number = 30000;
+/** 单张解析的总时限：超过就不再往下试，避免一条慢源拖住整泵 */
+const COVER_CHAIN_DEADLINE_MS: number = 9000;
 const HERO_HEADER_H: number = 94;   // 悬浮头高度 = 顶栏 46 + 分类条 40 + 间距 8（沉浸式面纱高度 / 信息层起始位置）
 
 // 会话级缓存：哪些"源:分类"的父类无内容（ffzy 电影片等父类为空，需走子类聚合）
@@ -89,6 +112,8 @@ export struct HomeView {
   @Prop @Watch('onTick') tick: number = 0;
   @State heroMovies: Movie[] = [];     // 推荐 Banner 的精选条目（当前列表前 HERO_COUNT 张有海报的）
   @State heroIndex: number = 0;        // 当前轮播到的 Banner 序号
+  // 轮播"活动位置"（连续值）：整数=停在某页，小数=正滑在两页之间。指示器靠它做跟手的中间态。
+  @State heroScrollA: number = 0;
   @State heroRating: Map<string, number> = new Map(); // 豆瓣评分快照（key=siteKey_vodId），best-effort
   @State heroIntro: Map<string, string> = new Map();   // 豆瓣简介快照（同上），海报墙副标题用
   @State heroCover: Map<string, string> = new Map();   // 豆瓣大封面快照（首屏全屏显示用；源站海报仅 270 宽）
@@ -111,9 +136,13 @@ export struct HomeView {
   private heroSeq: number = 0;         // Hero 代次：切源/刷新时自增，作废在途的 enrichHero
   private heroTried: Set<string> = new Set(); // 本会话已发起过豆瓣匹配的条目（每部片每会话最多一次网络）
   private heroAltsCache: Map<string, string[]> = new Map(); // 备选海报数组缓存（**身份稳定**）
-  private heroRetryTimer: number = -1;    // 高清海报补拉泵（间隔触发的定时器）
-  private heroRetryRound: number = 0;     // 已补拉轮次（到上限即停）
-  private heroRetryBusy: boolean = false; // 上一轮未跑完时不叠加
+  // ★高清封面补拉（2026-11-06 重写）：串行、带预算、限流可恢复
+  private coverJobs: Map<string, CoverJob> = new Map<string, CoverJob>();
+  private coverQueue: string[] = [];
+  private coverBusy: boolean = false;
+  private coverBudget: number = 0;
+  private coverTimer: number = -1;
+  private coverPausedUntil: number = 0;
 
   onTick(): void {
     // 容器 onPageShow 时自增 tick：检查配置代次并重载
@@ -165,13 +194,6 @@ export struct HomeView {
       return this.sites[this.siteIdx].name;
     }
     return '选择片源';
-  }
-
-  siteTypeLabel(): string {
-    if (this.siteIdx >= 0 && this.siteIdx < this.sites.length) {
-      return HomeView.typeLabel(this.sites[this.siteIdx]);
-    }
-    return '';
   }
 
   /**
@@ -352,9 +374,11 @@ export struct HomeView {
   private refreshHero(): void {
     if (this.topTab !== '' || this.movies.length === 0) {
       this.heroSeq++; // 收起 Hero：作废在途 enrich，停止为其继续发请求
-      if (this.heroRetryTimer >= 0) {
-        clearInterval(this.heroRetryTimer);
-        this.heroRetryTimer = -1;
+      this.coverQueue = [];
+      this.coverJobs.clear();
+      if (this.coverTimer >= 0) {
+        clearTimeout(this.coverTimer);
+        this.coverTimer = -1;
       }
       if (this.heroMovies.length !== 0) {
         this.heroMovies = [];
@@ -388,7 +412,10 @@ export struct HomeView {
       // ★且**不自增代次**——否则会把在途 enrich 的结果作废，而 heroTried 又拦住重试，
       //   该片评分/简介本会话就永远不上屏了。此处只补一次纯读的缓存扫描。
       this.enrichHero(this.heroSeq);
-      this.startHeroCoverRetry(); // 片单未变也补拉（可能上次限流没拿到高清）
+      // 片单未变也补一次：上次可能被限流/网络抖动卡住，而这次限流可能已经恢复
+      this.seedHeroCovers();
+      this.refillCoverBudget();
+      this.enqueueVisibleCovers(false);
       return;
     }
     this.heroSeq++;
@@ -403,6 +430,7 @@ export struct HomeView {
     }
     this.heroAltsCache = ac;
     this.heroIndex = 0;
+    this.heroScrollA = 0; // 换片单：指示器跟手位置同步归零
     try {
       this.heroCtrl.changeIndex(0, false); // 新片单：无动画回到第 1 张
     } catch (e) {
@@ -414,82 +442,285 @@ export struct HomeView {
       this.prefillHeroSize(this.heroPic(hm, `${hm.siteKey}_${hm.vodId}`));
     }
     this.enrichHero(this.heroSeq); // 异步补全评分/简介（best-effort，不阻塞首屏）
-    this.startHeroCoverRetry();    // ★并启"高清海报持续补拉"（限时 64s，拿到即替换）
+    // ★冷启动首帧就能用上次解析到的高清（零网络）：配合高清已落盘，首帧直读本地文件
+    this.seedHeroCovers();
+    this.refillCoverBudget();
+    this.enqueueVisibleCovers(false);
   }
 
   /**
-   * 高清海报"持续补拉"（用户 2026-10-16 要求）：
-   *   首屏里凡是**还在用低清源海报**（heroCover 里没有对应键）的条目，按轮次继续补拉，
-   *   拿到即替换（applyHeroInfo / heroBaike 都会写 heroCover，@State 重赋值自然刷新画面）。
-   * 期限：每 8s 一轮，最多 8 轮（≈64s）——用户要求"设定一个合理的时间段"；
-   *   到点、或全部拿到高清、或列表换代（heroSeq 变化）即停。
-   * 备注：命中"否定缓存"的条目会瞬时返回 null（零网络），不会造成无谓请求；
-   *   真正会重试的是"限流/网络失败"这类没写否定的情况——也正是需要补拉的场景。
+   * 把 `cover_v1|` 里已解析过的封面**同步**灌进 heroCover（零网络）。
+   * 这是「打开 App 就是高清」的关键：上次会话解析成功并落盘后，本次首帧直接命中本地文件。
    */
-  private startHeroCoverRetry(): void {
-    if (this.heroRetryTimer >= 0) {
-      clearInterval(this.heroRetryTimer);
-      this.heroRetryTimer = -1;
+  private seedHeroCovers(): void {
+    if (this.heroMovies.length === 0) {
+      return;
     }
-    this.heroRetryRound = 0;
-    this.heroRetryTimer = setInterval(() => {
-      this.heroRetryRound++;
-      const pending: Movie[] = [];
-      for (let i = 0; i < this.heroMovies.length; i++) {
-        const m = this.heroMovies[i];
-        if (this.heroCover.get(`${m.siteKey}_${m.vodId}`) === undefined) {
-          pending.push(m);
-        }
+    let next: Map<string, string> | null = null;
+    for (let i = 0; i < this.heroMovies.length; i++) {
+      const m = this.heroMovies[i];
+      const hkey = `${m.siteKey}_${m.vodId}`;
+      if ((next === null ? this.heroCover : next).get(hkey) !== undefined) {
+        continue;
       }
-      if (pending.length === 0 || this.heroRetryRound > 8) {
-        clearInterval(this.heroRetryTimer);
-        this.heroRetryTimer = -1;
-        if (this.heroRetryRound > 8 && pending.length > 0) {
-          Logger.info(TAG, `hero cover retry: 期满停止，仍有 ${pending.length} 张低清`);
-        }
-        return;
+      const c = CoverApi.cached(m.siteKey, m.vodId);
+      if (c === null) {
+        continue;
       }
-      this.retryHeroCovers(pending);
-    }, 8000);
+      if (next === null) {
+        next = new Map(this.heroCover);
+      }
+      next.set(hkey, c.url);
+      Logger.info(TAG, `hero cover seed: ${hkey} <- ${c.source}`);
+    }
+    if (next !== null) {
+      this.heroCover = next;
+    }
   }
 
-  private async retryHeroCovers(list: Movie[]): Promise<void> {
-    if (this.heroRetryBusy) {
+  /** 一次进入首页的补拉预算（切页回来/下拉刷新都会补一点，避免一次打满） */
+  private refillCoverBudget(): void {
+    this.coverBudget = COVER_BUDGET_PER_ENTRY;
+  }
+
+  /** 只补当前可见的 1~3 张：轮播用户只看一张，没必要 12 张全解析 */
+  private enqueueVisibleCovers(front: boolean): void {
+    const idxs: number[] = [this.heroIndex, this.heroIndex + 1, this.heroIndex - 1];
+    for (let i = 0; i < idxs.length; i++) {
+      const idx = idxs[i];
+      if (idx < 0 || idx >= this.heroMovies.length) {
+        continue;
+      }
+      const m = this.heroMovies[idx];
+      this.enqueueCover(`${m.siteKey}_${m.vodId}`, front);
+    }
+  }
+
+  private enqueueCover(hkey: string, front: boolean): void {
+    if (hkey.length === 0 || this.heroCover.get(hkey) !== undefined) {
+      return; // 已经有可用的高清（或本次已升级过）
+    }
+    if (this.coverJob(hkey).dead) {
       return;
     }
-    // ★限流静默期内不发请求（2026-10-16）：补拉泵每 8s 一轮，若同时撞上限流会互相放大
-    //   （限流 → 补拉失败 → 下一轮再打 → 更久的限流），静默期直接跳过本轮。
-    if (DoubanApi.rateLimited()) {
+    const at = this.coverQueue.indexOf(hkey);
+    if (at >= 0) {
+      if (front && at > 0) {
+        this.coverQueue.splice(at, 1);
+        this.coverQueue.unshift(hkey);
+      }
       return;
     }
-    this.heroRetryBusy = true;
+    if (front) {
+      this.coverQueue.unshift(hkey);
+    } else {
+      this.coverQueue.push(hkey);
+    }
+    this.scheduleCoverTick(80);
+  }
+
+  private coverJob(hkey: string): CoverJob {
+    let job = this.coverJobs.get(hkey);
+    if (job === undefined) {
+      job = new CoverJob();
+      this.coverJobs.set(hkey, job);
+    }
+    return job;
+  }
+
+  private scheduleCoverTick(delay: number): void {
+    if (this.coverTimer >= 0 || this.coverQueue.length === 0) {
+      return;
+    }
+    this.coverTimer = setTimeout(() => {
+      this.coverTimer = -1;
+      this.runCoverQueue().catch(() => {
+      });
+    }, delay);
+  }
+
+  /**
+   * 串行补拉 worker：并发 1、每次进入首页最多 3 部、失败退避、**限流不消耗预算**。
+   * 与旧实现的关键差别：限流时暂停 30s 后还能恢复，而不是把 8 轮轮次空转完就永久放弃。
+   */
+  private async runCoverQueue(): Promise<void> {
+    if (this.coverBusy) {
+      return;
+    }
+    this.coverBusy = true;
     const seq = this.heroSeq;
     try {
-      for (let i = 0; i < list.length; i++) {
+      while (this.coverQueue.length > 0) {
         if (seq !== this.heroSeq) {
-          return; // 列表已换代：立即放弃
+          this.coverQueue = []; // 片单已换代：待办全部作废
+          return;
         }
-        const m = list[i];
-        const key = `${m.siteKey}_${m.vodId}`;
-        if (this.heroCover.get(key) !== undefined) {
+        const now = Date.now();
+        if (now < this.coverPausedUntil || this.coverBudget <= 0) {
+          return;
+        }
+        const hkey = this.coverQueue.shift();
+        if (hkey === undefined) {
+          return;
+        }
+        const job = this.coverJob(hkey);
+        if (job.dead || this.heroCover.get(hkey) !== undefined) {
           continue;
         }
-        try {
-          const info = await DoubanApi.cachedMatch(m, 0);
-          if (seq !== this.heroSeq) {
-            return;
-          }
-          if (info !== null) {
-            this.applyHeroInfo(key, info.rating, info.intro, info.coverUrl, info.confidence);
-          } else {
-            await this.heroBaike(m, key, seq); // 豆瓣仍无 → 百科（可能上次网络没打通）
-          }
-        } catch (e) {
-          // 单条失败继续下一条
+        if (now < job.nextAt) {
+          this.coverQueue.push(hkey); // 还在退避期，本轮先跳过
+          break;
         }
+        const m = this.heroByKey(hkey);
+        if (m === null) {
+          continue;
+        }
+        this.coverBudget--;
+        const r = await this.resolveOne(m, hkey, seq);
+        if (seq !== this.heroSeq) {
+          return;
+        }
+        if (r === 'ok' || r === 'cancel') {
+          if (r === 'ok') {
+            job.attempts = 0;
+            continue;
+          }
+          return;
+        }
+        if (r === 'rate-limited') {
+          this.coverBudget++; // ★限流不是我方的错，不扣预算
+          this.coverPausedUntil = Date.now() + COVER_RATE_PAUSE_MS;
+          this.coverQueue.unshift(hkey);
+          Logger.info(TAG, `Cover rate-limited, pause ${COVER_RATE_PAUSE_MS / 1000}s`);
+          return;
+        }
+        if (r === 'no-source') {
+          // ★不直接判死：`no-source` 可能来自一次网络抖动（豆瓣/百科/TVmaze 的 null 无法区分
+          //   「确认无此片」与「请求失败」）。改成同样走退避，最多 4 次后由 attempts 收口。
+          //   代价可忽略：真无封面时三个源都已写否定缓存，后续几次是零网络的瞬时返回。
+          job.attempts++;
+          if (job.attempts >= COVER_MAX_ATTEMPTS) {
+            job.dead = true;
+            Logger.info(TAG, `hero cover give-up: ${hkey} (no-source x${job.attempts})`);
+            continue;
+          }
+          const w0 = COVER_BACKOFF_MS[Math.min(job.attempts - 1, COVER_BACKOFF_MS.length - 1)];
+          job.nextAt = Date.now() + w0;
+          this.coverQueue.push(hkey);
+          continue;
+        }
+        job.attempts++;
+        if (job.attempts >= COVER_MAX_ATTEMPTS) {
+          job.dead = true;
+          Logger.info(TAG, `hero cover give-up: ${hkey} attempts=${job.attempts}`);
+          continue;
+        }
+        const wait = COVER_BACKOFF_MS[Math.min(job.attempts - 1, COVER_BACKOFF_MS.length - 1)];
+        job.nextAt = Date.now() + wait;
+        this.coverQueue.push(hkey);
       }
     } finally {
-      this.heroRetryBusy = false;
+      this.coverBusy = false;
+      // 队列还有货（退避中）：过一会儿再来，但不要空转
+      if (this.coverQueue.length > 0 && this.coverBudget > 0
+        && Date.now() >= this.coverPausedUntil) {
+        this.scheduleCoverTick(3000);
+      }
+    }
+  }
+
+  private heroByKey(hkey: string): Movie | null {
+    for (let i = 0; i < this.heroMovies.length; i++) {
+      const m = this.heroMovies[i];
+      if (`${m.siteKey}_${m.vodId}` === hkey) {
+        return m;
+      }
+    }
+    return null;
+  }
+
+  /**
+   * 解析一张：源链逐个试，**下载成功才算命中**（豆瓣 l_ratio 有概率 403/404）。
+   * 返回 ok / no-source / rate-limited / network / cancel。
+   */
+  private async resolveOne(m: Movie, hkey: string, seq: number): Promise<string> {
+    const tried: Set<string> = new Set<string>();
+    const state = new CoverResult();
+    const deadline = Date.now() + COVER_CHAIN_DEADLINE_MS;
+    for (let i = 0; i < 5; i++) {
+      if (Date.now() > deadline) {
+        state.reason = 'timeout';
+        break;
+      }
+      const cand = await CoverApi.next(m, tried, state);
+      if (seq !== this.heroSeq) {
+        return 'cancel';
+      }
+      if (cand === null) {
+        break;
+      }
+      const local = await CoverApi.materialize(m, cand);
+      if (seq !== this.heroSeq) {
+        return 'cancel';
+      }
+      if (local.length === 0) {
+        Logger.info(TAG, `hero cover dead url (${cand.source}): ${cand.url.substring(0, 72)}`);
+        continue; // 换下一个源
+      }
+      this.promoteHero(hkey, m.pic, cand, seq);
+      Logger.info(TAG, `hero cover ok: ${hkey} <- ${cand.source} ${cand.url.substring(0, 72)}`);
+      return 'ok';
+    }
+    if (state.reason === 'rate-limited') {
+      return 'rate-limited';
+    }
+    if (state.reason === 'no-source') {
+      return 'no-source';
+    }
+    return 'network';
+  }
+
+  /**
+   * 换图（本会话补齐后立即生效）：文件**已落盘**才调用，所以换上去的是本地文件，解码快。
+   * ★必须继承旧 URL 的「铺法档位 + 像素尺寸」：否则 heroFillBand 按新 URL 查不到，
+   *   isHeroFill 瞬间变 false，整屏会从「模糊衬底 + Contain」跳成「Cover 裁切」。
+   */
+  private promoteHero(hkey: string, baseUrl: string, cand: CoverCandidate, seq: number): void {
+    setTimeout(() => {
+      if (seq !== this.heroSeq) {
+        return; // 渲染外落地，且防串代
+      }
+      const old = this.heroCover.get(hkey) ?? baseUrl;
+      const cm = new Map(this.heroCover);
+      cm.set(hkey, cand.url);
+      this.heroCover = cm;
+      if (old.length > 0 && old !== cand.url) {
+        const band = this.heroFillBand.get(old);
+        if (band !== undefined) {
+          const b = new Map(this.heroFillBand);
+          b.set(cand.url, band);
+          this.heroFillBand = b;
+        }
+        const dims = this.heroFillDims.get(old);
+        if (dims !== undefined) {
+          const d = new Map(this.heroFillDims);
+          d.set(cand.url, dims);
+          this.heroFillDims = d;
+        }
+      }
+      Logger.info(TAG, `hero cover promote: ${hkey} <- ${cand.source}`);
+    }, 0);
+  }
+
+  /** PosterImage 上报「这张图偏小」时，把它插到队首（用户正在看它） */
+  private onHeroLowRes(url: string): void {
+    for (let i = 0; i < this.heroMovies.length; i++) {
+      const m = this.heroMovies[i];
+      const hkey = `${m.siteKey}_${m.vodId}`;
+      if (this.heroCover.get(hkey) === url || m.pic === url) {
+        this.enqueueCover(hkey, true);
+        return;
+      }
     }
   }
 
@@ -625,12 +856,7 @@ export struct HomeView {
         it.set(key, bk.abstract);
         this.heroIntro = it;
       }
-      if (bk.coverUrl.length > 0 && this.heroCover.get(key) === undefined) {
-        const cm = new Map(this.heroCover);
-        cm.set(key, BaikeApi.largerCover(bk.coverUrl));
-        this.heroCover = cm;
-        Logger.info(TAG, `hero cover -> baike: ${key}`);
-      }
+      // ★封面同样交给 CoverApi 统一处理（这里只管简介），避免两套闸门口径不一致
     } catch (e) {
       // 单条失败不影响其余 Banner
     }
@@ -648,16 +874,11 @@ export struct HomeView {
       it.set(key, intro);
       this.heroIntro = it;
     }
-    // 大封面只在**高置信**匹配时采用（避免撞错片时把别人的海报铺满整屏）
-    if (cover.length > 0 && confidence >= 2 && this.heroCover.get(key) === undefined) {
-      const c = DoubanApi.largerCover(cover);
-      if (c.indexOf('l_ratio_poster') > 0) {
-        const cm = new Map(this.heroCover);
-        cm.set(key, c);
-        this.heroCover = cm;
-        Logger.info(TAG, `hero cover -> douban large: ${key}`);
-      }
-    }
+    // ★封面不再在这里写（2026-11-06）：改由 CoverApi 统一把关（豆瓣/百科/TVmaze 多源 + 下载验证），
+    //   本方法只负责评分与简介。旧实现把封面绑死在此处，导致「confidence>=2 + URL 含 l_ratio_poster」
+    //   两道闸门任一不满足就永久停在 270 宽源海报。
+    cover = cover;
+    confidence = confidence;
   }
 
   // 翻页追加：只通知新增区间（onDataAdded），避免整表重建
@@ -1645,7 +1866,13 @@ export struct HomeView {
       Swiper(this.heroCtrl) {
         ForEach(this.heroMovies, (m: Movie) => {
           this.HeroSlide(m, `${m.siteKey}_${m.vodId}`)
-        }, (m: Movie) => `${m.siteKey}_${m.vodId}_hero`)
+        },
+        // ★key 必须绑定**实际使用的封面地址**（2026-11-07）：
+        //   ArkUI 的 ForEach 在 key 不变时只复用节点、**不再执行条目构建器**，
+        //   于是 `heroPic()` 不会重新求值 —— 后台补齐高清后写进 heroCover，
+        //   画面却仍停在 270 宽的低清，必须滑走再滑回才会变（用户报障）。
+        //   把地址拼进 key：封面一换 key 就变 → 只重建这一屏 → 当场换成高清。
+        (m: Movie) => `${m.siteKey}_${m.vodId}_${this.heroPic(m, `${m.siteKey}_${m.vodId}`)}_hero`)
       }
       .width('100%')
       .height('100%')
@@ -1656,6 +1883,19 @@ export struct HomeView {
       // ★不要自己按"进度过半"去猜目标页——快速划动/来回拖时目标会反复变，
       //   信息就会多次跳变（用户反馈）。selectedIndex 由 Swiper 内部判定，天然单调、不抖。
       .onContentDidScroll((selectedIndex: number, index: number, position: number, mainAxisLength: number) => {
+        // ★指示器"中间态"（用户 2026-11-07）：把「当前显示页 + 已滑出的比例」折算成一个**连续**的
+        //   活动位置 heroScrollA，长胶囊就会随手指在两点之间平滑移动 / 伸缩，而不是翻页后才跳变。
+        //   `position` 是当前页已滑出的比例（0~1，无方向）；方向由 index 与 selectedIndex 的先后决定。
+        const p: number = position > 1 ? 1 : (position < 0 ? 0 : position);
+        let a: number = selectedIndex;
+        if (index < selectedIndex) {
+          a = index + p;        // 正在向前一张滑（index 是被拖走的那张）
+        } else if (index > selectedIndex) {
+          a = index - p;        // 正在向后一张滑
+        }
+        if (a >= 0 && a <= this.heroMovies.length - 1 && Math.abs(a - this.heroScrollA) >= 0.02) {
+          this.heroScrollA = a;
+        }
         if (selectedIndex >= 0 && selectedIndex < this.heroMovies.length
           && this.heroIndex !== selectedIndex) {
           this.heroIndex = selectedIndex;
@@ -1663,14 +1903,18 @@ export struct HomeView {
         }
       })
       // ★indicator(false)：Swiper 缺省就显示内置圆点；此处关掉，改用信息层内的**自绘圆点行**
-      //   （内置指示器落点不受控，实测压在简介文字上；不显式关掉会出现"两个指示器"）
+      //   （内置指示器落点不受控，且被固定的信息渐变层压在下面；不显式关掉会出现"两个指示器"）
       .indicator(false)
+      .displayArrow(false)
       .onChange((idx: number) => {
         this.heroIndex = idx;
+        this.heroScrollA = idx;   // 落位：中间态收尾对齐到整页，避免残留下小数
         // 划过即补：当前这张立刻补；同时预取左右邻位（下一篇滑动更顺）
         this.ensureHeroInfo(idx);
         this.ensureHeroInfo(idx + 1);
         this.ensureHeroInfo(idx - 1);
+        // 封面同理，但**插队**：用户正在看这张，优先给它补高清
+        this.enqueueVisibleCovers(true);
       })
 
       // ★上方**无任何遮罩/虚化**（用户 2026-10-16 二次确认：顶部盖在海报上的遮罩不需要）；
@@ -1726,6 +1970,10 @@ export struct HomeView {
         this.ensureHeroInfo(this.heroIndex);
         this.ensureHeroInfo(this.heroIndex + 1);
         this.ensureHeroInfo(this.heroIndex - 1);
+        // 从详情页返回也补一点预算（用户可能刚在详情页拿到了豆瓣大图）
+        this.seedHeroCovers();
+        this.refillCoverBudget();
+        this.enqueueVisibleCovers(true);
       }
     })
   }
@@ -1773,7 +2021,12 @@ export struct HomeView {
             PosterImage({
               url: this.heroPic(m, hkey),
               radius: 0,
-              fullscreen: true
+              fullscreen: true,
+              reportLowRes: true,
+              alts: this.heroAlts(m),
+              onLowRes: (u: string): void => {
+                this.onHeroLowRes(u);
+              }
             })
               .width('100%')
               .height('100%')
@@ -1794,7 +2047,12 @@ export struct HomeView {
                     url: this.heroPic(m, hkey),
                     radius: 0,
                           fullscreen: true,
-                    clearBg: true
+                    clearBg: true,
+                    reportLowRes: true,
+                    alts: this.heroAlts(m),
+                    onLowRes: (u: string): void => {
+                      this.onHeroLowRes(u);
+                    }
                   })
                     .width('100%')
                     .height('100%')
@@ -1822,7 +2080,12 @@ export struct HomeView {
                 url: this.heroPic(m, hkey),
                 radius: 0,
                   fullscreen: true,
-                clearBg: true
+                clearBg: true,
+                reportLowRes: true,
+                alts: this.heroAlts(m),
+                onLowRes: (u: string): void => {
+                  this.onHeroLowRes(u);
+                }
               })
                 .width(this.heroFillBox(this.heroPic(m, hkey))[0])
                 .height(this.heroFillBox(this.heroPic(m, hkey))[1])
@@ -1840,6 +2103,11 @@ export struct HomeView {
               fullscreen: true,
               fit: ImageFit.Contain,
               clearBg: true,
+              reportLowRes: true,
+              alts: this.heroAlts(m),
+              onLowRes: (u: string): void => {
+                this.onHeroLowRes(u);
+              },
               onLoadedSize: (u: string, w: number, h: number): void => {
                 // ★必须异步落地：加载回调可能落在渲染帧里，同步写 @State 会触发
                 //   "State variable has changed during render! Application error!"（真机实测）
@@ -1866,13 +2134,8 @@ export struct HomeView {
                 .height(this.heroScrimGeom(this.heroPic(m, hkey))[0])
                 .linearGradient({
                   angle: 180,
-                  colors: [
-                    [this.scrimColor(this.heroScrimGeom(this.heroPic(m, hkey))[1]), 0.0],
-                    [this.scrimColor(this.heroScrimGeom(this.heroPic(m, hkey))[1] * 0.84), 0.32],
-                    [this.scrimColor(this.heroScrimGeom(this.heroPic(m, hkey))[1] * 0.48), 0.64],
-                    [this.scrimColor(this.heroScrimGeom(this.heroPic(m, hkey))[1] * 0.14), 0.86],
-                    ['#00000000', 1.0]
-                  ]
+                  // ★8 段 smootherstep 采样（旧版 5 段折线的拐点在 32%/64%/86%，看得出层次）
+                  colors: this.heroTopScrimColors(this.heroScrimGeom(this.heroPic(m, hkey))[1])
                 })
             }
             .width('100%')
@@ -1909,6 +2172,11 @@ export struct HomeView {
           url: this.heroPic(m, hkey),
           radius: 0,
           fullscreen: true,
+          reportLowRes: true,
+          alts: this.heroAlts(m),
+          onLowRes: (u: string): void => {
+            this.onHeroLowRes(u);
+          },
           onLoadedSize: (u: string, w: number, h: number): void => {
             // ★同上：异步落地，避免在渲染帧里改 @State
             setTimeout(() => {
@@ -1980,6 +2248,33 @@ export struct HomeView {
   }
 
   /**
+   * Hero 顶部遮罩的 alpha 系数：0~12% 维持满值，之后 smootherstep 收尾到 0。
+   * ★旧版是 5 段折线（拐点 32% / 64% / 86%），相邻段斜率差最多约 1.5 倍，`linearGradient`
+   *   只做线性插值，放大后能看出横向的层次/台阶。改成单条解析曲线采样：两端导数为 0，
+   *   采样点加密到 8 个后，折角在视觉上消失。
+   */
+  private veilFade(u: number): number {
+    const hold: number = 0.12;
+    const t: number = u <= hold ? 0 : (u - hold) / (1 - hold);
+    const c: number = t < 0 ? 0 : (t > 1 ? 1 : t);
+    return 1 - (6 * c * c * c * c * c - 15 * c * c * c * c + 10 * c * c * c);
+  }
+
+  /** Hero 顶部遮罩的颜色串（alpha 现算，不需要新增主题色） */
+  private heroTopScrimColors(alpha: number): Array<[ResourceColor, number]> {
+    return [
+      [this.scrimColor(alpha * this.veilFade(0.0)), 0.0],
+      [this.scrimColor(alpha * this.veilFade(0.12)), 0.12],
+      [this.scrimColor(alpha * this.veilFade(0.25)), 0.25],
+      [this.scrimColor(alpha * this.veilFade(0.40)), 0.40],
+      [this.scrimColor(alpha * this.veilFade(0.55)), 0.55],
+      [this.scrimColor(alpha * this.veilFade(0.70)), 0.70],
+      [this.scrimColor(alpha * this.veilFade(0.85)), 0.85],
+      ['#00000000', 1.0]
+    ];
+  }
+
+  /**
    * "完整呈现"的精确盒子（宽, 高）：
    *   基准 = 等比缩放到屏幕内最大（Contain）；
    *   C 档（细长竖图）额外加**宽度下限 62%**（否则细成一根条），越界则回退"高度铺满"。
@@ -2034,25 +2329,52 @@ export struct HomeView {
     if (url.length === 0 || w <= 0 || h <= 0) {
       return;
     }
-    if (this.heroFillBand.get(url) !== undefined || this.heroFillDims.get(url) !== undefined) {
+    const dims = `${w}x${h}`;
+    // ★幂等判据改成「尺寸是否真的变了」（2026-11-07）：
+    //   旧写法是「只要有记录就 return」，而 promoteHero 会把低清图的尺寸继承给高清 URL，
+    //   于是高清图真正加载完也永远登记不上真实像素。比例一旦不同（竖版 vs 横版），
+    //   铺法档位与精确盒子就全错。改成按值比较：同尺寸重复上报仍是空操作，不会反复重渲染。
+    if (this.heroFillDims.get(url) === dims) {
       return;
     }
     const screenAspect = this.winWidth / Math.max(this.winHeight, 1);
     const posterAspect = w / h;
     const diff = Math.abs(posterAspect - screenAspect) / Math.max(screenAspect, 0.0001);
     const dm = new Map(this.heroFillDims);
-    dm.set(url, `${w}x${h}`);
+    dm.set(url, dims);
     this.heroFillDims = dm;
     // 尺寸落盘：下次同图首帧即可用精确盒子（失败静默）
     AppState.putImageBox(url, w, h);
-    if (diff < 0.05) {
-      return; // A 档：Cover 铺满
+    // A 档（接近屏幕比例）= 不加渐隐层；其余按竖版/细长/方宽分档
+    const band = diff < 0.05 ? '' : (posterAspect < 0.58 ? 'sides' : 'bottom');
+    if (band !== (this.heroFillBand.get(url) ?? '')) {
+      const bm = new Map(this.heroFillBand);
+      if (band.length === 0) {
+        bm.delete(url);
+      } else {
+        bm.set(url, band);
+      }
+      this.heroFillBand = bm;
     }
-    const band = posterAspect < 0.58 ? 'sides' : 'bottom';
-    const bm = new Map(this.heroFillBand);
-    bm.set(url, band);
-    this.heroFillBand = bm;
-    Logger.info(TAG, `hero probe: fill[${band}] ${w}x${h} (r=${posterAspect.toFixed(2)} vs S=${screenAspect.toFixed(2)}) -> ${url}`);
+    if (band.length > 0) {
+      Logger.info(TAG,
+        `hero probe: fill[${band}] ${dims} (r=${posterAspect.toFixed(2)} vs S=${screenAspect.toFixed(2)}) -> ${url}`);
+    }
+  }
+
+  /**
+   * 指示点宽度：活动位置附近的点被拉长（未命中=5，正中=16）。
+   * ★相邻两点的宽度之和恒为 21vp（含 space 5），滑动过程中整排总宽不变 → 居中不抖、不挤动其它点。
+   */
+  private heroDotW(i: number): number {
+    const d: number = Math.abs(this.heroScrollA - i);
+    return d >= 1 ? 5 : 5 + 11 * (1 - d);
+  }
+
+  /** 指示点主色占比（0=灰点，1=主色）：跨页时在两点之间连续过渡，形成"颜色也跟着走"的中间态 */
+  private heroDotOn(i: number): number {
+    const d: number = Math.abs(this.heroScrollA - i);
+    return d >= 1 ? 0 : 1 - d;
   }
 
   // 当前节目信息层（**固定在底部、不随海报滑动**）：海报滑动时只更新这里的文字
@@ -2109,15 +2431,27 @@ export struct HomeView {
         .width('100%')
         .height(76)
 
-      // 轮播指示器：**居中、偏下**；选中项为主色加长条（恢复原样式，随 heroIndex 切换）
+      // 轮播指示器：**居中、偏下**。选中项=主色长胶囊，且随海报滑动**跟手变形**
+      //   （用户 2026-11-07 定稿：要有中间态，随滑动状态实时变化，不是翻页后才跳一下）。
+      //   · 宽度：按"活动位置"到该点的距离线性插值（相邻两点宽度之和恒为 21vp → 整排居中不抖）
+      //   · 颜色：底层灰点 + 上层主色（opacity=活跃度），跨页时两点之间连续过渡
       Row({ space: 5 }) {
         ForEach(this.heroMovies, (hm: Movie, i: number) => {
-          Row()
-            .width(i === this.heroIndex ? 16 : 5)
-            .height(5)
-            .borderRadius(2.5)
-            .backgroundColor(i === this.heroIndex ? $r('app.color.tv_primary') : 'rgba(255,255,255,0.45)')
-            .animation({ duration: 200, curve: Curve.Friction })
+          Stack() {
+            Row()
+              .width(this.heroDotW(i))
+              .height(5)
+              .borderRadius(2.5)
+              .backgroundColor('rgba(255,255,255,0.45)')
+            Row()
+              .width(this.heroDotW(i))
+              .height(5)
+              .borderRadius(2.5)
+              .backgroundColor($r('app.color.tv_primary'))
+              .opacity(this.heroDotOn(i))
+          }
+          .width(this.heroDotW(i))
+          .height(5)
         }, (hm: Movie, i: number) => `dot_${hm.siteKey}_${hm.vodId}_${i}`)
       }
       .width('100%')
@@ -2224,38 +2558,30 @@ export struct HomeView {
           .fontSize(21)
           .fontWeight(FontWeight.Bold)
           .fontColor($r('app.color.tv_primary'))
-          // 沉浸式下海报明暗不定：极淡投影保证可读，替代整条面纱（不压暗海报）
-          .textShadow(this.immersiveHead()
-            ? { radius: 5, color: '#59000000', offsetX: 0, offsetY: 1 }
-            : { radius: 0, color: Color.Transparent, offsetX: 0, offsetY: 0 })
+          // ★不加文字投影（用户 2026-11-07 定稿："去除顶部 APP 名称、类型名称下方的文字阴影"）。
+          //   页头已有毛玻璃/底色渐变做底，投影只会让标题显脏、发虚。
 
-        // ★片源选择器：**磨砂毛玻璃**胶囊（用户定稿，随日夜间调明暗）。
+        // ★片源切换：**纯图标**圆底按钮（用户 2026-11-05 定稿："和右边的搜索按钮类似，不要展示名称"）。
+        //   与搜索/我的两颗按钮**完全同规格**：38×38 / 圆角 19 / 20×20 图标 / tv_glass_thin + 1px 描边。
         //   ★不用 Button：Button 的默认主题色底必须靠 `backgroundColor(Transparent)` 压掉，
         //     而 backgroundColor 与 backgroundBlurStyle 会互相干扰（材质被压没）→ 改用 Row 自绘。
         //   ★Emby 源（type4）时不显示：它是一台服务器、源列表里只有它自己，无源可切（用户 2026-10-17 定稿）
         if (!this.embyActive()) {
-          Row({ space: 4 }) {
-            Text(this.siteName())
-              .fontSize(13)
-              .fontColor($r('app.color.tv_glass_txt'))
-              .maxLines(1)
-              .constraintSize({ maxWidth: 150 })
-            Text(this.siteTypeLabel())
-              .fontSize(9)
-              .fontColor($r('app.color.tv_primary'))
-            Image($r('app.media.ic_chevron_down'))
-              .width(13)
-              .height(13)
+          Row() {
+            Image($r('app.media.ic_switch_source'))
+              .width(20)
+              .height(20)
               .fillColor($r('app.color.tv_glass_txt'))
           }
+          .justifyContent(FlexAlign.Center)
           .backgroundColor($r('app.color.tv_glass_thin'))
           .backgroundBlurStyle(BlurStyle.COMPONENT_THICK, { colorMode: ThemeColorMode.SYSTEM, scale: Theme.GLASS_BLUR_SCALE })
           .border({ width: 1, color: $r('app.color.tv_glass_line') })
-          .borderRadius(18)
-          .height(34)
-          .padding({ left: 12, right: 10 })
-          .clickEffect({ level: ClickEffectLevel.LIGHT, scale: Theme.SCALE_CARD })
-          .accessibilityText('切换片源')
+          .borderRadius(19)
+          .width(38)
+          .height(38)
+          .clickEffect({ level: ClickEffectLevel.LIGHT, scale: Theme.SCALE_ICON })
+          .accessibilityText(`切换片源，当前 ${this.siteName()}`)
           .onClick(() => {
             this.showSiteSheet = true;
             this.probeSites(); // 展开即开始检测各源可用性
@@ -2308,7 +2634,9 @@ export struct HomeView {
       }
       .width('100%')
       .height(46)
-      .padding({ left: 14, right: 6 })
+      // ★左右留白对称（用户 2026-11-07："RR影视 距左边界与'我的'按钮距右边界不一致，右边太小"）：
+      //   原来 right=6 导致右侧图标贴边；统一 14，与下方筛选钮的 margin({right:14}) 也对齐。
+      .padding({ left: 14, right: 14 })
 
       // 分类：按源动态适配（源 class 的顶级分类；无层级源平铺全部）
       if (this.topLevelClasses().length > 0) {
@@ -2319,11 +2647,7 @@ export struct HomeView {
               Text('首页')
                 .fontSize(13)
                 .fontColor(this.chipTextColor(this.topTab === ''))
-                // ★通透玻璃底的**颜色由背后画面决定**，白字可能落到模糊后的浅色上——
-                //   加一层极淡投影做"描边"，任何底色下都能立住（用户 2026-10-18"很突兀/不透明"
-                //   改通透后暴露出来的可读性问题）。选中态是主色实底，不需要投影。
-                .textShadow(this.topTab === '' ? { radius: 0, color: Color.Transparent, offsetX: 0, offsetY: 0 }
-                  : { radius: 3, color: '#59000000', offsetX: 0, offsetY: 1 })
+                // ★chip 文字不加投影（用户 2026-11-07 定稿）。可读性由玻璃底 + 1px 描边保证。
                 .height(30)
                 .padding({ left: 12, right: 12 })
                 .backgroundColor(this.chipBgColor(this.topTab === ''))
@@ -2345,9 +2669,7 @@ export struct HomeView {
                 Text(c.typeName)
                   .fontSize(13)
                   .fontColor(this.chipTextColor(this.topTab === c.typeId))
-                  // 通透玻璃底上给文字加投影（同「首页」chip），选中态主色底则不需要
-                  .textShadow(this.topTab === c.typeId ? { radius: 0, color: Color.Transparent, offsetX: 0, offsetY: 0 }
-                    : { radius: 3, color: '#59000000', offsetX: 0, offsetY: 1 })
+                  // ★chip 文字不加投影（同「首页」chip，用户 2026-11-07 定稿）
                   .height(30)
                   .padding({ left: 12, right: 12 })
                   // 未选中：半透明玻璃底；选中：主色实底（配色见 chipBgColor）
@@ -2370,6 +2692,11 @@ export struct HomeView {
           }
           .scrollable(ScrollDirection.Horizontal)
           .scrollBar(BarState.Off)
+          // ★超量滑动（用户 2026-11-07）：分类条滑到头继续拖时有回弹，手感不再"撞墙"
+          .edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true })
+          // ★右端淡出（用户 2026-11-07）：分类条不进滚动区、钉在右侧，最后一颗 chip 滑到头会
+          //   与它硬贴甚至被压住。给滚动容器加 fading edge，chip 临近边界时渐隐 → 与筛选钮自然叠化。
+          .fadingEdge(true, { fadingEdgeLength: LengthMetrics.vp(24) })
           .id('classScrollArea')
           .layoutWeight(1)
 
@@ -2495,6 +2822,8 @@ export struct HomeView {
           }
           .scrollable(ScrollDirection.Horizontal)
           .scrollBar(BarState.Off)
+          // 筛选面板的选项行同样给超量滑动，与分类条手感一致
+          .edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true })
           .layoutWeight(1)
         }
         .width('100%')
@@ -2666,17 +2995,94 @@ export struct HomeView {
     return n;
   }
 
+  /**
+   * ★分类页页头改为**悬浮毛玻璃**（用户 2026-11-05 定稿）：
+   *   旧版页头在流内、整块铺 `tv_bg`，切到「电影/电视剧」后顶部就是一条**实心色块**，
+   *   与海报之间是硬切边。现改为：页头浮在列表之上，顶部最不透明、向下渐透，
+   *   海报列表从屏幕顶端开始滚动，向上滚时从页头下方被虚化透出。
+   * 仅"分类浏览 + 已有列表数据"这一态启用；欢迎/错误/骨架/沉浸首屏保持原流式布局，避免回归。
+   */
+  private headOverlay(): boolean {
+    return !this.immersiveHead() && this.topTab !== '' && this.movies.length > 0;
+  }
+
+  /**
+   * 悬浮页头总高（含状态栏避让 + 分类条上下间距），供列表首项占位用。
+   * 与 HeaderStack 的结构一一对应：顶栏 46 / 分类条 margin.top 10 + chip 30 + margin.bottom。
+   */
+  private headBandH(): number {
+    const hasChips: boolean = this.topLevelClasses().length > 0;
+    // ★玻璃底边 = 最后一个头部元素（分类条）底边 + GLASS_TAIL_VP；
+    //   模糊从元素底边再往下 GLASS_FADE_VP 才归零。三段式的说明见 common/GlassBlur.ets 顶部。
+    return this.safeTop + 46 + (hasChips ? 10 + 30 : 0) + GLASS_TAIL_VP;
+  }
+
+  /**
+   * 页头毛玻璃（分类页与沉浸首页**共用同一套**，用户 2026-11-05 定稿）：
+   * ① 背板分段递减模糊（顶部最强 → 末段几乎不模糊）
+   * ② 底色顶部不透明 → 底部完全透明，与 ① 同步归零
+   * ③ 页头内容（菜单栏 + 分类条）；筛选面板作为延伸浮层挂在页头下方
+   * ★三者叠在**同一个 Stack** 里，菜单栏与分类条因此是**一整块**连续的玻璃。
+   */
+  @Builder
+  HeaderGlass() {
+    Stack({ alignContent: Alignment.Top }) {
+      // ① 背板模糊：**没有**。页头的「变半径模糊」由下方滚动内容自己承担
+      //   （Grid 上的 `linearGradientBlur`）——这样是**真·半径渐变**，不是"均匀模糊 + 透明度衰减"，
+      //   也就不会出现分层。原因见 `common/GlassBlur.ets` 顶部注释。
+
+      // ② 底色：顶部不透明 → 底部完全透明
+      //   ★只留两个 stop（单条线性渐变），与 `components/GlassHeader` 完全同参。
+      //     旧的第三个 stop(0.45) 让前 45% 变成完全平坦的一段，到 0.45 才突然开始下降 ——
+      //     `linearGradient` 不做缓动，那道斜率断点与模糊曲线的 45% 折角重合，
+      //     真机上看成一条横穿「RR影视」的硬线（用户 2026-11-05 第二次报障）。
+      Column()
+        .width('100%')
+        .height(this.headBandH())
+        .linearGradient({
+          angle: 180, // 180 = 自上而下（stop0 在顶部）
+          colors: [
+            [$r('app.color.tv_head_glass'), 0.0],
+            [$r('app.color.tv_bg_alpha0'), 1.0]
+          ]
+        })
+        .hitTestBehavior(HitTestMode.None)
+
+      // ③ 页头内容（沉浸态 HeaderStack 自己加 safeTop，这里不重复）
+      Column() {
+        this.HeaderStack()
+      }
+      .width('100%')
+      .padding({ top: this.immersiveHead() ? 0 : this.safeTop })
+
+      if (this.topTab !== '' && this.showFilter && this.filterGroups.length > 0) {
+        // 面板本身有 left/right/bottom 的 margin，不能再调一次 margin（会互相覆盖）
+        // ★用 margin 顶到页头下方（只占面板自身高度）。
+        //   ❌ 不能用 `padding({top})`：那会让外层容器**连页头区域一起**变高，
+        //      整块变成触摸目标 → 上方菜单栏/分类条全部点不动、筛选按钮也点不动（真机报障）。
+        Column() {
+          this.FilterPanel()
+        }
+        .width('100%')
+        .margin({ top: this.headBandH() })
+      }
+    }
+    .width('100%')
+  }
+
   build() {
     // ★alignContent Top：悬浮层（顶栏+节目信息）是自动高度，默认居中会跑到屏幕中部
     Stack({ alignContent: Alignment.Top }) {
       Column() {
-        // 无首屏横幅时（启动/空/错）：顶栏与分类条在流内；有横幅时它们改为悬浮（见下方浮层）
-        if (!this.immersiveHead()) {
+        // 无首屏横幅时（启动/空/错）：顶栏与分类条在流内；
+        // 有横幅（沉浸首屏）或分类网格（悬浮页头）时改为浮层（见下方）
+        if (!this.immersiveHead() && !this.headOverlay()) {
           this.HeaderStack()
         }
 
         // 筛选面板（仅分类浏览）：紧贴分类条下方，展开时列表整体下移；与聚合首页同款
-        if (!this.immersiveHead() && this.topTab !== '' && this.showFilter && this.filterGroups.length > 0) {
+        // （悬浮页头时挂在浮层里，否则会落在浮层下面被盖住）
+        if (!this.immersiveHead() && !this.headOverlay() && this.topTab !== '' && this.showFilter && this.filterGroups.length > 0) {
           this.FilterPanel()
         }
 
@@ -2727,6 +3133,16 @@ export struct HomeView {
             Column() {
               Refresh({ refreshing: $$this.refreshing }) {
                 Grid() {
+                  // ★首项占位（悬浮页头）：让第一排海报从页头下方开始，
+                  //   同时保留"滚上去能穿过页头"——毛玻璃才透得出画面。
+                  //   `- rowsGap` 抵消网格行间距，保证与页头底边的视觉间距与旧版一致。
+                  if (this.headOverlay()) {
+                    GridItem() {
+                      Row().width('100%').height(Math.max(0, this.headBandH() - 12))
+                    }
+                    .columnStart(0)
+                    .columnEnd(this.gridColumnCount() - 1)
+                  }
                   LazyForEach(this.ds, (m: Movie, idx: number) => {
                     GridItem() {
                       MovieCard({
@@ -2751,9 +3167,26 @@ export struct HomeView {
                 .width('100%')
                 .height('100%')
                 .scrollBar(BarState.Off)
+                .edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true })
+                // ★页头「变半径模糊」：模糊对象是**列表自己**，渐变锚定在容器（=视口），
+                //   顶部满半径、到页头底边衰减为 0 → 海报滚到页头下面被逐步虚化，且没有分层/硬边。
+                .linearGradientBlur(
+                  this.headOverlay() ? vp2px(GLASS_RADIUS_VP) : 0,
+                  glassBlurOptions(this.headBandH(), this.winHeight)
+                )
+                // ★开始滑动节目列表即收起筛选面板（用户 2026-11-05 要求；与聚合首页同一套交互）
+                .onScroll(() => {
+                  if (this.showFilter) {
+                    this.getUIContext().animateTo({ duration: 240, curve: Curve.Friction }, () => {
+                      this.showFilter = false;
+                    });
+                  }
+                })
                 .onScrollIndex((first: number, last: number) => {
                   // 预取：距末尾 2 行（6 张卡）内提前拉下一页
-                  if (this.movies.length > 0 && last >= this.movies.length - 6
+                  // ★悬浮页头时第 0 项是占位，真实卡片索引要减 1
+                  const lastCard: number = this.headOverlay() ? last - 1 : last;
+                  if (this.movies.length > 0 && lastCard >= this.movies.length - 6
                     && this.page < this.pageCount && !this.listLoading) {
                     Logger.info(TAG, `prefetch next page (last=${last}, total=${this.movies.length})`);
                     this.fetchList(false);
@@ -2800,15 +3233,22 @@ export struct HomeView {
       .height('100%')
       .backgroundColor($r('app.color.tv_bg'))
       // 沉浸式：去掉顶部内边距，海报顶到屏幕最上缘（状态栏区域由渐隐层保证可读）
-      .padding({ top: this.immersiveHead() ? 0 : this.safeTop })
+      // 悬浮页头：内容同样从 y=0 开始，好让海报能滚到页头毛玻璃下面
+      .padding({ top: this.immersiveHead() || this.headOverlay() ? 0 : this.safeTop })
 
-      // 沉浸式：菜单（顶栏 + 分类条）悬浮在通栏海报**上方**；节目信息在**下方**随海报
+      // ★页头浮层（2026-11-05 定稿，分类页与沉浸首页**同一套**）：
+      //   菜单栏 + 分类条叠在一块**连续**的毛玻璃里，顶部最不透明、底部渐透且模糊几乎归零，
+      //   海报从下面滚过时被虚化透出，交界处没有硬边。
       if (this.immersiveHead()) {
         Column() {
-          this.HeaderStack()
+          this.HeaderGlass()
         }
         .width('100%')
         .transition(TransitionEffect.OPACITY.animation({ duration: 420, curve: Curve.Friction }))
+      }
+
+      if (this.headOverlay()) {
+        this.HeaderGlass()
       }
 
       // 片源列表（2026-10-18 改造）：**毛玻璃浮层 + 不遮盖系统状态栏**

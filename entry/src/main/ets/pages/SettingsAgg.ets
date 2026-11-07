@@ -2,6 +2,8 @@ import { AppState } from '../model/AppState';
 import { Site } from '../model/Models';
 import { Theme } from '../common/Theme';
 import { NavStack } from '../common/NavStack';
+import { GlassHeader } from '../components/GlassHeader';
+import { glassBlurOptions, GLASS_RADIUS_VP, GLASS_TAIL_VP } from '../common/GlassBlur';
 import { SettingRadioRow } from '../components/SettingRows';
 import { DialogCenter } from '../common/DialogCenter';
 
@@ -13,6 +15,7 @@ import { DialogCenter } from '../common/DialogCenter';
 @Component
 export struct SettingsAgg {
   @StorageProp('safeTop') safeTop: number = 0;
+  @StorageProp('winHeight') winHeight: number = 720;
   @State pageIn: boolean = false; // 入场动效门控
   @StorageProp('safeBottom') safeBottom: number = 0;
   @State aggScope: string = 'active';
@@ -67,38 +70,44 @@ export struct SettingsAgg {
     }, 60);
   }
 
+  // 顶栏：由 GlassHeader 承载（毛玻璃，内容从下面滚过）
+  @Builder
+  TitleBar() {
+    Row({ space: 6 }) {
+      Button() {
+        Image($r('app.media.ic_back'))
+          .width(20)
+          .height(20)
+          .fillColor($r('app.color.tv_text'))
+      }
+      .type(ButtonType.Circle)
+      .backgroundColor(Color.Transparent)
+      .width(38)
+      .height(38)
+      .clickEffect({ level: ClickEffectLevel.LIGHT, scale: Theme.SCALE_ICON })
+      .accessibilityText('返回')
+      .onClick(() => {
+        NavStack.pop();
+      })
+
+      Text('聚合设置')
+        .fontSize(17)
+        .fontWeight(FontWeight.Bold)
+        .fontColor($r('app.color.tv_text'))
+        .layoutWeight(1)
+    }
+    .width('100%')
+    .height(50)
+    .padding({ left: 8, right: 8 })
+  }
+
   build() {
     NavDestination() {
-      Column() {
-        Row({ space: 6 }) {
-          Button() {
-            Image($r('app.media.ic_back'))
-              .width(20)
-              .height(20)
-              .fillColor($r('app.color.tv_text'))
-          }
-          .type(ButtonType.Circle)
-          .backgroundColor(Color.Transparent)
-          .width(38)
-          .height(38)
-          .clickEffect({ level: ClickEffectLevel.LIGHT, scale: Theme.SCALE_ICON })
-          .accessibilityText('返回')
-          .onClick(() => {
-            NavStack.pop();
-          })
-
-          Text('聚合设置')
-            .fontSize(17)
-            .fontWeight(FontWeight.Bold)
-            .fontColor($r('app.color.tv_text'))
-            .layoutWeight(1)
-        }
-        .width('100%')
-        .height(50)
-        .padding({ left: 8, right: 8 })
-
+      Stack({ alignContent: Alignment.Top }) {
         Scroll() {
           Column({ space: 10 }) {
+            // 页头占位（随滚动滚走 → 内容可穿到毛玻璃下面）
+            Blank().height(this.safeTop + 50 + GLASS_TAIL_VP)
             Column() {
               SettingRadioRow({
                 title: '全部源',
@@ -188,13 +197,23 @@ export struct SettingsAgg {
           .padding({ left: 14, right: 14, top: 2, bottom: 10 })
           .constraintSize({ minHeight: '100%' })
         }
-        .layoutWeight(1)
+        .width('100%')
+        .height('100%')
         .scrollBar(BarState.Off)
+        .edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true })
+        // ★页头变半径模糊：模糊对象是滚动内容自己，渐变锚定视口
+        .linearGradientBlur(
+          vp2px(GLASS_RADIUS_VP),
+          glassBlurOptions(this.safeTop + 50 + GLASS_TAIL_VP, this.winHeight)
+        )
+
+        GlassHeader({ bandH: 50 + GLASS_TAIL_VP }) {
+          this.TitleBar()
+        }
       }
       .width('100%')
       .height('100%')
       .backgroundColor($r('app.color.tv_bg'))
-      .padding({ top: this.safeTop })
       // 入场动效（2026-10-18）：配合 aboutToAppear 的 animateTo，只播一次
       .opacity(this.pageIn ? 1 : 0)
       .translate({ y: this.pageIn ? 0 : 16 })

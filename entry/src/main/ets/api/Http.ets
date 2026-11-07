@@ -1,5 +1,4 @@
 import http from '@ohos.net.http';
-import connection from '@ohos.net.connection';
 import util from '@ohos.util';
 import { Logger } from '../common/Logger';
 
@@ -8,16 +7,7 @@ const TAG: string = 'Http';
 const UA: string = 'Mozilla/5.0 (Linux; Android 13; HarmonyOS) AppleWebKit/537.36 (KHTML, like Gecko) ' +
   'Chrome/124.0.0.0 Mobile Safari/537.36';
 
-/** 全局代理配置（设置页持久化在 AppState，启动时回灌；Http 不反向依赖 model 层避免循环） */
-export class ProxyConf {
-  on: boolean = false;
-  host: string = '';
-  port: number = 0;
-  user: string = '';
-  pass: string = '';
-}
-
-/** 请求超时预设（§3.2）：浏览走宽松档；探测/直链校验走短档——
+/** 请求超时预设：浏览走宽松档；探测/直链校验走短档——
  *  探测短超时是聚合波次速度与自动换源体验的前提（慢站不能拖住整波）。 */
 export class HttpPreset {
   static readonly BROWSE_CONNECT: number = 10000;
@@ -37,33 +27,6 @@ export class Http {
   // 播放器带请求头播放时复用同一 UA
   static ua(): string {
     return UA;
-  }
-
-  private static proxyConf: ProxyConf | null = null;
-
-  /** 设置全局代理（null/未启用=直连）。调用方：AppState 持久化后回灌、设置页修改时即时生效 */
-  static setProxy(conf: ProxyConf | null): void {
-    const c = conf;
-    if (c !== null && c.on && c.host.length > 0 && c.port > 0 && c.port <= 65535) {
-      Http.proxyConf = c;
-      Logger.info(TAG, `proxy on ${c.host}:${c.port}`);
-    } else {
-      Http.proxyConf = null;
-      Logger.info(TAG, 'proxy off');
-    }
-  }
-
-  private static applyProxy(options: http.HttpRequestOptions): void {
-    const c = Http.proxyConf;
-    if (c === null) {
-      return;
-    }
-    const p: connection.HttpProxy = { host: c.host, port: c.port, exclusionList: [] };
-    if (c.user.length > 0) {
-      p.username = c.user;
-      p.password = c.pass;
-    }
-    options.usingProxy = p;
   }
 
   /** 站点级覆盖后的生效连接超时：site.timeoutMs 优先，否则用预设档 */
@@ -93,7 +56,6 @@ export class Http {
         readTimeout: readTimeout,
         expectDataType: http.HttpDataType.ARRAY_BUFFER
       };
-      Http.applyProxy(options);
       const resp = await client.request(url, options);
       if (resp.responseCode >= 300 || resp.responseCode < 200) {
         throw new Error(`HTTP ${resp.responseCode}`);

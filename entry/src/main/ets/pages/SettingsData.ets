@@ -2,6 +2,8 @@ import { AppState } from '../model/AppState';
 import { Theme } from '../common/Theme';
 import { Toast } from '../common/Toast';
 import { NavStack } from '../common/NavStack';
+import { GlassHeader } from '../components/GlassHeader';
+import { glassBlurOptions, GLASS_RADIUS_VP, GLASS_TAIL_VP } from '../common/GlassBlur';
 import { PosterCache } from '../common/PosterCache';
 import { SettingActionRow } from '../components/SettingRows';
 import { DialogCenter } from '../common/DialogCenter';
@@ -13,14 +15,24 @@ import { DialogCenter } from '../common/DialogCenter';
 @Component
 export struct SettingsData {
   @StorageProp('safeTop') safeTop: number = 0;
+  @StorageProp('winHeight') winHeight: number = 720;
   @State pageIn: boolean = false; // 入场动效门控
   @StorageProp('safeBottom') safeBottom: number = 0;
   @State cacheSize: string = ''; // 海报缓存大小文本（进入页面 / 清空后刷新）
 
-  // 刷新缓存大小显示（统计海报缓存目录：千文件量级、statSync 轻量，直接同步调用）
+  /**
+   * 刷新缓存大小显示。★2026-11-06 分池：低清（网格）与高清（首屏大图）分开记账，
+   * 两池预算不同（40MB / 80MB），合在一起显示会让用户以为「怎么这么大」。
+   */
   private refreshCacheSize(): void {
-    const s = SettingsData.fmtBytes(PosterCache.usedBytes());
-    this.cacheSize = s.length > 0 ? `当前占用 ${s}` : '暂无缓存';
+    const u = PosterCache.usedBreakdown();
+    const low = SettingsData.fmtBytes(u.low);
+    const high = SettingsData.fmtBytes(u.high);
+    if (low.length === 0 && high.length === 0) {
+      this.cacheSize = '暂无缓存';
+      return;
+    }
+    this.cacheSize = `低清 ${low.length > 0 ? low : '0 B'} / 高清 ${high.length > 0 ? high : '0 B'}`;
   }
 
   private static fmtBytes(n: number): string {
@@ -50,38 +62,44 @@ export struct SettingsData {
     }, 60);
   }
 
+  // 顶栏：由 GlassHeader 承载（毛玻璃，内容从下面滚过）
+  @Builder
+  TitleBar() {
+    Row({ space: 6 }) {
+      Button() {
+        Image($r('app.media.ic_back'))
+          .width(20)
+          .height(20)
+          .fillColor($r('app.color.tv_text'))
+      }
+      .type(ButtonType.Circle)
+      .backgroundColor(Color.Transparent)
+      .width(38)
+      .height(38)
+      .clickEffect({ level: ClickEffectLevel.LIGHT, scale: Theme.SCALE_ICON })
+      .accessibilityText('返回')
+      .onClick(() => {
+        NavStack.pop();
+      })
+
+      Text('记录与数据')
+        .fontSize(17)
+        .fontWeight(FontWeight.Bold)
+        .fontColor($r('app.color.tv_text'))
+        .layoutWeight(1)
+    }
+    .width('100%')
+    .height(50)
+    .padding({ left: 8, right: 8 })
+  }
+
   build() {
     NavDestination() {
-      Column() {
-        Row({ space: 6 }) {
-          Button() {
-            Image($r('app.media.ic_back'))
-              .width(20)
-              .height(20)
-              .fillColor($r('app.color.tv_text'))
-          }
-          .type(ButtonType.Circle)
-          .backgroundColor(Color.Transparent)
-          .width(38)
-          .height(38)
-          .clickEffect({ level: ClickEffectLevel.LIGHT, scale: Theme.SCALE_ICON })
-          .accessibilityText('返回')
-          .onClick(() => {
-            NavStack.pop();
-          })
-
-          Text('数据管理')
-            .fontSize(17)
-            .fontWeight(FontWeight.Bold)
-            .fontColor($r('app.color.tv_text'))
-            .layoutWeight(1)
-        }
-        .width('100%')
-        .height(50)
-        .padding({ left: 8, right: 8 })
-
+      Stack({ alignContent: Alignment.Top }) {
         Scroll() {
           Column({ space: 10 }) {
+            // 页头占位（随滚动滚走 → 内容可穿到毛玻璃下面）
+            Blank().height(this.safeTop + 50 + GLASS_TAIL_VP)
             Column() {
               SettingActionRow({
                 icon: $r('app.media.ic_star'),
@@ -114,11 +132,11 @@ export struct SettingsData {
               Divider()
                 .color($r('app.color.tv_divider'))
                 .margin({ left: 46 })
-              // 清空缓存：海报图片磁盘缓存（上限 60MB），删后浏览时自动重新下载，无数据风险
+              // 清空缓存：海报图片磁盘缓存（低清 40MB + 高清 80MB），删后浏览时自动重新下载，无数据风险
               SettingActionRow({
                 icon: $r('app.media.ic_delete'),
                 title: '清空缓存',
-                sub: this.cacheSize.length > 0 ? this.cacheSize : '海报图片缓存',
+                sub: this.cacheSize.length > 0 ? this.cacheSize : '海报图片缓存（低清 40MB + 高清 80MB）',
                 danger: false,
                 onTap: () => {
                   this.confirmClear('清空缓存', '将删除全部海报图片缓存（浏览时会自动重新下载）。确定继续吗？', (): void => {
@@ -158,13 +176,23 @@ export struct SettingsData {
           .padding({ left: 14, right: 14, top: 2, bottom: 10 })
           .constraintSize({ minHeight: '100%' })
         }
-        .layoutWeight(1)
+        .width('100%')
+        .height('100%')
         .scrollBar(BarState.Off)
+        .edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true })
+        // ★页头变半径模糊：模糊对象是滚动内容自己，渐变锚定视口
+        .linearGradientBlur(
+          vp2px(GLASS_RADIUS_VP),
+          glassBlurOptions(this.safeTop + 50 + GLASS_TAIL_VP, this.winHeight)
+        )
+
+        GlassHeader({ bandH: 50 + GLASS_TAIL_VP }) {
+          this.TitleBar()
+        }
       }
       .width('100%')
       .height('100%')
       .backgroundColor($r('app.color.tv_bg'))
-      .padding({ top: this.safeTop })
       // 入场动效（2026-10-18）：配合 aboutToAppear 的 animateTo，只播一次
       .opacity(this.pageIn ? 1 : 0)
       .translate({ y: this.pageIn ? 0 : 16 })

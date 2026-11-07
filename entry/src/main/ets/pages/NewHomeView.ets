@@ -1,4 +1,5 @@
 import { Haptic } from '../common/Haptic';
+import { LengthMetrics } from '@kit.ArkUI';
 import { common } from '@kit.AbilityKit';
 import { AppState } from '../model/AppState';
 import { Site, TypeClass, Movie, DetailParams, FilterGroup, FilterValue, SeriesItem, SeasonRef, VideoPage } from '../model/Models';
@@ -14,7 +15,9 @@ import { ClassTree } from '../common/ClassTree';
 import { AggEngine, SourceBucket } from '../common/AggEngine';
 import { AggCache } from '../common/AggCache';
 import { GridLayout } from '../common/GridLayout';
+import { GlassHeader } from '../components/GlassHeader';
 import { CategoryAlign } from '../common/CategoryAlign';
+import { glassBlurOptions, GLASS_RADIUS_VP, GLASS_TAIL_VP } from '../common/GlassBlur';
 
 const TAG: string = 'NewHome';
 
@@ -53,6 +56,7 @@ class SourceState {
 export struct NewHomeView {
   @StorageProp('safeTop') safeTop: number = 0;
   @StorageProp('winWidth') winWidth: number = 360;
+  @StorageProp('winHeight') winHeight: number = 720;
   @StorageProp('aggSeasonOn') @Watch('onSeasonChange') aggSeasonOn: boolean = true;
   @Prop @Watch('onTick') tick: number = 0;
 
@@ -806,6 +810,8 @@ export struct NewHomeView {
           }
           .scrollable(ScrollDirection.Horizontal)
           .scrollBar(BarState.Off)
+          // 筛选面板的选项行同样给超量滑动，与分类条手感一致
+          .edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true })
           .layoutWeight(1)
         }
         .width('100%')
@@ -824,142 +830,169 @@ export struct NewHomeView {
       .animation({ duration: 260, curve: Curve.Friction }))
   }
 
-  build() {
-    Column() {
-      // 顶栏：无片源切换入口（节目级换源走详情页）
+  /** 网格列数（与 GridLayout.columns 同一组断点，占位项要跨全列） */
+  private gridColumnCount(): number {
+    const w = this.winWidth;
+    if (w >= 1000) {
+      return 6;
+    }
+    if (w >= 720) {
+      return 4;
+    }
+    return 3;
+  }
+
+  /** 悬浮页头总高（含状态栏避让），与 HomeView 的 headBandH 同一套算法：顶栏 46 + 分类条 10/30/18|10 */
+  private headBandH(): number {
+    const chips: boolean = this.hasSite && this.classes.length > 0;
+    // ★与 HomeView 同一口径：玻璃底边 = 分类条底边 + GLASS_TAIL_VP
+    return this.safeTop + 46 + (chips ? 10 + 30 : 0) + GLASS_TAIL_VP;
+  }
+
+  /**
+   * 页头内容：顶栏 + 分类条（与 HomeView.HeaderStack **同一套规格**）。
+   * 用户 2026-11-05："把非聚合状态下的首页头部的设计风格同步到聚合模式下"，
+   * 并移除「已聚合 N 个源」计数（收进数据层，不再占页头）。
+   */
+  @Builder
+  HeaderBlock() {
+    // 顶栏（高 46 / space 6 / padding 14·6，与 HomeView 一致）
+    Row({ space: 6 }) {
+      Text('RR影视')
+        .fontSize(21)
+        .fontWeight(FontWeight.Bold)
+        .fontColor($r('app.color.tv_primary'))
+        // ★不加文字投影（用户 2026-11-07 定稿，与 HomeView 同步）
+
+      Blank()
+
+      // 搜索：圆底图标按钮（tv_glass_thin + 1px 描边，与 HomeView 完全同规格）
+      Row() {
+        Image($r('app.media.ic_search'))
+          .width(20)
+          .height(20)
+          .fillColor($r('app.color.tv_glass_txt'))
+      }
+      .justifyContent(FlexAlign.Center)
+      .backgroundColor($r('app.color.tv_glass_thin'))
+      .backgroundBlurStyle(BlurStyle.COMPONENT_THICK, { colorMode: ThemeColorMode.SYSTEM, scale: Theme.GLASS_BLUR_SCALE })
+      .border({ width: 1, color: $r('app.color.tv_glass_line') })
+      .borderRadius(19)
+      .width(38)
+      .height(38)
+      .clickEffect({ level: ClickEffectLevel.LIGHT, scale: Theme.SCALE_ICON })
+      .accessibilityText('搜索')
+      .onClick(() => {
+        NavStack.pushPage('Search');
+      })
+
+      // 我的：同上
+      Row() {
+        Image($r('app.media.ic_tab_mine_off'))
+          .width(20)
+          .height(20)
+          .fillColor($r('app.color.tv_glass_txt'))
+      }
+      .justifyContent(FlexAlign.Center)
+      .backgroundColor($r('app.color.tv_glass_thin'))
+      .backgroundBlurStyle(BlurStyle.COMPONENT_THICK, { colorMode: ThemeColorMode.SYSTEM, scale: Theme.GLASS_BLUR_SCALE })
+      .border({ width: 1, color: $r('app.color.tv_glass_line') })
+      .borderRadius(19)
+      .width(38)
+      .height(38)
+      .clickEffect({ level: ClickEffectLevel.LIGHT, scale: Theme.SCALE_ICON })
+      .accessibilityText('我的')
+      .onClick(() => {
+        NavStack.pushPage('Mine');
+      })
+    }
+    .width('100%')
+    .height(46)
+    // ★左右留白对称（与 HomeView 顶栏同规格，用户 2026-11-07）：right 6 → 14
+    .padding({ left: 14, right: 14 })
+
+    // 分类 chip 行（与 HomeView 同规格：高 30 / 圆角 15 / 1px 描边 / 未选中加投影）
+    if (this.hasSite && this.classes.length > 0) {
       Row({ space: 8 }) {
-        Text('RR影视')
-          .fontSize(18)
-          .fontWeight(FontWeight.Bold)
-          .fontColor($r('app.color.tv_text'))
-        if (this.aggTotal > 1) {
-          Text(this.aggDone < this.aggTotal
-            ? `已聚合 ${this.aggDone}/${this.aggTotal} 个源`
-            : `${this.aggTotal} 个源已聚合`)
-            .fontSize(11)
-            .fontColor($r('app.color.tv_text_faint'))
-            .padding({ left: 8, right: 8, top: 3, bottom: 3 })
-            .backgroundColor($r('app.color.tv_bg_card'))
-            .borderRadius(10)
+        Scroll() {
+          Row({ space: 8 }) {
+            Text('推荐')
+              .fontSize(13)
+              .fontColor(this.chipTextColor(this.topTab === ''))
+              .height(30)
+              .padding({ left: 12, right: 12 })
+              .backgroundColor(this.chipBgColor(this.topTab === ''))
+              .backgroundBlurStyle(this.topTab === '' ? BlurStyle.NONE : BlurStyle.COMPONENT_THICK,
+                { colorMode: ThemeColorMode.SYSTEM, scale: Theme.GLASS_BLUR_SCALE })
+              .border({ width: 1, color: $r('app.color.tv_glass_line') })
+              .borderRadius(15)
+              .onClick(() => {
+                this.pickTopTab('', '推荐');
+              })
+            ForEach(this.topLevelClasses(), (c: TypeClass) => {
+              Text(c.typeName)
+                .fontSize(13)
+                .fontColor(this.chipTextColor(this.topTab === c.typeId))
+                .height(30)
+                .padding({ left: 12, right: 12 })
+                .backgroundColor(this.chipBgColor(this.topTab === c.typeId))
+                .backgroundBlurStyle(this.topTab === c.typeId ? BlurStyle.NONE : BlurStyle.COMPONENT_THICK,
+                  { colorMode: ThemeColorMode.SYSTEM, scale: Theme.GLASS_BLUR_SCALE })
+                .border({ width: 1, color: $r('app.color.tv_glass_line') })
+                .borderRadius(15)
+                .onClick(() => {
+                  this.pickTopClass(c);
+                })
+            }, (c: TypeClass) => c.typeId)
+          }
+          .padding({ left: 14, right: 8 })
+          .constraintSize({ minWidth: '100%' }) // 内容窄于视口时撑满左对齐（Scroll 会默认居中子组件）
         }
-        Blank()
-        Button() {
-          Image($r('app.media.ic_search'))
-            .width(20)
-            .height(20)
-            .fillColor($r('app.color.tv_glass_txt'))
+        .scrollable(ScrollDirection.Horizontal)
+        .scrollBar(BarState.Off)
+        // ★超量滑动（用户 2026-11-07）：分类条滑到头继续拖时有回弹，手感不再"撞墙"
+        .edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true })
+        // ★右端淡出：与右侧固定的筛选钮交界处渐隐，避免最后一颗 chip 被硬切/压住
+        .fadingEdge(true, { fadingEdgeLength: LengthMetrics.vp(24) })
+        .layoutWeight(1)
+
+        if (this.topTab !== '' && this.filterGroups.length > 0) {
+          // 筛选钮：分类 chip 同族胶囊（三态配色与 HomeView 一致）
+          Row({ space: 4 }) {
+            Image($r('app.media.ic_filter'))
+              .width(14)
+              .height(14)
+              .fillColor(this.filterTint())
+            Text('筛选')
+              .fontSize(13)
+              .fontColor(this.filterTint())
+          }
+          .height(30)
+          .padding({ left: 11, right: 12 })
+          .backgroundColor(this.chipBgColor(this.showFilter))
+          .backgroundBlurStyle(this.showFilter ? BlurStyle.NONE : BlurStyle.COMPONENT_THICK,
+            { colorMode: ThemeColorMode.SYSTEM, scale: Theme.GLASS_BLUR_SCALE })
+          .borderRadius(15)
+          .margin({ right: 14 })
+          .clickEffect({ level: ClickEffectLevel.LIGHT, scale: Theme.SCALE_BTN })
+          .accessibilityText('筛选')
+          .onClick(() => {
+            // 隐式动画：面板自身 transition + 下方列表位移一起平滑过渡
+            this.getUIContext().animateTo({ duration: 260, curve: Curve.Friction }, () => {
+              this.showFilter = !this.showFilter;
+            });
+          })
         }
-        .type(ButtonType.Circle)
-        // ★磨砂毛玻璃圆底（与首页一致）：显式半透明深色底——压掉 Button 默认蓝底 + 保证白图标清晰
-        .backgroundColor($r('app.color.tv_glass_bg'))
-        .backgroundBlurStyle(BlurStyle.COMPONENT_THICK, { colorMode: ThemeColorMode.SYSTEM, scale: Theme.GLASS_BLUR_SCALE })
-        .width(38)
-        .height(38)
-        .clickEffect({ level: ClickEffectLevel.LIGHT, scale: Theme.SCALE_ICON })
-        .accessibilityText('搜索')
-        .onClick(() => {
-          NavStack.pushPage('Search');
-        })
-        Button() {
-          Image($r('app.media.ic_tab_mine_off'))
-            .width(20)
-            .height(20)
-            .fillColor($r('app.color.tv_glass_txt'))
-        }
-        .type(ButtonType.Circle)
-        // ★磨砂毛玻璃圆底（与首页一致）：显式半透明深色底——压掉 Button 默认蓝底 + 保证白图标清晰
-        .backgroundColor($r('app.color.tv_glass_bg'))
-        .backgroundBlurStyle(BlurStyle.COMPONENT_THICK, { colorMode: ThemeColorMode.SYSTEM, scale: Theme.GLASS_BLUR_SCALE })
-        .width(38)
-        .height(38)
-        .clickEffect({ level: ClickEffectLevel.LIGHT, scale: Theme.SCALE_ICON })
-        .accessibilityText('我的')
-        .onClick(() => {
-          NavStack.pushPage('Mine');
-        })
       }
       .width('100%')
-      .height(54)
-      .padding({ left: 14, right: 12 })
+      // 与 HomeView 对齐：上 10；下 18（筛选展开时 10，面板贴着分类条）
+      .margin({ top: 10, bottom: this.showFilter ? 10 : 18 })
+    }
+  }
 
-      // 分类 chip 行：打开即显示
-      if (this.hasSite && this.classes.length > 0) {
-        Row({ space: 8 }) {
-          Scroll() {
-            Row({ space: 8 }) {
-              Text('推荐')
-                .fontSize(13)
-                .fontColor(this.chipTextColor(this.topTab === ''))
-                .padding({ left: 12, right: 12, top: 5, bottom: 5 })
-                .backgroundColor(this.chipBgColor(this.topTab === ''))
-                // 材质同样只在未选中（玻璃底）时叠：选中=纯主色，与筛选面板的选中胶囊完全同色
-                .backgroundBlurStyle(this.topTab === '' ? BlurStyle.NONE : BlurStyle.COMPONENT_THICK,
-                  { colorMode: ThemeColorMode.SYSTEM, scale: Theme.GLASS_BLUR_SCALE })
-                .borderRadius(13)
-                .onClick(() => {
-                  this.pickTopTab('', '推荐');
-                })
-              ForEach(this.topLevelClasses(), (c: TypeClass) => {
-                Text(c.typeName)
-                  .fontSize(13)
-                  .fontColor(this.chipTextColor(this.topTab === c.typeId))
-                  .padding({ left: 12, right: 12, top: 5, bottom: 5 })
-                  .backgroundColor(this.chipBgColor(this.topTab === c.typeId))
-                  // 材质同样只在未选中（玻璃底）时叠：选中=纯主色，与筛选面板的选中胶囊完全同色
-                  .backgroundBlurStyle(this.topTab === c.typeId ? BlurStyle.NONE : BlurStyle.COMPONENT_THICK,
-                    { colorMode: ThemeColorMode.SYSTEM, scale: Theme.GLASS_BLUR_SCALE })
-                  .borderRadius(13)
-                  .onClick(() => {
-                    this.pickTopClass(c);
-                  })
-              }, (c: TypeClass) => c.typeId)
-            }
-            .padding({ left: 14, right: 8 })
-            .constraintSize({ minWidth: '100%' }) // 内容窄于视口时撑满左对齐（Scroll 会默认居中子组件）
-          }
-          .scrollable(ScrollDirection.Horizontal)
-          .scrollBar(BarState.Off)
-          .layoutWeight(1)
-
-          if (this.topTab !== '' && this.filterGroups.length > 0) {
-            // 筛选钮：**分类 chip 同族的胶囊**（漏斗图标 + 文字，与首页 HomeView 同一套）。
-            // 三态：展开=主色实底+白内容；有筛选生效=玻璃底+主色内容；其余=玻璃底+自适应内容
-            Row({ space: 4 }) {
-              Image($r('app.media.ic_filter'))
-                .width(14)
-                .height(14)
-                .fillColor(this.filterTint())
-              Text('筛选')
-                .fontSize(13)
-                .fontColor(this.filterTint())
-            }
-            .height(30)
-            .padding({ left: 11, right: 12 })
-            .backgroundColor(this.chipBgColor(this.showFilter))
-            // 材质同样只在未选中（玻璃底）时叠：选中=纯主色，与筛选面板的选中胶囊完全同色
-            .backgroundBlurStyle(this.showFilter ? BlurStyle.NONE : BlurStyle.COMPONENT_THICK,
-              { colorMode: ThemeColorMode.SYSTEM, scale: Theme.GLASS_BLUR_SCALE })
-            .borderRadius(15)
-            .margin({ right: 14 })
-            .clickEffect({ level: ClickEffectLevel.LIGHT, scale: Theme.SCALE_BTN })
-            .accessibilityText('筛选')
-            .onClick(() => {
-              // 隐式动画：面板自身 transition + 下方列表位移一起平滑过渡
-              this.getUIContext().animateTo({ duration: 260, curve: Curve.Friction }, () => {
-                this.showFilter = !this.showFilter;
-              });
-            })
-          }
-        }
-        .width('100%')
-        // 面板展开时收紧底部间距：面板是分类条的延伸浮层，要"贴"着它
-        .padding({ bottom: this.showFilter ? 6 : 8 })
-      }
-
-      if (this.showFilter && this.topTab !== '' && this.filterGroups.length > 0) {
-        this.FilterPanel()
-      }
-
+  build() {
+    Stack({ alignContent: Alignment.Top }) {
+      Column() {
       // 主体
       if (this.bootError.length > 0) {
         StatusView({
@@ -1004,6 +1037,14 @@ export struct NewHomeView {
       } else {
         Refresh({ refreshing: $$this.refreshing }) {
           Grid() {
+            // ★首项占位（悬浮玻璃页头）：让第一排从页头下方开始，同时保留"滚上去能穿过页头"。
+            //   `- rowsGap` 抵消行间距，保证与页头底边的视觉间距与改版前一致。
+            GridItem() {
+              Row().width('100%').height(Math.max(0, this.headBandH() - 12))
+            }
+            .columnStart(0)
+            .columnEnd(this.gridColumnCount() - 1)
+
             LazyForEach(this.ds, (it: SeriesItem) => {
               GridItem() {
                 SeriesCard({
@@ -1031,9 +1072,12 @@ export struct NewHomeView {
           .width('100%')
           .height('100%')
           .scrollBar(BarState.Off)
+          .edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true })
           .onScrollIndex((first: number, last: number) => {
             // 距末尾 6 张时预取下一页（各源独立 +1 页）
-            if (this.series.length > 0 && last >= this.series.length - 6 && this.hasMoreAny()) {
+            // ★悬浮页头时第 0 项是占位，真实卡片索引要减 1
+            const lastCard: number = last - 1;
+            if (this.series.length > 0 && lastCard >= this.series.length - 6 && this.hasMoreAny()) {
               this.fetchMore();
             }
           })
@@ -1043,11 +1087,37 @@ export struct NewHomeView {
         .onRefreshing(() => {
           this.onPullRefresh();
         })
+        // ★页头变半径模糊：挂在 Refresh 上（不是 Grid）——下拉刷新会把 Grid 整体下移，
+        //   挂在 Grid 上模糊带会跟着走，页头下方会露出一条清晰硬条。
+        .linearGradientBlur(
+          vp2px(GLASS_RADIUS_VP),
+          glassBlurOptions(this.headBandH(), this.winHeight)
+        )
+      }
+      }
+      .width('100%')
+      .height('100%')
+      .backgroundColor($r('app.color.tv_bg'))
+      // 内容从 y=0 起滚：海报才能穿到毛玻璃页头下面（页头高度由首项占位让出）
+      .padding({ top: 0 })
+
+      // ★页头浮层：与非聚合首页（HomeView.HeaderGlass）同一套
+      GlassHeader({ bandH: this.headBandH() - this.safeTop }) {
+        this.HeaderBlock()
+      }
+
+      // 筛选面板：浮层覆盖（**用 margin 顶到页头下方，不能用 padding** —— padding 会让整块变触摸目标，
+      // 页头按钮全部点不动，HomeView 已踩过）
+      if (this.showFilter && this.topTab !== '' && this.filterGroups.length > 0) {
+        Column() {
+          this.FilterPanel()
+        }
+        .width('100%')
+        .margin({ top: this.headBandH() })
       }
     }
     .width('100%')
     .height('100%')
     .backgroundColor($r('app.color.tv_bg'))
-    .padding({ top: this.safeTop })
   }
 }

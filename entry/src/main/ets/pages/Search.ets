@@ -602,6 +602,7 @@ export struct SearchPage {
     .width('100%')
     .layoutWeight(1)
     .scrollBar(BarState.Off)
+    .edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true })
     // 触底即自动加载下一页（无需点"加载更多"）
     .onReachEnd(() => {
       this.maybeAutoLoadMore();
@@ -786,6 +787,7 @@ export struct SearchPage {
     }
     .layoutWeight(1)
     .scrollBar(BarState.Off)
+    .edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true })
     .padding({ left: 14, right: 14, bottom: 16 })
     .transition(EnterAnim.rise(0)) // 首批结果到达、列表挂载时入场
     // 触底即自动加载下一页（按源视图同样不需要手动点）

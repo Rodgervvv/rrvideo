@@ -37,6 +37,13 @@ export class DoubanInfo {
   directors: string = ''; // 空格连接的人名（元数据缺失补全用）
   actors: string = '';
   confidence: number = 2;
+  /**
+   * 封面专用闸门（与 confidence 分开，2026-11-06）：
+   * confidence 2 要求 score≥4（标题+年份+类型+集数都对），但「标题精确 + 年份相同」的
+   * score=3 已足以确认是同一部片，只是类型/集数对不上。旧规则把这类片的封面一律丢弃，
+   * 导致首屏大图永久停在 270 宽。`coverOk` 只用于「能不能拿这张封面」，不影响评分/简介档位。
+   */
+  coverOk: boolean = false;
 }
 
 /**
@@ -184,6 +191,9 @@ export class DoubanApi {
           info.directors = `${o['directors']}`;
           info.actors = `${o['actors']}`;
           info.confidence = typeof o['confidence'] === 'number' ? o['confidence'] as number : 1;
+          info.coverOk = typeof o['coverOk'] === 'boolean'
+            ? o['coverOk'] as boolean
+            : (info.confidence >= 2);
           return info;
         }
       } catch (e) {
@@ -230,6 +240,10 @@ export class DoubanApi {
       info.directors = `${o['directors']}`;
       info.actors = `${o['actors']}`;
       info.confidence = typeof o['confidence'] === 'number' ? o['confidence'] as number : 1;
+      // 老缓存无该字段 → 回落旧规则（confidence>=2），不会突然放宽
+      info.coverOk = typeof o['coverOk'] === 'boolean'
+        ? o['coverOk'] as boolean
+        : (info.confidence >= 2);
       return info;
     } catch (e) {
       return null;
@@ -269,7 +283,7 @@ export class DoubanApi {
           'ratingCount': info.ratingCount, 'intro': info.intro,
           'coverUrl': info.coverUrl,
           'directors': info.directors, 'actors': info.actors,
-          'confidence': info.confidence, '_t': Date.now()
+          'confidence': info.confidence, 'coverOk': info.coverOk, '_t': Date.now()
         });
       }
       AppState.putString(key, value);
@@ -444,6 +458,8 @@ export class DoubanMatcher {
       return null;
     }
     best.confidence = bestScore >= 4 ? 2 : 1;
+    // 封面闸门与置信档位分离：标题精确+年份相同即可出封面（见 isTitleYearExact 注释）
+    best.coverOk = bestScore >= 4 || DoubanMatcher.isTitleYearExact(m, best);
     // 条目详情：评分/集数/首播/简介/演职人员（suggest 只带身份字段，评分等必须二次拉取）
     const detail = await DoubanApi.subject(best.isTv ? 'tv' : 'movie', best.doubanId);
     if (detail !== null) {
@@ -510,6 +526,24 @@ export class DoubanMatcher {
    */
   static norm(s: string): string {
     return TitleKey.seriesKey(s);
+  }
+
+  /**
+   * 封面专用身份确认：**归一化后标题完全相等 + 年份相同**。
+   *
+   * 为什么单独一条（2026-11-06 报障「首屏大图永久低清」）：
+   *   `confidence` 要求 score≥4，而 score 里含「类型相符 +1」「集数相同 +1」。
+   *   源站经常把电影标成「剧情片」、或压根不给集数 → 这两分拿不到，score 只能到 3，
+   *   于是 confidence=1，旧规则就把封面丢了 —— 明明标题和年份都精确对上。
+   *   这里只放行「标题精确 + 年份精确」这一种最硬的组合（前缀包含、缺年份一律不放行）。
+   */
+  static isTitleYearExact(m: Movie, c: DoubanInfo): boolean {
+    const a = DoubanMatcher.norm(m.name);
+    const b = DoubanMatcher.norm(c.title);
+    if (a.length < 2 || b.length < 2 || a !== b) {
+      return false;
+    }
+    return m.year.length >= 4 && c.year.length >= 4 && m.year === c.year;
   }
 
   /** 季号（0 = 无季标记） */

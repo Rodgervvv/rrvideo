@@ -75,6 +75,10 @@
     {
       "name": "tv_glass_line",
       "value": "#1FFFFFFF"
+    },
+    {
+      "name": "tv_head_glass",
+      "value": "#99000000"
     }
   ]
 }

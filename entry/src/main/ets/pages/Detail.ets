@@ -1793,6 +1793,7 @@ export struct Detail {
         }
         .layoutWeight(1)
         .scrollBar(BarState.Off)
+        .edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true })
         .onScroll((x: number, y: number) => {
           this.scrollY = y;
         })

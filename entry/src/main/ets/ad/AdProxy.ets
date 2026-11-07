@@ -4,12 +4,12 @@ import { util } from '@kit.ArkTS';
 import { Logger } from '../common/Logger';
 import { Http } from '../api/Http';
 import { AdFilter, AdFilterResult } from '../common/AdFilter';
+import { lanIpv4 } from '../common/LanIp';
 
 const TAG: string = 'AdProxy';
 const SEND_CHUNK: number = 512 * 1024;
 const MAX_PLAYLIST_CHARS: number = 4 * 1024 * 1024; // 播放列表累积上限（防异常大响应）
 const SNIFF_BYTES: number = 16;                     // #EXTM3U 魔数判定所需最小字节
-const LOOPBACK: string = '127.0.0.1';               // ★ 只绑回环：本机播放无需局域网可达
 const MAX_ENTRIES: number = 4000;                   // 条目上限（一集约 2-3 条，4000 足够长会话）
 
 /** 一条代理条目：上游地址 + 要注入的请求头 */
@@ -36,6 +36,12 @@ class Entry {
 export class AdProxy {
   private server: socket.TCPSocketServer | null = null;
   private port: number = 0;
+  /** 实际监听地址（探针：局域网 IP 或 127.0.0.1） */
+  private bindHost: string = '';
+  /** 自检用的地址（绑 0.0.0.0 时回落到 127.0.0.1） */
+  private selfHost: string = '';
+  /** 会话令牌：路径带它才服务，避免局域网他人借用本代理 */
+  private token: string = '';
   private entries: Map<number, Entry> = new Map<number, Entry>();
   private nextId: number = 1;
   /** 策略 (a) 用：media 清单 id → 分片绝对地址表（把长 URL 压成下标，避免 URL 爆炸） */
@@ -80,12 +86,17 @@ export class AdProxy {
       this.stopInternal();
     }
     const srv = socket.constructTCPSocketServerInstance();
+    // 绑局域网 IPv4（真机实证 AVPlayer 接受），取不到退回回环
+    const lan: string = lanIpv4();
+    this.bindHost = lan.length > 0 ? lan : '127.0.0.1';
+    this.selfHost = this.bindHost;
+    this.token = AdProxy.makeToken();
     try {
-      await srv.listen({ address: LOOPBACK, port: 0, family: 1 });
+      await srv.listen({ address: this.bindHost, port: 0, family: 1 });
       const addr = await srv.getLocalAddress();
       this.port = addr.port !== undefined ? addr.port : 0;
     } catch (e) {
-      Logger.error(TAG, `listen fail: ${(e as Error).message}`);
+      Logger.error(TAG, `listen fail (${this.bindHost}): ${(e as Error).message}`);
       return false;
     }
     if (this.port <= 0) {
@@ -95,7 +106,7 @@ export class AdProxy {
     srv.on('connect', (conn: socket.TCPSocketConnection) => {
       this.handle(conn);
     });
-    Logger.info(TAG, `up ${LOOPBACK}:${this.port}`);
+    Logger.info(TAG, `up ${this.bindHost}:${this.port} token=${this.token.substring(0, 6)}…`);
     // 新起的服务器也自检一次：确认 accept→message→serve→send 整条链路真的通。
     // 不通就当我们没起来过（urlFor 原样返回上游地址，直连远比坏代理强）。
     return await this.selfCheck();
@@ -113,7 +124,7 @@ export class AdProxy {
     }
     const client = http.createHttp();
     try {
-      const resp = await client.request(`http://${LOOPBACK}:${port}/p/__selfcheck__`, {
+      const resp = await client.request(`http://${this.selfHost}:${port}/p/${this.token}/__selfcheck__`, {
         method: http.RequestMethod.GET,
         header: { 'Connection': 'close' },
         connectTimeout: 2000,
@@ -165,7 +176,7 @@ export class AdProxy {
       return url;
     }
     const id = this.register(url, headers);
-    return `http://${LOOPBACK}:${this.port}/p/i${id}`;
+    return `http://${this.bindHost}:${this.port}/p/${this.token}/i${id}${AdProxy.suffixFor(url)}`;
   }
 
   private register(url: string, headers: Record<string, string>): number {
@@ -259,10 +270,18 @@ export class AdProxy {
       await AdProxy.sendText(conn, 404, 'Not Found', 'text/plain', 'not found');
       return;
     }
-    // 路径：/p/i<id>          → 清单或分片
-    //      /p/i<id>/s<idx>    → 策略 (a) 下的第 idx 个分片（长 URL 压成下标）
+    // 路径：/p/<token>/i<id>          → 清单或分片
+    //      /p/<token>/i<id>/s<idx>    → 策略 (a) 下的第 idx 个分片（长 URL 压成下标）
     const q = target.indexOf('?');
-    const path = q > 0 ? target.substring(3, q) : target.substring(3);
+    const full = q > 0 ? target.substring(3, q) : target.substring(3);
+    const tokEnd = full.indexOf('/');
+    const tok = tokEnd >= 0 ? full.substring(0, tokEnd) : full;
+    if (this.token.length === 0 || tok !== this.token) {
+      Logger.info(TAG, `reject token: ${tok.substring(0, 8)}`);
+      await AdProxy.sendText(conn, 404, 'Not Found', 'text/plain', 'bad token');
+      return;
+    }
+    const path = tokEnd >= 0 ? full.substring(tokEnd + 1) : '';
     const slash = path.indexOf('/');
     const ref = slash >= 0 ? path.substring(0, slash) : path;
     const sub = slash >= 0 ? path.substring(slash + 1) : '';
@@ -492,8 +511,15 @@ export class AdProxy {
           }
           const out = AdProxy.encode(rewritten);
           const outCt = ctype.toLowerCase().indexOf('mpegurl') >= 0 ? ctype : 'application/vnd.apple.mpegurl';
-          // ★ 清单恒以 200 全文响应：绝不对播放器回 206/Content-Range
-          await sendHead(200, outCt, '', out.byteLength);
+          // ★★2026-11-06 真机实证：AVPlayer 对清单也发 `Range: bytes=0-8191`，
+          //   而上游 CDN 对这种请求回的是 **206 + Content-Range**。代理原先一律回 200，
+          //   AVPlayer 随即报 `CONTAINER_ERR-unsupport container format`（在请求变体之前）。
+          //   现在按 Range 语义回 206（整份重写后的文本作为 0..len-1 段）。
+          if (range.length > 0) {
+            await sendHead(206, outCt, `bytes 0-${out.byteLength - 1}/${out.byteLength}`, out.byteLength);
+          } else {
+            await sendHead(200, outCt, '', out.byteLength);
+          }
           await sendRaw(out.buffer.slice(out.byteOffset, out.byteOffset + out.byteLength));
         } else if (!headerSent) {
           // 整段数据在事件里已到齐（未走过 dataReceive 的发送分支）：补发头+体
@@ -625,7 +651,8 @@ export class AdProxy {
     // 若该源分片其实需要 Referer，这一集就直接播失败了。
     const mode = absList.length > 0 ? await this.modeFor(absList[0], hdrs) : 'b';
     for (let i = 0; i < absList.length; i++) {
-      out[segLineIdx[i]] = (mode === 'b') ? absList[i] : `/p/i${id}/s${i}`;
+      out[segLineIdx[i]] = (mode === 'b') ? absList[i]
+        : `/p/${this.token}/i${id}/s${i}${AdProxy.suffixFor(absList[i])}`;
     }
     if (mode === 'a') {
       this.segLists.set(id, absList);
@@ -636,7 +663,8 @@ export class AdProxy {
   }
 
   /** 把标签行里所有 URI="..." 属性改写成代理地址（大小写两种写法都认） */
-  private rewriteTagUris(line: string, baseUrl: string, hdrs: Record<string, string>): string {
+  private rewriteTagUris(line: string, baseUrl: string, hdrs: Record<string, string>,
+    direct: boolean = false): string {
     let out = '';
     let rest = line;
     while (rest.length > 0) {
@@ -657,8 +685,9 @@ export class AdProxy {
       }
       const uri = rest.substring(vStart, vEnd);
       out += rest.substring(0, vStart);
-      if (uri.length > 0 && uri.indexOf('/p/') !== 0 && uri.indexOf('data:') !== 0) {
-        out += this.proxyUrlFor(AdFilter.resolveUri(uri, baseUrl), hdrs);
+      const abs = AdFilter.resolveUri(uri, baseUrl);
+      if (uri.length > 0 && uri.indexOf('data:') !== 0 && (direct || uri.indexOf('/p/') !== 0)) {
+        out += direct ? abs : this.proxyUrlFor(abs, hdrs);
       } else {
         out += uri;
       }
@@ -669,7 +698,23 @@ export class AdProxy {
 
   private proxyUrlFor(abs: string, hdrs: Record<string, string>): string {
     const id = this.register(abs, hdrs);
-    return `http://${LOOPBACK}:${this.port}/p/i${id}`;
+    // ★2026-11-06 真机实证：AVPlayer 会按 URL 扩展名判媒体类型；代理 URL 若不带 `.m3u8`/`.ts`，
+    //   它在拿到正文后仍报 `CONTAINER_ERR-unsupport container format type`（清单都不解析）。
+    return `http://${this.bindHost}:${this.port}/p/${this.token}/i${id}${AdProxy.suffixFor(abs)}`;
+  }
+
+  /** 取上游 URL 的扩展名（含点），用于给代理 URL 补后缀；取不到返回空串 */
+  private static suffixFor(abs: string): string {
+    const q = abs.indexOf('?');
+    const clean = (q >= 0 ? abs.substring(0, q) : abs).toLowerCase();
+    const slash = clean.lastIndexOf('/');
+    const name = slash >= 0 ? clean.substring(slash + 1) : clean;
+    const dot = name.lastIndexOf('.');
+    if (dot <= 0 || dot === name.length - 1) {
+      return '';
+    }
+    const ext = name.substring(dot);
+    return ext.length <= 6 ? ext : '';
   }
 
   // ===== 分片流量策略 =====
@@ -748,6 +793,16 @@ export class AdProxy {
       await conn.send({ data: out.buffer.slice(out.byteOffset, out.byteOffset + out.byteLength) });
     } catch (e) {
     }
+  }
+
+  /** 会话令牌：32 位十六进制随机串，仅本机播放器持有 */
+  private static makeToken(): string {
+    const HEX = '0123456789abcdef';
+    let s = '';
+    for (let i = 0; i < 32; i++) {
+      s += HEX.charAt(Math.floor(Math.random() * 16));
+    }
+    return s;
   }
 
   private static reasonOf(code: number): string {

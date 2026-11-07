@@ -5,11 +5,16 @@
  * 本机播放代理（ad/AdProxy）、运行时兜底 seek（Player）、投屏（cast/CastProxy）三处共用，
  * 保证「自动过滤」与「手动/兜底」语义完全一致。
  *
- * 事实基础（普查 220 份真实 m3u8，61 份含广告）：
- *   注入器 A「ppvod」（❤量子资源2）：明文注释 `# ppvod-ad-injected v1`
- *   注入器 B「adjump」（❤暴风资源）：分片路径含 `/video/adjump/time/`，无任何注释标记
- *   共通结构：DISCONTINUITY 成对包裹一个短块；广告用绝对路径、正片用相对路径；
- *             同一素材被重复插入 2-3 次；块内时长高度均匀。
+ * 事实基础（2026-11-06 **109 份真实清单**普查，18 个内置源 × 8 部片；含网页播放页解析）：
+ *   注入器 A「ppvod」（❤量子资源2）：明文注释 `# ppvod-ad-injected v1`，7 段 / 25.8s
+ *   注入器 B「adjump」（❤暴风资源）：分片绝对路径 `/video/adjump/time/*.ts`，9 段 / 25.8s
+ *   静默型（影视|电影天堂、非凡资源部分片）：成对 DISCONTINUITY、同目录 md5 命名、无任何标记，4~5 段 / 15.8~19.1s
+ *   共通：广告块整体 **4~9 段 / 15.8~25.8s**，位置在 296s / 1516s / 3834s 等（**从无片头广告**）
+ *   另两类需放过：`#EXT-X-CUE-OUT/SCTE/DATERANGE` 实测 0 次；8/18 个源完全没有 DISCONTINUITY（无从识别）
+ *
+ * ★封装伪影（2026-11-06 新增闸门）：非凡资源部分片按「每 5 段一个 DISCONTINUITY」封装，
+ *   全片 59~63 个块 / 每块约 20s，与真广告块形状完全重叠。唯一可靠区分是「候选块数量与覆盖率」：
+ *   真广告 1~4 块 / 占全片 1.0~2.4%；伪影 59~63 块 / 98.9~99.8%。命中即整份放弃。
  *
  * 设计原则：**宁可漏跳过，也绝不误删正片。**
  * 所有规则按置信度分级，任何存疑情形一律走「安全闸门」放弃过滤、原样透传。
@@ -25,9 +30,18 @@ const AD_PATH_KEYS: string[] = [
 /** 明文广告标记：非 #EXT 注释里出现 ad-inject / ad_inject / adinject 等 */
 const AD_MARK_RE: RegExp = /ad[-_ ]?inject/i;
 
-/** 结构规则允许的广告块上限（分片数 / 时长） */
-const MAX_AD_SEGS: number = 30;
-const MAX_AD_MS: number = 120000;
+/** 结构规则允许的广告块上限（分片数 / 时长）
+ *  ★2026-11-06 按真实数据收紧：109 份真实清单里，广告块实测 4~9 段 / 15.8~25.8s，
+ *    原 30 段 / 120s 给了 4~8 倍余量，等于把"误删一大段正片"的爆炸半径放大。
+ *    60s 仍有 2.3 倍余量（容得下 2~3 条连播广告）。
+ */
+const MAX_AD_SEGS: number = 16;
+const MAX_AD_MS: number = 60000;
+/** 结构规则候选块的数量上限：超过即判「封装伪影」。
+ *  实测分离度：真广告清单 1~4 块；非凡资源部分片的"每 5 段一个 DISCONTINUITY"封装 59~63 块。 */
+const MAX_AD_BLOCKS: number = 8;
+/** 结构规则候选块总时长占全片比例上限：超过同样判「封装伪影」（真广告 1.0%~2.4%，伪影 98.9%~99.8%） */
+const MAX_CANDIDATE_RATIO: number = 0.2;
 /** 结构规则要求：广告目录的分片数占全清单比例低于此值（防「正片中途换 CDN」被误判） */
 const MAX_FOREIGN_RATIO: number = 0.2;
 /** 安全闸门：剔除比例超过此值即判定误检，整体放弃 */
@@ -236,10 +250,12 @@ export class AdFilter {
       seqCount.set(key, (cur === undefined ? 0 : cur) + 1);
     }
 
-    // ---- 逐块判定 ----
+    // ---- 逐块判定（第一遍：R1/R2/R3/R5 + 记录 R4 候选）----
     const isAd: boolean[] = [];
     const conf: number[] = [];
     const reason: string[] = [];
+    /** R4 候选块的时长（-1 = 不是候选）。判定放第二遍，需先按全清单统计排除封装伪影 */
+    const r4Ms: number[] = [];
     for (let bi = 0; bi < blocks.length; bi++) {
       const b = blocks[bi];
       const n = b.end - b.start + 1;
@@ -270,44 +286,93 @@ export class AdFilter {
           rs = 'repeat';
         }
       }
-      // R4 结构性：DISCONTINUITY 成对包裹的**短块**
+      // R4 候选：**成对 DISCONTINUITY + 段数/时长在闸门内**。
+      //   这里只记时长，判定放到第二遍 —— 必须先按全清单统计排除「封装伪影」（见下方闸门）。
       //
-      // ★2026-10-15 修正（真机实证）：原规则额外要求"目录突变"（广告分片与正片分片不同目录），
-      //   但存在大量**全哈希命名、分片直接躺在根目录**的源（目录集合为空），此时目录恒同，
-      //   `allForeign` 永远 false → 整条规则被否决 → 明明有广告却报 "clean"
-      //   （实测：ffzy 的 36590，DISCONTINUITY 在 356.6s / 376.2s 夹住 19.63s 的广告块，
-      //     另有 1695.8s / 1713.2s 夹住 17.36s 的第二段广告，全部因目录相同被判漏）。
-      //   现改为：**成对 DISCONTINUITY + 时长 ≤ MAX_AD_MS 即判定为广告**；
-      //   目录突变/素材重复命中时**升置信度为 2**（不再是准入条件）。
-      //   时长阈值是关键安全阀：正片自身的编码切换块（本例 356.6s / 1319.6s / 1526.0s）
-      //   都远超阈值而被排除；实测命中 2 段共 37s，占全片 1.1%，远低于 ABORT_RATIO 闸门。
+      // ★2026-10-15 真机实证：原规则额外要求"目录突变",但全哈希命名、分片躺在根目录的源
+      //   目录恒同 → 规则被否决 → 明明有广告却报 clean（ffzy 36590 漏掉 19.6s / 17.4s 两段）。
+      //   现改为：成对 DISCONTINUITY + 时长在闸门内即判广告；目录突变只用于升置信度。
+      let cand = -1;
       if (c === 0 && b.hasLeftDisc && b.hasRightDisc && n <= MAX_AD_SEGS) {
-        let dur = 0;
-        let allForeign = true;
+        let d = 0;
         for (let i = b.start; i <= b.end; i++) {
-          dur += segs[i].durMs;
-          if (segs[i].dir === dom) {
-            allForeign = false;
-            break;
-          }
+          d += segs[i].durMs;
         }
-        if (dur <= MAX_AD_MS) {
-          const foreignN = dirCount.get(segs[b.start].dir);
-          const fn = (foreignN === undefined ? 0 : foreignN);
-          if (allForeign && fn < segs.length * MAX_FOREIGN_RATIO) {
-            // 目录也突变：更像广告，提升为高置信
-            c = 2;
-            rs = 'disc-prefix';
-          } else {
-            // 目录未变（哈希命名源）：成对 DISCONTINUITY + 短块 已足够可信
-            c = 1;
-            rs = 'disc-block';
-          }
+        if (d <= MAX_AD_MS) {
+          cand = d;
         }
       }
+      r4Ms.push(cand);
       isAd.push(c > 0);
       conf.push(c);
       reason.push(rs);
+    }
+
+    // ---- 闸门 2.5：封装伪影（★2026-11-06 实测新增）----
+    // 部分源把整片按「每 5 个分片一个 DISCONTINUITY」封装（非凡资源部分片）：
+    // 全片 59~63 个块、每块 5 段约 20s，与真广告块（4~9 段 / 15.8~25.8s）**形状完全重叠**。
+    // 唯一可靠的区分是数量与覆盖率：
+    //   真广告清单：候选 1~4 块，占全片 1.0%~2.4%
+    //   封装伪影：  候选 59~63 块，占全片 98.9%~99.8%
+    // 命中即整份放弃结构规则（一个分片都不删）—— 宁可漏跳，绝不误删。
+    // 注意：只统计「没被 R1/R2/R3/R5 命中」的候选，故带明文标记的真广告不会被这条闸门误伤。
+    let r4Cnt = 0;
+    let r4TotalMs = 0;
+    for (let bi = 0; bi < r4Ms.length; bi++) {
+      if (r4Ms[bi] >= 0) {
+        r4Cnt++;
+        r4TotalMs += r4Ms[bi];
+      }
+    }
+    if (r4Cnt > 0 && (r4Cnt >= MAX_AD_BLOCKS
+      || (totalMs > 0 && r4TotalMs > totalMs * MAX_CANDIDATE_RATIO))) {
+      r.aborted = true;
+      r.abortReason = 'packaging';
+      return r;
+    }
+
+    // ---- 第二遍：对剩下的 R4 候选做结构判定 ----
+    for (let bi = 0; bi < blocks.length; bi++) {
+      if (r4Ms[bi] < 0) {
+        continue;
+      }
+      const b = blocks[bi];
+      let allForeign = true;
+      const fDirs: string[] = [];
+      for (let i = b.start; i <= b.end; i++) {
+        if (segs[i].dir === dom) {
+          allForeign = false;
+          continue;
+        }
+        let hit: boolean = false;
+        for (let k = 0; k < fDirs.length; k++) {
+          if (fDirs[k] === segs[i].dir) {
+            hit = true;
+            break;
+          }
+        }
+        if (!hit) {
+          fDirs.push(segs[i].dir);
+        }
+      }
+      // 块内"最主要的外来目录"在整条清单里有多少分片（越稀有越像广告）。
+      // 取最大值是保守口径：只要有一个外来目录在清单里很常见，就不升级为高置信。
+      let fn = 0;
+      for (let k = 0; k < fDirs.length; k++) {
+        const tot = dirCount.get(fDirs[k]);
+        const v = (tot === undefined ? 0 : tot);
+        if (v > fn) {
+          fn = v;
+        }
+      }
+      if (allForeign && fn < segs.length * MAX_FOREIGN_RATIO) {
+        conf[bi] = 2;
+        reason[bi] = 'disc-prefix';
+      } else {
+        conf[bi] = 1;
+        reason[bi] = 'disc-block';
+      }
+      isAd[bi] = true;
     }
 
     // 闸门 3：live 滚动窗口语义敏感，只允许高置信规则
@@ -349,17 +414,11 @@ export class AdFilter {
     }
 
     // ---- 重建文本 ----
-    // 广告块「右侧的 DISCONTINUITY」挂在下一个块的首分片 tags 上，需单独剥掉
-    const stripDisc: boolean[] = [];
-    for (let i = 0; i < segs.length; i++) {
-      stripDisc.push(false);
-    }
-    for (let bi = 0; bi < blocks.length; bi++) {
-      if (isAd[bi] && blocks[bi].hasRightDisc) {
-        stripDisc[blocks[bi].end + 1] = true;
-      }
-    }
-
+    // ★2026-11-06 真机实证修正：**拼接处必须保留一条 `#EXT-X-DISCONTINUITY`**。
+    //   删掉广告块后，前后正片的 PTS 是跳变的（中间少了一段），按 HLS 规范必须声明不连续；
+    //   旧实现会把「下一块首分片上的那条 DISC」也剥掉，导致 AVPlayer 的总时长估算偏移
+    //   （实测 3193.04s 的清单报成 3199.24s，差 6.2s），seek 跨拼接点时也可能音画不同步。
+    //   现在什么都不剥：广告块自己的左 DISC 随块一起消失，下一块首分片的那条保留 —— 恰好一条。
     const out: string[] = [];
     for (let i = 0; i < head.length; i++) {
       out.push(head[i]);
@@ -386,11 +445,7 @@ export class AdFilter {
       for (let i = b.start; i <= b.end; i++) {
         const s = segs[i];
         for (let k = 0; k < s.tags.length; k++) {
-          const tag = s.tags[k];
-          if (stripDisc[i] && tag.indexOf('#EXT-X-DISCONTINUITY') >= 0) {
-            continue;
-          }
-          out.push(tag);
+          out.push(s.tags[k]);
         }
         out.push(s.uri);
       }

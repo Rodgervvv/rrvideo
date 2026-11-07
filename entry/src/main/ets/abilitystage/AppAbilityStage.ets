@@ -38,9 +38,10 @@ export default class AppAbilityStage extends AbilityStage {
       Logger.info(TAG, `trim caches: agg ${aggBefore} -> 0, search ${searchBefore} -> 0`);
     }
     if (level >= AbilityConstant.MemoryLevel.MEMORY_LEVEL_CRITICAL) {
-      // 极端压力：把待落盘数据刷下去，并淘汰海报磁盘缓存到 30MB（仍保留最近访问的图）
+      // 极端压力：把待落盘数据刷下去，并把**两个池按同一比例**砍半
+      //（用 trimToRatio 而非固定 30MB：固定值会只砍一个池，高清被清空后首屏又要重下大图）
       AppState.flushNow();
-      PosterCache.trimTo(30 * 1024 * 1024);
+      PosterCache.trimToRatio(0.5);
     }
   }
 }

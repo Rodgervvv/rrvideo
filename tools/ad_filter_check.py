@@ -31,6 +31,7 @@ import argparse
 import collections
 import concurrent.futures as cf
 import urllib.request
+import urllib.parse
 import ssl
 
 # 本机 shell 有 HTTP_PROXY/HTTPS_PROXY，会让源请求报 Tunnel connect —— 必须清掉才能直连
@@ -48,8 +49,10 @@ CTX.verify_mode = ssl.CERT_NONE
 # ===== 与 AdFilter.ets 一一对应的常量 =====
 AD_PATH_KEYS = ['/adjump/', '/advert/', '/advertisement/', '/preroll/', '/midroll/', '/ads/']
 AD_MARK_RE = re.compile(r'ad[-_ ]?inject', re.I)
-MAX_AD_SEGS = 30
-MAX_AD_MS = 120000
+MAX_AD_SEGS = 16          # ★2026-11-06 按 109 份真实清单收紧（实测广告 4~9 段）
+MAX_AD_MS = 60000         # 实测最大 25.8s，60s 留 2.3 倍余量
+MAX_AD_BLOCKS = 8         # 结构规则候选块数量上限（超过=封装伪影，真广告 1~4 块）
+MAX_CANDIDATE_RATIO = 0.2 # 候选块总时长占全片比例上限（真广告 1~2.4%，伪影 98.9~99.8%）
 MAX_FOREIGN_RATIO = 0.2
 ABORT_RATIO = 0.4
 
@@ -205,6 +208,7 @@ def filter_playlist(text, base):
     seq_count = collections.Counter(seq_keys)
 
     is_ad, conf, reason = [], [], []
+    r4_ms = []  # R4 候选块时长（-1 = 非候选），判定放第二遍以排除封装伪影
     for bi, (st, en, ld, rd) in enumerate(blocks):
         n = en - st + 1
         c, rs = 0, ''
@@ -237,17 +241,39 @@ def filter_playlist(text, base):
         # R5 同素材重复
         if c < 2 and n >= 2 and seq_count[seq_keys[bi]] >= 2:
             c, rs = 2, 'repeat'
-        # R4 结构性
+        # R4 候选（判定放第二遍：先按全清单统计排除「封装伪影」）
+        cand = -1
         if c == 0 and ld and rd and n <= MAX_AD_SEGS:
             dur = sum(segs[i].dur_ms for i in range(st, en + 1))
-            all_foreign = all(segs[i].dir != dom for i in range(st, en + 1))
-            if all_foreign and dur <= MAX_AD_MS:
-                fn = dir_count[segs[st].dir]
-                if fn < len(segs) * MAX_FOREIGN_RATIO:
-                    c, rs = 1, 'disc-prefix'
+            if dur <= MAX_AD_MS:
+                cand = dur
+        r4_ms.append(cand)
         is_ad.append(c > 0)
         conf.append(c)
         reason.append(rs)
+
+    # 闸门 2.5：封装伪影（每 5 段一个 DISCONTINUITY 的封装方式）
+    r4_cnt = sum(1 for v in r4_ms if v >= 0)
+    r4_total = sum(v for v in r4_ms if v >= 0)
+    if r4_cnt > 0 and (r4_cnt >= MAX_AD_BLOCKS
+                       or (total_ms > 0 and r4_total > total_ms * MAX_CANDIDATE_RATIO)):
+        r['aborted'] = True
+        r['abort_reason'] = 'packaging'
+        return r, set()
+
+    # 第二遍：对剩余候选做结构判定
+    for bi in range(len(blocks)):
+        if r4_ms[bi] < 0:
+            continue
+        st, en = blocks[bi][0], blocks[bi][1]
+        all_foreign = all(segs[i].dir != dom for i in range(st, en + 1))
+        f_dirs = {segs[i].dir for i in range(st, en + 1) if segs[i].dir != dom}
+        fn = max((dir_count.get(d, 0) for d in f_dirs), default=0)
+        if all_foreign and fn < len(segs) * MAX_FOREIGN_RATIO:
+            conf[bi], reason[bi] = 2, 'disc-prefix'
+        else:
+            conf[bi], reason[bi] = 1, 'disc-block'
+        is_ad[bi] = True
 
     if r['is_live']:
         for bi in range(len(blocks)):
@@ -273,11 +299,8 @@ def filter_playlist(text, base):
         r['abort_reason'] = 'ratio'
         return r, set()
 
-    strip_disc = [False] * len(segs)
-    for bi, (st, en, ld, rd) in enumerate(blocks):
-        if is_ad[bi] and rd:
-            strip_disc[en + 1] = True
-
+    # ★2026-11-06 与 ETS 对齐：拼接处**保留**一条 DISCONTINUITY（旧实现会剥掉，
+    #   导致 AVPlayer 总时长估算偏移 6.2s、跨拼接 seek 可能音画不同步）
     prefix, cum = [], 0
     for s in segs:
         prefix.append(cum)
@@ -295,8 +318,6 @@ def filter_playlist(text, base):
         for i in range(st, en + 1):
             s = segs[i]
             for t in s.tags:
-                if strip_disc[i] and '#EXT-X-DISCONTINUITY' in t:
-                    continue
                 out.append(t)
             out.append(s.uri)
     out.extend(tail)
@@ -388,6 +409,21 @@ def _structural_fixture():
             + pre + ad + '#EXT-X-DISCONTINUITY\n' + post + '#EXT-X-ENDLIST\n')
 
 
+def _long_disc_fixture():
+    """★回归用例：成对 DISCONTINUITY 包裹、但**真实时长 200s** 的块必须 0 删除。
+
+    这正是 ETS 旧版 `break` bug 的受害场景：块首就是主导目录分片时，旧实现把 dur
+    只算成一个分片（3s），于是 120s 安全阀失效、整块被当广告删掉。
+    """
+    pre = ''.join('#EXTINF:3,\ncontent/%04d.ts\n' % i for i in range(40))
+    post = ''.join('#EXTINF:3,\ncontent/%04d.ts\n' % (i + 40) for i in range(40))
+    # 50 个 4s 分片 = 200s，同目录（模拟正片中途换编码产生的长块）
+    body = ''.join('#EXTINF:4,\ncontent/%04d.ts\n' % (i + 100) for i in range(50))
+    return ('#EXTM3U\n#EXT-X-TARGETDURATION:7\n#EXT-X-MEDIA-SEQUENCE:0\n'
+            + pre + '#EXT-X-DISCONTINUITY\n' + body + '#EXT-X-DISCONTINUITY\n'
+            + post + '#EXT-X-ENDLIST\n')
+
+
 def _repeat_only_fixture():
     """仅「同素材重复」可识别：广告与正片同目录（R4 不触发），但同一组分片被插了两次"""
     pre = ''.join('#EXTINF:3,\ncontent/c%04d.ts\n' % i for i in range(40))
@@ -462,7 +498,8 @@ def selftest():
     chk('ppvod 区间跨度 = 25760ms',
         len(r['ads']) == 1 and r['ads'][0]['end_ms'] - r['ads'][0]['start_ms'] == 25760)
     chk('ppvod 规则 = marker', len(r['ads']) == 1 and r['ads'][0]['reason'] == 'marker')
-    chk('ppvod 无悬空 DISCONTINUITY', r['text'].count('#EXT-X-DISCONTINUITY') == 0,
+    # ★拼接处必须保留 1 条（删掉广告后前后正片 PTS 跳变，按 HLS 规范要声明不连续）
+    chk('ppvod 拼接处保留 1 条 DISCONTINUITY', r['text'].count('#EXT-X-DISCONTINUITY') == 1,
         '剩 %d' % r['text'].count('#EXT-X-DISCONTINUITY'))
     chk('ppvod 全局标签原样保留',
         '#EXT-X-MEDIA-SEQUENCE:0' in r['text'] and '#EXT-X-ENDLIST' in r['text']
@@ -483,8 +520,9 @@ def selftest():
         chk('adjump(pods=%d) 检出 %d 分片' % (pods, exp), len(rm2) == exp, 'removed=%d' % len(rm2))
         chk('adjump(pods=%d) 与 GT 精确一致' % pods, rm2 == g2)
         chk('adjump(pods=%d) 无广告路径残留' % pods, '/adjump/' not in r2['text'])
-        chk('adjump(pods=%d) 无悬空 DISCONTINUITY' % pods,
-            r2['text'].count('#EXT-X-DISCONTINUITY') == 0)
+        chk('adjump(pods=%d) 拼接处保留 %d 条 DISCONTINUITY' % (pods, pods),
+            r2['text'].count('#EXT-X-DISCONTINUITY') == pods,
+            '剩 %d' % r2['text'].count('#EXT-X-DISCONTINUITY'))
 
     # ---- 3. 结构性规则：无标记、无关键字，只有「成对 DISCONTINUITY + 目录突变」----
     t3 = _structural_fixture()
@@ -492,7 +530,77 @@ def selftest():
     chk('结构性检出 7 分片', len(rm3) == 7, 'removed=%d' % len(rm3))
     chk('结构性规则 = disc-prefix', len(r3['ads']) == 1 and r3['ads'][0]['reason'] == 'disc-prefix',
         str([a['reason'] for a in r3['ads']]))
-    chk('结构性置信度 = 1（中置信）', len(r3['ads']) == 1 and r3['ads'][0]['confidence'] == 1)
+    # ★期望值从 1 改为 2：这条断言原先反映的是 Python 版「只保留 all_foreign 分支、
+    #   从不升级置信度」的旧行为，而 ETS 一直是 `allForeign && 目录稀有 → disc-prefix(c=2)`。
+    #   本次把两边对齐到 ETS 口径。c=2 只影响 live 闸门（live 只保留 c>=2），不影响点播剔除。
+    chk('结构性置信度 = 2（目录突变，高置信）',
+        len(r3['ads']) == 1 and r3['ads'][0]['confidence'] == 2,
+        str([a.get('confidence') for a in r3['ads']]))
+
+    # ---- 3b. ★回归：成对 DISCONTINUITY 但真实时长 200s 的长块，必须 0 删除 ----
+    t3b = _long_disc_fixture()
+    r3b, rm3b = filter_playlist(t3b, BASE)
+    chk('长 DISCONTINUITY 块（200s）0 删除', len(rm3b) == 0,
+        'removed=%d reason=%s' % (len(rm3b), str([a.get('reason') for a in r3b['ads']])))
+    chk('长 DISCONTINUITY 块未改动清单', r3b['changed'] is False)
+
+    # ---- 3c. ★2026-11-06 真实形态回归（三条，全部来自 109 份清单实测）----
+
+    # 3c-1 封装伪影：每 5 段一个 DISCONTINUITY，全片 63 块 → 必须整份放弃、0 删除
+    art = ['#EXTM3U', '#EXT-X-TARGETDURATION:5', '#EXT-X-PLAYLIST-TYPE:VOD']
+    for b in range(63):
+        if b > 0:
+            art.append('#EXT-X-DISCONTINUITY')
+        for k in range(5):
+            art.append('#EXTINF:4,')
+            art.append('seg/%d_%d.ts' % (b, k))
+    art.append('#EXT-X-ENDLIST')
+    r_art, rm_art = filter_playlist('\n'.join(art), 'https://x.com/a/index.m3u8')
+    chk('封装伪影（63 块 × 5 段）判 packaging 且 0 删除',
+        r_art['aborted'] and r_art['abort_reason'] == 'packaging' and len(rm_art) == 0,
+        '%s removed=%d' % (r_art['abort_reason'], len(rm_art)))
+
+    # 3c-2 静默广告 pod（电影天堂形态）：2 段 19.1s/15.8s，无标记、同目录
+    sil = ['#EXTM3U', '#EXT-X-TARGETDURATION:7', '#EXT-X-PLAYLIST-TYPE:VOD']
+    for i in range(20):
+        sil.append('#EXTINF:5,')
+        sil.append('c/%d.ts' % i)
+    sil.append('#EXT-X-DISCONTINUITY')
+    for i, d in enumerate([5.57, 2.93, 5.7, 3.33, 1.53]):
+        sil.append('#EXTINF:%s,' % d)
+        sil.append('c/ad1_%d.ts' % i)
+    sil.append('#EXT-X-DISCONTINUITY')
+    for i in range(20):
+        sil.append('#EXTINF:5,')
+        sil.append('c/%d.ts' % (100 + i))
+    sil.append('#EXT-X-DISCONTINUITY')
+    for i, d in enumerate([6.67, 2.13, 3.23, 3.73]):
+        sil.append('#EXTINF:%s,' % d)
+        sil.append('c/ad2_%d.ts' % i)
+    sil.append('#EXT-X-DISCONTINUITY')
+    for i in range(20):
+        sil.append('#EXTINF:5,')
+        sil.append('c/%d.ts' % (200 + i))
+    sil.append('#EXT-X-ENDLIST')
+    r_sil, rm_sil = filter_playlist('\n'.join(sil), 'https://x.com/a/index.m3u8')
+    chk('静默广告 pod（5+4 段）检出 9 分片', len(rm_sil) == 9, 'removed=%d' % len(rm_sil))
+    chk('静默广告 pod 规则 = disc-block（同目录，中置信）',
+        len(r_sil['ads']) == 2 and all(a['reason'] == 'disc-block' for a in r_sil['ads']),
+        str([a['reason'] for a in r_sil['ads']]))
+
+    # 3c-3 正片短尾块（天堂《工地恋歌》实测 16.9s，只有左侧 DISCONTINUITY）→ 0 删除
+    tail = ['#EXTM3U', '#EXT-X-TARGETDURATION:7', '#EXT-X-PLAYLIST-TYPE:VOD']
+    for i in range(30):
+        tail.append('#EXTINF:5,')
+        tail.append('c/%d.ts' % i)
+    tail.append('#EXT-X-DISCONTINUITY')
+    for i, d in enumerate([4.0, 3.5, 3.2, 3.1, 3.1]):
+        tail.append('#EXTINF:%s,' % d)
+        tail.append('c/tail%d.ts' % i)
+    tail.append('#EXT-X-ENDLIST')
+    r_tail, rm_tail = filter_playlist('\n'.join(tail), 'https://x.com/a/index.m3u8')
+    chk('正片短尾块（16.9s，仅左 DISC）0 删除', len(rm_tail) == 0 and not r_tail['changed'],
+        'removed=%d' % len(rm_tail))
 
     # ---- 4. 仅「同素材重复」可识别 ----
     t4 = _repeat_only_fixture()
@@ -575,11 +683,29 @@ def load_pool():
     return out
 
 
+def extract_media(html, page_url):
+    """从网页播放页里抠出内嵌的 m3u8（与 App 侧 Http.extractMedia 同口径）"""
+    m = re.search(r'["\'](/[^\s"\'<>\\]+?\.m3u8[^\s"\'<>\\]*)["\']', html)
+    if m:
+        u = urllib.parse.urlsplit(page_url)
+        return u.scheme + '://' + u.netloc + m.group(1)
+    m = re.search(r'https?://[^\s"\'<>\\]+?\.m3u8[^\s"\'<>\\]*', html)
+    return m.group(0) if m else ''
+
+
 def fetch_manifest(url):
-    """返回 (media_playlist_text, media_url)；主清单则下钻到最高码率变体"""
+    """返回 (media_playlist_text, media_url)；主清单则下钻到最高码率变体。
+    ★2026-11-06：很多源给的是网页播放页而非 m3u8，这里自动抠一次（原实现直接报 not m3u8，
+    导致 crawl 覆盖率只有 52%，量子/非凡/新浪/电影天堂等 6 个源全部抓不到）。"""
     t = http_get(url, 14)
     if '#EXTM3U' not in t[:64]:
-        raise ValueError('not m3u8')
+        real = extract_media(t, url)
+        if not real:
+            raise ValueError('not m3u8')
+        url = real
+        t = http_get(url, 14)
+        if '#EXTM3U' not in t[:64]:
+            raise ValueError('not m3u8')
     if '#EXT-X-STREAM-INF' in t:
         best, bw = None, -1
         cur = None
@@ -738,13 +864,68 @@ def offline(verbose=False):
     return 0 if ok else 1
 
 
+def sanitize(url):
+    """对单条真实清单做「净化后不变量」校验（预拼接的前置保障）"""
+    print('=' * 78)
+    print('清单净化校验（预拼接不变量）')
+    print('=' * 78)
+    try:
+        t, mu = fetch_manifest(url)
+    except Exception as e:
+        print('  抓取失败：%s' % e)
+        return 1
+    r, rm = filter_playlist(t, mu)
+    _, segs_in, _ = parse_playlist(t, mu)
+    out = r['text'] if r['changed'] else t
+    _, segs_out, _ = parse_playlist(out, mu)
+    in_ms = sum(s.dur_ms for s in segs_in)
+    out_ms = sum(s.dur_ms for s in segs_out)
+    reasons = collections.Counter(a['reason'] for a in r['ads'])
+    print('  清单：%s' % mu[:110])
+    print('  分片 %d -> %d，时长 %.3fs -> %.3fs（剔除 %d 分片 / %dms）'
+          % (len(segs_in), len(segs_out), in_ms / 1000.0, out_ms / 1000.0,
+             r['removed_segments'], r['removed_ms']))
+    print('  规则：%s' % (dict(reasons) if reasons else '无'))
+    if r['aborted']:
+        print('  闸门：%s（整份原样透传）' % r['abort_reason'])
+
+    ok = True
+
+    def chk(name, cond, detail=''):
+        nonlocal ok
+        if not cond:
+            ok = False
+        print('  %s %s%s' % ('✅' if cond else '❌', name, ('  ' + detail) if detail else ''))
+
+    chk('分片数 = 原文 - 剔除', len(segs_out) == len(segs_in) - r['removed_segments'],
+        '%d vs %d' % (len(segs_out), len(segs_in) - r['removed_segments']))
+    chk('ΣEXTINF = 原时长 - 剔除时长', abs(out_ms - (in_ms - r['removed_ms'])) <= 1,
+        '%.3f vs %.3f' % (out_ms / 1000.0, (in_ms - r['removed_ms']) / 1000.0))
+    chk('ENDLIST 保留', ('#EXT-X-ENDLIST' in t) == ('#EXT-X-ENDLIST' in out))
+    chk('KEY/MAP 行数未被放大',
+        out.count('#EXT-X-KEY') <= t.count('#EXT-X-KEY')
+        and out.count('#EXT-X-MAP') <= t.count('#EXT-X-MAP'))
+    disc_in, disc_out = t.count('#EXT-X-DISCONTINUITY'), out.count('#EXT-X-DISCONTINUITY')
+    # ⚠ 这不是失败项：当前实现会在拼接处抹掉 DISC（Phase 2 才改为「保留恰好一条」）。
+    print('  ℹ 拼接处 DISCONTINUITY：原文 %d 条 -> 输出 %d 条%s'
+          % (disc_in, disc_out,
+             '（★当前为 0，预拼接正式启用前需改为每个拼接点保留 1 条）'
+             if (r['removed_segments'] > 0 and disc_out == 0) else ''))
+    print('\n  %s' % ('全部不变量通过 ✅' if ok else '存在未通过项 ❌'))
+    return 0 if ok else 1
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--selftest', action='store_true')
     ap.add_argument('--crawl', action='store_true')
     ap.add_argument('--offline', action='store_true')
+    ap.add_argument('--sanitize', metavar='URL', default=None)
     ap.add_argument('-n', type=int, default=300)
     a = ap.parse_args()
+
+    if a.sanitize:
+        return sanitize(a.sanitize)
 
     rc = 0
     if a.selftest or not (a.crawl or a.offline):

@@ -1,6 +1,8 @@
 import { AppState, HistoryItem } from '../model/AppState';
 import { DetailParams, Movie, MyListParams } from '../model/Models';
 import { QuickStrip } from '../components/QuickStrip';
+import { GlassHeader } from '../components/GlassHeader';
+import { glassBlurOptions, GLASS_RADIUS_VP, GLASS_TAIL_VP } from '../common/GlassBlur';
 import { Theme } from '../common/Theme';
 import { Toast } from '../common/Toast';
 import { NavStack } from '../common/NavStack';
@@ -9,6 +11,7 @@ import { DialogCenter } from '../common/DialogCenter';
 @Component
 export struct Mine {
   @StorageProp('safeTop') safeTop: number = 0;
+  @StorageProp('winHeight') winHeight: number = 720;
   @StorageProp('safeBottom') safeBottom: number = 0;
   @State favCount: number = 0;
   @State pageIn: boolean = false; // 页面入场动效门控（aboutToAppear 后翻 true）
@@ -160,41 +163,45 @@ export struct Mine {
     .backgroundColor($r('app.color.tv_bg_card'))
   }
 
+  // 顶栏（返回 + 标题）：由 GlassHeader 承载，浮在内容之上
+  @Builder
+  TitleBar() {
+    Row({ space: 6 }) {
+      Button() {
+        Image($r('app.media.ic_back'))
+          .width(20)
+          .height(20)
+          .fillColor($r('app.color.tv_text'))
+      }
+      .type(ButtonType.Circle)
+      .backgroundColor(Color.Transparent)
+      .width(38)
+      .height(38)
+      .clickEffect({ level: ClickEffectLevel.LIGHT, scale: Theme.SCALE_ICON })
+      .accessibilityText('返回')
+      .onClick(() => {
+        NavStack.pop();
+      })
+
+      Text('我的')
+        .fontSize(17)
+        .fontWeight(FontWeight.Bold)
+        .fontColor($r('app.color.tv_text'))
+        .layoutWeight(1)
+    }
+    .width('100%')
+    .height(50)
+    .padding({ left: 8, right: 8 })
+  }
+
   build() {
     NavDestination() {
-    Column() {
-      // 顶栏：返回 + 标题
-      Row({ space: 6 }) {
-        Button() {
-          Image($r('app.media.ic_back'))
-            .width(20)
-            .height(20)
-            .fillColor($r('app.color.tv_text'))
-        }
-        .type(ButtonType.Circle)
-        .backgroundColor(Color.Transparent)
-        .width(38)
-        .height(38)
-        .clickEffect({ level: ClickEffectLevel.LIGHT, scale: Theme.SCALE_ICON })
-        .accessibilityText('返回')
-        .onClick(() => {
-          NavStack.pop();
-        })
-
-        Text('我的')
-          .fontSize(17)
-          .fontWeight(FontWeight.Bold)
-          .fontColor($r('app.color.tv_text'))
-          .layoutWeight(1)
-      }
-      .width('100%')
-      .height(50)
-      .padding({ left: 8, right: 8 })
-
-      // 内容可能超出一屏（两张预览卡展开时）：整体可滚动
-      Scroll() {
-        Column({ space: 12 }) {
+      Stack({ alignContent: Alignment.Top }) {
+        // 内容从 y=0 起滚：首个 Blank 让出页头高度（随滚动滚走 → 内容可穿到毛玻璃下面）
+        Scroll() {
           Column({ space: 12 }) {
+            Blank().height(this.safeTop + 50 + GLASS_TAIL_VP)
+            Column({ space: 12 }) {
           this.PreviewCard($r('app.media.ic_star_filled'), '我的收藏', 'fav')
 
           if (this.histOn) {
@@ -226,16 +233,26 @@ export struct Mine {
       .constraintSize({ minHeight: '100%' }) // 内容不足一屏时也占满，避免 Scroll 垂直居中把标题顶下去
       .alignItems(HorizontalAlign.Start)
       }
-      .layoutWeight(1)
+      .width('100%')
+      .height('100%')
       .scrollBar(BarState.Off)
-    }
-    .width('100%')
-    .height('100%')
-    .backgroundColor($r('app.color.tv_bg'))
-    .padding({ top: this.safeTop })
-    // 入场动效（2026-10-18）：配合 aboutToAppear 的 animateTo，只播一次
-    .opacity(this.pageIn ? 1 : 0)
-    .translate({ y: this.pageIn ? 0 : 16 })
+      .edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true })
+      // ★页头变半径模糊：模糊对象是滚动内容自己，渐变锚定视口
+      .linearGradientBlur(
+        vp2px(GLASS_RADIUS_VP),
+        glassBlurOptions(this.safeTop + 50 + GLASS_TAIL_VP, this.winHeight)
+      )
+
+        GlassHeader({ bandH: 50 + GLASS_TAIL_VP }) {
+          this.TitleBar()
+        }
+      }
+      .width('100%')
+      .height('100%')
+      .backgroundColor($r('app.color.tv_bg'))
+      // 入场动效（2026-10-18）：配合 aboutToAppear 的 animateTo，只播一次
+      .opacity(this.pageIn ? 1 : 0)
+      .translate({ y: this.pageIn ? 0 : 16 })
     }
     .hideTitleBar(true)
     // 全局对话框打开时，返回键只关对话框（宿主挂在 Index 顶层，收不到 NavDestination 返回事件）

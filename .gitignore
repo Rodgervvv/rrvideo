@@ -6,6 +6,7 @@
 /entry/.cxx/
 /.hvigor/
 /oh_modules/
+/entry/oh_modules/
 /node_modules/
 /build/
 *.hap

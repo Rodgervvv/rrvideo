@@ -4,7 +4,7 @@ import util from '@ohos.util';
 import { Site, Movie, RepoEntry, ResumeSpot } from './Models';
 import { TvBoxConfig, ConfigParser, ParseRule } from '../api/ConfigParser';
 import { MultiRepoParser } from '../api/MultiRepoParser';
-import { Http, ProxyConf } from '../api/Http';
+import { Http } from '../api/Http';
 import { Logger } from '../common/Logger';
 
 const TAG: string = 'AppState';
@@ -102,8 +102,6 @@ export class AppState {
     }
     AppState.ctx = context;
     AppState.prefs = preferences.getPreferencesSync(context, { name: PREF_NAME });
-    // 全局网络代理回灌（§3.2）：设置页改过才生效，默认直连零开销
-    Http.setProxy(AppState.netProxy());
     AppState.flushPendingDiagnostics();
     // 一次性迁移：给旧的无归属收藏/历史补上当前配置源标记（幂等，无变化不落盘）。
     // 冷启动优化（2026-10-18）：它会同步 JSON.parse 全量收藏/历史，叠在首帧之前；
@@ -1007,25 +1005,6 @@ export class AppState {
 
   static setPlayAutoSource(on: boolean): void {
     AppState.putString('play_auto_source_v1', on ? '1' : '0');
-  }
-
-  // ---------- §3.2 全局网络代理（抓包/内网调试场景） ----------
-
-  static netProxy(): ProxyConf | null {
-    const raw = AppState.getString('net_proxy_v1', '');
-    if (raw.length === 0) {
-      return null;
-    }
-    try {
-      return JSON.parse(raw) as ProxyConf;
-    } catch (err) {
-      return null;
-    }
-  }
-
-  static setNetProxy(conf: ProxyConf | null): void {
-    AppState.putString('net_proxy_v1', conf === null ? '' : JSON.stringify(conf));
-    Http.setProxy(conf); // 即时生效（含 Http 内存态）
   }
 
   // ---------- 记忆续播：key = siteKey_vodId_集下标，value = { p: 已播毫秒, d: 总时长, t: 时间戳 } ----------

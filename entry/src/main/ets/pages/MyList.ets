@@ -8,6 +8,8 @@ import { Toast } from '../common/Toast';
 import { Safe } from '../common/Safe';
 import { NavStack } from '../common/NavStack';
 import { DialogCenter } from '../common/DialogCenter';
+import { GlassHeader } from '../components/GlassHeader';
+import { glassBlurOptions, GLASS_RADIUS_VP, GLASS_TAIL_VP } from '../common/GlassBlur';
 
 // 收藏 / 观看历史 列表页：分段切换 + 网格 + 清空
 @Component
@@ -15,6 +17,7 @@ export struct MyList {
   @StorageProp('safeTop') safeTop: number = 0;
   @StorageProp('safeBottom') safeBottom: number = 0;
   @StorageProp('winWidth') winWidth: number = 360;
+  @StorageProp('winHeight') winHeight: number = 720;
   @State mode: string = 'history';
   @State pageIn: boolean = false; // 页面入场动效门控（aboutToAppear 后翻 true）
   @State items: HistoryItem[] = [];
@@ -49,6 +52,17 @@ export struct MyList {
   }
 
   // 响应式列数：随窗口宽度（vp）自适应
+  private gridColumnCount(): number {
+    const w = this.winWidth;
+    if (w >= 1000) {
+      return 6;
+    }
+    if (w >= 720) {
+      return 4;
+    }
+    return 3;
+  }
+
   private gridColumns(): string {
     const w = this.winWidth;
     if (w >= 1000) {
@@ -123,10 +137,9 @@ export struct MyList {
     NavStack.push('Detail', p);
   }
 
-  build() {
-    NavDestination() {
-    Column() {
-      // 顶栏：返回 + 标题 + 清空
+  // 顶栏：由 GlassHeader 承载（毛玻璃，内容从下面滚过）
+  @Builder
+  TitleBar() {
       Row({ space: 6 }) {
         Button() {
           Image($r('app.media.ic_back'))
@@ -175,7 +188,13 @@ export struct MyList {
         }
       }
       .width('100%')
-      .padding({ left: 10, right: 12, top: 4 })
+      .height(46)
+      .padding({ left: 10, right: 12 })
+  }
+
+  build() {
+    NavDestination() {
+    Stack({ alignContent: Alignment.Top }) {
 
       if (this.items.length === 0) {
         Column({ space: 12 }) {
@@ -191,11 +210,18 @@ export struct MyList {
             .fontColor($r('app.color.tv_text_faint'))
         }
         .width('100%')
-        .layoutWeight(1)
+        .height('100%')
         .justifyContent(FlexAlign.Center)
-        .padding({ bottom: 80 })
+        .padding({ top: this.safeTop + 46 + GLASS_TAIL_VP, bottom: 80 })
       } else {
         Grid() {
+          // 页头占位（随滚动滚走 → 卡片可穿到毛玻璃下面）
+          GridItem() {
+            Row().width('100%').height(this.safeTop + 46 + GLASS_TAIL_VP - 12)
+          }
+          .columnStart(0)
+          .columnEnd(this.gridColumnCount() - 1)
+
           LazyForEach(this.ds, (it: HistoryItem, idx: number) => {
             GridItem() {
               Column({ space: 4 }) {
@@ -225,13 +251,23 @@ export struct MyList {
         .cachedCount(8)
         .padding({ left: 14, right: 14, bottom: 12 + this.safeBottom })
         .width('100%')
-        .layoutWeight(1)
+        .height('100%')
+        .scrollBar(BarState.Off)
+        .edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true })
+        // ★页头变半径模糊（本页页头高 46，不是 50）
+        .linearGradientBlur(
+          vp2px(GLASS_RADIUS_VP),
+          glassBlurOptions(this.safeTop + 46 + GLASS_TAIL_VP, this.winHeight)
+        )
+      }
+
+      GlassHeader({ bandH: 46 + GLASS_TAIL_VP }) {
+        this.TitleBar()
       }
     }
     .width('100%')
     .height('100%')
     .backgroundColor($r('app.color.tv_bg'))
-    .padding({ top: this.safeTop })
     // 入场动效（2026-10-18）：配合 aboutToAppear 的 animateTo，只播一次
     .opacity(this.pageIn ? 1 : 0)
     .translate({ y: this.pageIn ? 0 : 16 })

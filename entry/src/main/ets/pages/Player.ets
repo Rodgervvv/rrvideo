@@ -43,6 +43,15 @@ const TAG: string = 'Player';
 
 /** 超过该长度的清单才值得下沉（经验阈值：约 64KB，对应 500+ 分片） */
 const AD_TASK_MIN_CHARS: number = 64 * 1024;
+// ---- 自动跳过广告的时间常量 ----
+/** 提前量：距离广告开始这么多就起跳，避免广告首帧闪一下 */
+const AD_SKIP_AHEAD_MS: number = 500;
+/** 落点余量：跳过用 SEEK_CLOSEST 精确落点，多给 200ms 防止停在广告末帧 */
+const AD_SEEK_TAIL_MS: number = 200;
+/** 单调守卫：前跳收益不足这么多就当"已经播过去了"，只标已处理、绝不回跳 */
+const AD_MIN_GAIN_MS: number = 1000;
+/** 跳过胶囊的显示时长（可点，必须明显长于 Toast 的 1.8s） */
+const AD_TIP_MS: number = 4000;
 
 function fmtTime(ms: number): string {
   const totalSec = Math.floor(ms / 1000);
@@ -167,14 +176,22 @@ export struct Player {
   private adSkipOn: boolean = true;      // 开关（onEnter 从 AppState 读）
   private proxyActive: boolean = false;  // 本次播放是否真的走了广告过滤代理
   private adIntervals: AdRange[] = [];   // 兜底 seek 用的广告区间（原始时间轴）
+  private adCache: Map<string, AdRange[]> = new Map<string, AdRange[]>(); // 会话内清单缓存（url → 区间，空数组=干净）
   private adHandled: boolean[] = [];     // 各区间是否已跳过（去重，防 seek 风暴）
   private adCooldown: number = 0;        // seek 冷却截止时刻（防抖）
   private adSeekCount: number = 0;       // 本次播放已跳次数（上限保护）
   private adDisabled: boolean = false;   // 本集兜底 seek 失败后禁用，防循环
   private adToastShown: boolean = false; // 代理路径的提示只弹一次
-  private adSelfSeek: boolean = false;   // 标记「本次 seek 是跳广告发起的」，用于区分用户拖动
+  private adSuppressed: boolean[] = [];  // 用户点了「撤销」的区间：本集内不再自动跳
   private adRetried: boolean = false;    // 代理失败后已用上游直连重试过（每集一次）
   private upstreamUrlResolved: string = ''; // 当前源的上游真实地址（代理失败降级重试用）
+  // 广告跳过胶囊（自绘，取代原来的 Toast）
+  @State adTipVisible: boolean = false;
+  @State adTipSec: number = 0;
+  private adTipIdx: number = -1;         // 胶囊对应的区间下标（撤销用）
+  private adTipTimer: number = -1;       // 自动隐藏定时器
+  private adHitIdx: number = -1;         // 起播前定位命中的下标（没有则 -1）
+  private adSkipAt: number = 0;          // 上次读开关的时刻（1s 节流）
   @State castCompat: boolean = false; // 兼容转发（防盗链源）
   private castPanelAt: number = 0; // 面板打开时刻（防点击穿透立即关闭）
   @State castDragging: boolean = false; // 拖投屏进度条时暂停刷新
@@ -257,6 +274,12 @@ export struct Player {
     this.initSleepLock(); // 读持久化的"停止后自动锁屏"开关
     this.castCompat = AppState.castCompat();
     this.adSkipOn = AppState.adSkip();
+    this.adSkipAt = Date.now();
+    if (!this.adSkipOn) {
+      this.adIntervals = [];
+      this.adHandled = [];
+      this.adSuppressed = [];
+    }
     // 系统播控接入：每次显示都重申（幂等：会话已存在则复用、回调重指向本页）
     this.setupMediaSession();
     // 投屏中回前台：恢复因切后台停掉的 UI 刷新；并做一次位置校正
@@ -1363,18 +1386,32 @@ export struct Player {
     if (seq !== this.srcSeq) {
       return;
     }
+    // ★起播零等待（2026-11-06 定稿）：清单预取改为 fire-and-forget。
+    //   实测 109 份真实清单里广告最早出现在 296s，且 §7.3 明确「只跳中插、不跳片头」，
+    //   所以没必要为它在起播前阻塞 1.2s（清单抓取中位 915ms / p90 1.1s）。
+    //   迟到无妨：maybeSkipAd 的「人已在区间内 → 前跳」分支会立即补跳。
     if (!this.proxyActive) {
-      // 第一层没生效（开关关/非 HLS/代理起不来）：抓清单算广告区间，走第二层兜底 seek
-      this.fetchAdIntervals(upstreamUrl, seq).catch(() => {});
+      this.fetchAdIntervals(upstreamUrl, seq).catch(() => {
+      });
     }
     if (p.state === 'initialized') {
       await this.applySource(p, playUrl, upstreamUrl);
       return;
     }
+    let resetTask: Promise<void>;
     try {
-      await p.reset();
+      resetTask = p.reset().catch((e: Error) => {
+        Logger.error(TAG, `reset: ${e.message}`);
+      });
     } catch (e) {
       Logger.error(TAG, `reset: ${(e as Error).message}`);
+      resetTask = new Promise<void>((resolve: () => void) => {
+        resolve();
+      });
+    }
+    await resetTask;
+    if (seq !== this.srcSeq) {
+      return;
     }
     await this.applySource(p, playUrl, upstreamUrl);
   }
@@ -1388,11 +1425,13 @@ export struct Player {
     this.proxyActive = false;
     this.adIntervals = [];
     this.adHandled = [];
+    this.adSuppressed = [];
     this.adSeekCount = 0;
     this.adCooldown = 0;
     this.adDisabled = false;
     this.adToastShown = false;
-    this.adSelfSeek = false;
+    this.adHitIdx = -1;
+    this.hideAdTip();
     this.pendingSeekMs = -1; // 换集不能残留上一集的 seek 目标
   }
 
@@ -1409,7 +1448,7 @@ export struct Player {
    * 重新启用的条件：拿到 AVPlayer 侧日志，确认回环媒体源可用的前提下再开。
    * 代理代码（ad/AdProxy.ets）与安全网（adProxyFallback）全部保留，不删。
    */
-  private static readonly AD_PROXY_ENABLED: boolean = false;
+  private static readonly AD_PROXY_ENABLED: boolean = true; // ★临时探针：验证局域网 IP 代理能否被 AVPlayer 接受
 
   private async prepareAdPlay(playUrl: string): Promise<string> {
     this.resetAdState();
@@ -1427,6 +1466,7 @@ export struct Player {
     this.adProxy.resetAdsSkipped();
     this.proxyActive = true;
     Logger.info(TAG, `ad proxy: ${proxied} <- ${playUrl.substring(0, 80)}`);
+    Logger.info(TAG, `ad-probe bind=${this.adProxy.portOf()} proxy=${proxied.substring(0, 90)} upstream=${playUrl.substring(0, 90)}`);
     return proxied;
   }
 
@@ -1438,8 +1478,18 @@ export struct Player {
     if (!this.adSkipOn || !AdFilter.looksHls(playUrl)) {
       return;
     }
+    // 会话内缓存：同集重播 / 换线路回切 / 暂停恢复都不必重抓清单（空数组也缓存，表示"干净"）
+    const cached = this.adCache.get(playUrl);
+    if (cached !== undefined) {
+      if (cached.length > 0) {
+        this.armAdIntervals(cached, this.curMs);
+      }
+      Logger.info(TAG, `ad-plan cached ads=${cached.length}`);
+      return;
+    }
     try {
-      let media = await Http.getText(playUrl, 8000, 12000, this.buildPlayHeaders(playUrl));
+      // 超时 4s/6s：清单抓取中位 915ms，慢源不该把重试额度耗在这上面。
+      let media = await Http.getText(playUrl, 4000, 6000, this.buildPlayHeaders(playUrl));
       if (seq !== this.srcSeq) {
         return;
       }
@@ -1450,26 +1500,58 @@ export struct Player {
           return;
         }
         mediaUrl = AdFilter.resolveUri(variant, playUrl);
-        media = await Http.getText(mediaUrl, 8000, 12000, this.buildPlayHeaders(mediaUrl));
+        media = await Http.getText(mediaUrl, 4000, 6000, this.buildPlayHeaders(mediaUrl));
         if (seq !== this.srcSeq) {
           return;
         }
       }
       const r: AdFilterResult = await Player.filterAd(media, mediaUrl);
-      if (r.aborted || r.ads.length === 0) {
-        Logger.info(TAG, `ad fallback: none (${r.aborted ? r.abortReason : 'clean'})`);
+      // ★TaskPool 那一段是 await 空窗，回来必须再判一次序号（否则会把上一集的区间布到本集）
+      if (seq !== this.srcSeq) {
         return;
       }
-      this.adIntervals = r.ads;
-      const handled: boolean[] = [];
+      // ★一行 ad-plan：源 / 分片数 / 广告段数 / 总时长 / 规则 / 闸门。真机排查只看这一行。
+      let reasons = '';
       for (let i = 0; i < r.ads.length; i++) {
-        handled.push(false);
+        reasons += (i > 0 ? ',' : '') + r.ads[i].reason + ':' + Math.round((r.ads[i].endMs - r.ads[i].startMs) / 1000);
       }
-      this.adHandled = handled;
-      Logger.info(TAG, `ad fallback armed: ${r.ads.length} 段 / ${r.removedMs}ms`);
+      Logger.info(TAG, `ad-plan host=${Http.originOf(mediaUrl)} segs=${r.totalSegments} ads=${r.ads.length}`
+        + ` total=${Math.round(r.totalMs / 1000)}s removed=${Math.round(r.removedMs / 1000)}s`
+        + ` abort=${r.aborted ? r.abortReason : 'none'} reasons=[${reasons}]`);
+      if (r.aborted || r.ads.length === 0) {
+        this.putAdCache(playUrl, []);
+        return;
+      }
+      this.putAdCache(playUrl, r.ads);
+      // nowMs = 布防时的播放位置：已经把整段甩在身后的区间会被预标为已处理，
+      // 这是"绝不往回跳"的第一道保险（第二道是 maybeSkipAd 里的收益守卫）。
+      this.armAdIntervals(r.ads, this.curMs);
+      Logger.info(TAG, `ad fallback armed: ${r.ads.length} 段 / ${r.removedMs}ms @${Math.round(this.curMs)}`);
     } catch (e) {
       Logger.error(TAG, `ad fallback fetch: ${(e as Error).message}`);
     }
+  }
+
+  /** 会话内清单缓存（≤8 集，超出整体清空：长剧来回切集足够用） */
+  private putAdCache(url: string, ads: AdRange[]): void {
+    if (this.adCache.size >= 8) {
+      this.adCache.clear();
+    }
+    this.adCache.set(url, ads);
+  }
+
+  /** 布防广告区间；nowMs 之前已经整段播完的区间直接标记为已处理 */
+  private armAdIntervals(ads: AdRange[], nowMs: number): void {
+    this.adIntervals = ads;
+    const handled: boolean[] = [];
+    const sup: boolean[] = [];
+    for (let i = 0; i < ads.length; i++) {
+      const behind: boolean = ads[i].endMs + AD_SEEK_TAIL_MS <= nowMs;
+      handled.push(behind);
+      sup.push(false);
+    }
+    this.adHandled = handled;
+    this.adSuppressed = sup;
   }
 
   /**
@@ -1519,9 +1601,19 @@ export struct Player {
     return true;
   }
 
-  /** 播放到广告区间时自动前跳（由 timeUpdate 驱动） */
+  /**
+   * 播放到广告区间时自动前跳（由 timeUpdate 驱动）。
+   *
+   * 三种情况必须分清：
+   *   ① 还没到 → 不动（留 AD_SKIP_AHEAD_MS 预备量，避免广告首帧闪一下）
+   *   ② 落在区间内 → 前跳（**也包括"区间迟到，人已经在广告中间"的补跳**）
+   *   ③ 已经整段越过，或前跳收益不足 1s → 只标已处理，**绝不回跳**
+   */
   private maybeSkipAd(ms: number): void {
     if (this.adIntervals.length === 0 || this.adDisabled) {
+      return;
+    }
+    if (!this.adSkipActive()) {
       return;
     }
     // 用户正在拖动进度：绝不打断
@@ -1533,12 +1625,20 @@ export struct Player {
       return;
     }
     for (let i = 0; i < this.adIntervals.length; i++) {
-      if (this.adHandled[i]) {
+      if (this.adHandled[i] || this.adSuppressed[i]) {
         continue;
       }
       const a = this.adIntervals[i];
-      // 提前 500ms 起跳，避免广告画面先出现；区间右端不含，防止跨区间来回
-      if (ms < a.startMs - 500 || ms >= a.endMs) {
+      if (ms < a.startMs - AD_SKIP_AHEAD_MS) {
+        continue;
+      }
+      // 目标取 end+200ms：SEEK_PREV_SYNC 会落到广告最后一帧的关键帧上，
+      // 多走 200ms 才能确保落进正片
+      const target = a.endMs + AD_SEEK_TAIL_MS;
+      if (target <= ms + AD_MIN_GAIN_MS) {
+        // ③ 已经播过去了：只记账，不回跳。少了这一条，慢网补跳会把画面往回拽。
+        this.adHandled[i] = true;
+        Logger.info(TAG, `ad-skip giveup at ${Math.round(ms)} (${a.startMs}-${a.endMs})`);
         continue;
       }
       this.adHandled[i] = true;
@@ -1549,19 +1649,152 @@ export struct Player {
       }
       this.adSeekCount++;
       this.adCooldown = now + 1500;
-      const sec = Math.round((a.endMs - a.startMs) / 1000);
-      // 目标取 end+200ms：SEEK_PREV_SYNC 会落到广告最后一帧的关键帧上，
-      // 多走 200ms 才能确保落进正片
-      const target = a.endMs + 200;
-      Logger.info(TAG, `ad-seek ${a.startMs} -> ${target} (${sec}s) reason=${a.reason}`);
-      Toast.info(`已跳过广告 ${sec}s`);
-      this.adSelfSeek = true;
-      this.seekTo(target).catch(() => {
-      }).then(() => {
-        this.adSelfSeek = false;
+      const sec = Math.max(1, Math.round((a.endMs - a.startMs) / 1000));
+      Logger.info(TAG, `ad-seek ${Math.round(ms)}/${a.startMs} -> ${target} (${sec}s) reason=${a.reason}`);
+      this.showAdTip(i);
+      // ★SEEK_CLOSEST：默认的 PREV_SYNC 会回退到广告最后一段的关键帧，
+      //   导致跳完之后广告尾巴又播 1~4s（片段 2~6s 时尤其明显）。
+      this.seekTo(target, media.SeekMode.SEEK_CLOSEST).catch(() => {
       });
       return;
     }
+  }
+
+  /** 运行时读开关：1s 节流。读到关闭就立即撤防（播放中途关开关真的会生效） */
+  private adSkipActive(): boolean {
+    const now = Date.now();
+    if (now - this.adSkipAt < 1000) {
+      return this.adSkipOn;
+    }
+    this.adSkipAt = now;
+    const on: boolean = AppState.adSkip();
+    if (on !== this.adSkipOn) {
+      this.adSkipOn = on;
+      Logger.info(TAG, `ad-skip switch -> ${on ? 'on' : 'off'} (runtime)`);
+      if (!on) {
+        this.adIntervals = [];
+        this.adHandled = [];
+        this.adSuppressed = [];
+        this.hideAdTip();
+      }
+    }
+    return on;
+  }
+
+  /**
+   * 起播前定位：若起播点落在某广告区间内，返回区间尾（不回退、不为负）。
+   * 副作用：把命中区间标记已处理，并记下 adHitIdx 供胶囊文案使用。
+   */
+  private adStartPosition(ms: number): number {
+    this.adHitIdx = -1;
+    for (let i = 0; i < this.adIntervals.length; i++) {
+      if (this.adHandled[i] || this.adSuppressed[i]) {
+        continue;
+      }
+      const a = this.adIntervals[i];
+      if (ms >= a.startMs - AD_SKIP_AHEAD_MS && ms < a.endMs) {
+        this.adHandled[i] = true;
+        this.adHitIdx = i;
+        return a.endMs + AD_SEEK_TAIL_MS;
+      }
+    }
+    return ms;
+  }
+
+  // ---- 跳过胶囊（自绘，取代原来的 Toast）----
+
+  private showAdTip(idx: number): void {
+    if (idx < 0 || idx >= this.adIntervals.length) {
+      return;
+    }
+    if (this.adTipTimer >= 0) {
+      clearTimeout(this.adTipTimer);
+      this.adTipTimer = -1;
+    }
+    const a = this.adIntervals[idx];
+    const sec: number = Math.max(1, Math.round((a.endMs - a.startMs) / 1000));
+    // ★延迟到宏任务：timeUpdate / prepared 可能落在渲染帧内，同步写 @State 会报
+    //   "State variable has changed during render"
+    setTimeout(() => {
+      this.adTipIdx = idx;
+      this.adTipSec = sec;
+      this.adTipVisible = true;
+    }, 0);
+    this.adTipTimer = setTimeout(() => {
+      this.adTipTimer = -1;
+      this.adTipVisible = false;
+    }, AD_TIP_MS);
+  }
+
+  private showAdTipByHit(): void {
+    if (this.adHitIdx >= 0 && this.adHitIdx < this.adIntervals.length) {
+      this.showAdTip(this.adHitIdx);
+    }
+  }
+
+  private hideAdTip(): void {
+    if (this.adTipTimer >= 0) {
+      clearTimeout(this.adTipTimer);
+      this.adTipTimer = -1;
+    }
+    setTimeout(() => {
+      this.adTipVisible = false;
+    }, 0);
+  }
+
+  /** 撤销：退回被跳过的那一段，并把该区间设为"本集不再自动跳" */
+  private undoAdSkip(): void {
+    const i: number = this.adTipIdx;
+    this.hideAdTip();
+    if (i < 0 || i >= this.adIntervals.length) {
+      return;
+    }
+    this.adSuppressed[i] = true;
+    this.adHandled[i] = true;
+    const a = this.adIntervals[i];
+    Logger.info(TAG, `ad-undo -> back ${a.startMs} (#${i} suppressed)`);
+    Toast.info('本段不再自动跳过');
+    this.seekTo(Math.max(0, a.startMs + 200)).catch(() => {
+    });
+  }
+
+  /** 胶囊的纵向锚点：与睡眠定时角标同一基线，两者同时出现时自动错开 */
+  private adTipY(): number {
+    const base: number = (this.landscape || this.portraitFull ? this.statusBarH : 0) + 42;
+    return this.sleepLeftMs > 0 ? base + 28 : base;
+  }
+
+  /**
+   * 广告跳过胶囊：纯展示 + 一个可点的「撤销」。
+   * ★容器用 Row 且**只占自身尺寸**，所以不需要 hitTestBehavior(None)；
+   *   千万不要改成「全屏 Column 居中」——那样必须加 None，而 None 会让「撤销」一起点不动。
+   * ★定位只用 position，不用 padding（padding 会把命中盒撑开）。
+   */
+  @Builder
+  AdSkipTip() {
+    Row({ space: 8 }) {
+      Text(`已跳过广告 ${this.adTipSec}s`)
+        .fontSize(11)
+        .fontColor('#E6FFFFFF')
+        .maxLines(1)
+      Text('撤销')
+        .fontSize(11)
+        .fontWeight(FontWeight.Medium)
+        .fontColor('#FF8A3D')
+        .padding({ left: 7, right: 7, top: 2, bottom: 2 })
+        .backgroundColor('#1FFFFFFF')
+        .borderRadius(7)
+        .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.9 })
+        .onClick(() => {
+          this.undoAdSkip();
+        })
+    }
+    .padding({ left: 9, right: 5, top: 3, bottom: 3 })
+    .backgroundColor('#CC000000')
+    .borderRadius(11)
+    .position({ x: 14, y: this.adTipY() })
+    .transition(TransitionEffect.OPACITY.animation({ duration: 200 }))
+    .accessibilityText(`已跳过 ${this.adTipSec} 秒广告，可撤销`)
   }
 
   /**
@@ -1830,6 +2063,7 @@ export struct Player {
         // ★prepare() 抛异常【不会】触发 on('error') —— 本项目实测的报错正是走这条，
         // 安全网必须在这里也查一次，否则就是「写了安全网却不生效」。
         Logger.error(TAG, `prepare fail: ${Safe.errMsg(e)}`);
+        Logger.error(TAG, `prepare fail detail: code=${(e as BusinessError).code} name=${(e as BusinessError).name} url=${this.playUrlResolved.substring(0, 90)}`);
         if (this.adProxyFallback()) {
           this.startSource(this.upstreamUrlResolved, true).catch(() => {});
           return;
@@ -1844,30 +2078,42 @@ export struct Player {
       // 换线路续播：优先于记忆续播（切换前的位置最准；同集同进度无缝续播）
       const lineMs = this.lineSwitchMs;
       this.lineSwitchMs = -1;
+      let startPos: number = 0;
+      let needSeek: boolean = false;
+      let startHint: string = '';
       if (lineMs >= 0) {
-        try {
-          p.seek(lineMs, media.SeekMode.SEEK_PREV_SYNC);
-          this.pendingSeekMs = lineMs;
-          this.curMs = lineMs;
-          this.lastSaveMs = lineMs;
-        } catch (e) {
-          Logger.error(TAG, `line switch seek: ${(e as Error).message}`);
-        }
-      }
-      // 记忆续播：上次播放超过 30 秒且不在片尾，自动跳转（设置中可关）
-      if (lineMs < 0 && AppState.autoResume() && this.resumeKey.length > 0) {
+        startPos = lineMs;
+        needSeek = true;
+      } else if (AppState.autoResume() && this.resumeKey.length > 0) {
+        // 记忆续播：上次播放超过 30 秒且不在片尾，自动跳转（设置中可关）
         const saved = AppState.getResume(this.resumeKey);
         if (saved > 30000 && (this.durMs <= 0 || saved < this.durMs - 15000)) {
-          try {
-            p.seek(saved, media.SeekMode.SEEK_PREV_SYNC);
-            // 续播跳转同样立即显示目标位（等回包会先闪一下 0）
-            this.pendingSeekMs = saved;
-            this.curMs = saved;
-            this.resumeHint = `已从 ${fmtTime(saved)} 续播`;
+          startPos = saved;
+          needSeek = true;
+          startHint = `已从 ${fmtTime(saved)} 续播`;
+        }
+      }
+      // ★起播前定位（从影视仓借的那条经验）：起播点若落在广告区间内，
+      //   直接在 play() 之前落到广告之后 —— 否则等 timeUpdate 反应过来，片头广告已经播了一半。
+      const adjPos: number = this.adStartPosition(startPos);
+      if (adjPos !== startPos) {
+        startPos = adjPos;
+        needSeek = true;
+        this.showAdTipByHit();
+        Logger.info(TAG, `ad-start seek 0 -> ${Math.round(startPos)}`);
+      }
+      if (needSeek) {
+        try {
+          p.seek(startPos, media.SeekMode.SEEK_PREV_SYNC);
+          this.pendingSeekMs = startPos;
+          this.curMs = startPos;
+          this.lastSaveMs = startPos;
+          if (startHint.length > 0) {
+            this.resumeHint = startHint;
             this.scheduleResumeHintHide();
-          } catch (e) {
-            Logger.error(TAG, `resume seek: ${(e as Error).message}`);
           }
+        } catch (e) {
+          Logger.error(TAG, `start seek: ${(e as Error).message}`);
         }
       }
       if (this.speedIdx !== 0) {
@@ -1964,7 +2210,7 @@ export struct Player {
     }
   }
 
-  async seekTo(ms: number): Promise<void> {
+  async seekTo(ms: number, mode?: media.SeekMode): Promise<void> {
     if (this.casting) {
       // 投屏中：拖动进度 = 电视 Seek；置"跳转中"直到 CastSession.onSeekDone 回报
       this.castPosMs = ms;
@@ -1977,17 +2223,12 @@ export struct Player {
       return;
     }
     Logger.info(TAG, `seekTo ${Math.round(ms)} state=${p.state}`);
-    // 用户主动拖动（非跳广告发起）→ 重新武装已跳过的广告区间：
-    // 若用户往回拖到广告里，应当再次自动跳过
-    if (!this.adSelfSeek && this.adHandled.length > 0) {
-      for (let i = 0; i < this.adHandled.length; i++) {
-        this.adHandled[i] = false;
-      }
-    }
+    // ★不再"用户一拖动就重新武装全部广告区间"：那会导致用户想回看广告时被立刻弹走。
+    //   需要重看走胶囊的「撤销」（显式、可发现），或换集后重新布防。
     if (p.state === 'playing' || p.state === 'paused' || p.state === 'completed' || p.state === 'prepared') {
       this.seekFromMs = this.curMs;
       try {
-        p.seek(ms, media.SeekMode.SEEK_PREV_SYNC);
+        p.seek(ms, mode === undefined ? media.SeekMode.SEEK_PREV_SYNC : mode);
         if (p.state === 'completed') {
           p.play().catch(() => {});
         }
@@ -3155,6 +3396,7 @@ export struct Player {
       .width('100%')
     }
     .scrollBar(BarState.Off)
+    .edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true })
     .constraintSize({ maxHeight: 360 })
     .width('100%')
   }
@@ -3628,6 +3870,7 @@ export struct Player {
         }
         .layoutWeight(1)
         .scrollBar(BarState.Off)
+        .edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true })
         .align(Alignment.Top)
       }
     }
@@ -3876,6 +4119,7 @@ export struct Player {
     .backgroundColor('#66000000')
     .backgroundBlurStyle(BlurStyle.COMPONENT_THICK, { colorMode: ThemeColorMode.SYSTEM, scale: Theme.GLASS_BLUR_SCALE })
     .scrollBar(BarState.Off)
+    .edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true })
   }
 
   @Builder
@@ -4843,6 +5087,11 @@ export struct Player {
             })
             .hitTestBehavior(HitTestMode.None)
             .accessibilityText(`睡眠定时还剩 ${this.sleepLabel()}`)
+          }
+
+          // 广告跳过胶囊：取代原来的 Toast（只弹 1.8s、不可撤销、连跳两段会互相覆盖）
+          if (this.adTipVisible && !this.casting) {
+            this.AdSkipTip()
           }
 
           // 拖动预览气泡定位层：★必须挂在常驻的视频区——放控制条里的话，控制条隐藏
