@@ -1,6 +1,6 @@
 # RR影视（原 TVBoxHarmony）· 项目交接文档（单一权威版）
 
-> **2026-11-02 改名**：项目对外名 `TV Box` → **`RR影视`**；`bundleName` `com.scovis.tvbox` → **`com.rodger.rrvideo`**；工程目录 `TVBoxHarmony` → **`RRVideo`**（★不能叫中文名：hvigor 直接报 00306003「Invalid project path」，项目路径只允许字母/数字/`-_.()`/空格/`@`）。改 bundleName 等于全新应用，**需在 DevEco 重新自动签名**（旧 `.p7b` 里 bundle-name 仍是旧值，签名报 00303074），旧安装的数据不继承；改后 DevEco 自动签名于 **2026-11-02 晚重新配置完成**（`signingConfigs` 恢复启用，材料在 `~/.ohos/config/`，产物 `entry-default-signed.hap` 约 7.3MB；★该 `build-profile.json5` 改动截至 2026-11-05 **尚未提交**）。代码内部标识（`tvbox_prefs`、`TvBoxConfig`、Emby 设备 ID 兜底值 `tvboxharmony`、协议名「TVBox 标准配置」）**保持不变** —— 尤其 Emby 设备 ID 不能动（改了服务端会判新设备、403 设备超限）。
+> **2026-11-02 改名**：项目对外名 `TV Box` → **`RR影视`**；`bundleName` `com.scovis.tvbox` → **`com.rodger.rrvideo`**；工程目录 `TVBoxHarmony` → **`RRVideo`**（★不能叫中文名：hvigor 直接报 00306003「Invalid project path」，项目路径只允许字母/数字/`-_.()`/空格/`@`）。改 bundleName 等于全新应用，**需在 DevEco 重新自动签名**（旧 `.p7b` 里 bundle-name 仍是旧值，签名报 00303074），旧安装的数据不继承；改后 DevEco 自动签名于 **2026-11-02 晚重新配置完成**（`signingConfigs` 恢复启用，材料在 `~/.ohos/config/`，产物 `entry-default-signed.hap` 约 7.3MB；★该 `build-profile.json5` 改动**有意不入库**（截至 2026-11-08 仍只在本机，详见 §0.4 / §9）。代码内部标识（`tvbox_prefs`、`TvBoxConfig`、Emby 设备 ID 兜底值 `tvboxharmony`、协议名「TVBox 标准配置」）**保持不变** —— 尤其 Emby 设备 ID 不能动（改了服务端会判新设备、403 设备超限）。
 
 > **版本 v3（2026-10-16 合并整理）** —— 本文档是项目**唯一权威交接文档**。
 >
@@ -405,6 +405,60 @@
 > 5. 真机（56V0225828001061）走查：分类页/聚合首页滚动时封面从毛玻璃下平滑透出、无台阶；
 >    首页顶栏三颗图标按钮同规格、点 ⇄ 仍弹片源面板；关于/我的/设置页可拖动回弹（合成手势无法保持，需手指复核手感）。
 
+> **2026-11-07 第五十五批（页头收尾 + 首页交互 + 去除全局代理 + git 归档）**：
+> 1. **页头文字去阴影**（用户定稿："去除顶部 APP 名称、类型名称下方的文字阴影"）：
+>    `HomeView` 的 `RR影视` 标题（原仅沉浸态/分类页加 `radius 5 / #59000000`）、「首页」chip 与
+>    `ForEach` 分类 chip 未选中态 `radius 3` 投影；`NewHomeView` 的标题 /「推荐」chip / 分类 chip
+>    同步删除，共 6 处。可读性改由玻璃底 `tv_glass_thin` + 1px `tv_glass_line` 承担。
+>    全库仅剩 `HomeView` 片源选择弹层里选中源名的橙字投影（非页头，保留）。真机截图确认文字边缘干净。
+> 2. **轮播指示器"跟手中间态"**（用户：原生 Swiper 的指示器有随滑动连续变化的状态）：
+>    · 先试 `Swiper.indicator(new DotIndicator()...)`：编译通过（`space()` 需 `LengthMetrics`、
+>      `bottom()` 需 `Length`，反过来报类型错），但 Swiper 在 Stack 底层、固定的 `HeroInfo` 全屏渐变层
+>      压在上面 → 原生点被遮住，实测看不到。**继续用 `indicator(false)` + 自绘**。
+>    · 新增 `@State heroScrollA`（连续活动位置：整数=停页、小数=两页之间）；
+>      `onContentDidScroll(sel, idx, pos, len)` 折算：`idx<sel → idx+pos`、`idx>sel → idx-pos`、
+>      `idx==sel → sel`，clamp 到 `[0,N-1]`，变化 ≥0.02 才写状态；`onChange` 收尾对齐。
+>    · `heroDotW(i)=5+11*(1-|a-i|)`（未命中 5 / 正中 16），**相邻两点宽度之和恒为 21vp** → 整排不抖；
+>      `heroDotOn(i)=1-|a-i|` 作主色层 opacity 连续过渡；点结构改为 `Stack{灰点 + 主色点}`，
+>      去掉原 `.animation(200ms)`（会拖慢跟手）。`loadHome` 换片单时 `heroScrollA=0`。
+>    · **用户已真机验证"跟手可用"**（2026-11-07）。
+> 3. **分类栏超量滑动 + 右端渐隐**：
+>    · `HomeView.classScrollArea`、`NewHomeView` 分类 `Scroll`、两处筛选面板横向选项行
+>      加 `.edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true })`（此前约定"横向 chip 行不加"，本批按用户要求改）。
+>    · 分类 `Scroll` 加 `.fadingEdge(true, { fadingEdgeLength: LengthMetrics.vp(24) })`
+>      （两页各 import `LengthMetrics`）：筛选钮钉在滚动区右侧，最后一颗 chip 临近边界渐隐叠化，
+>      不再硬切/被压住。★这是处理**滚动内容的淡出**，不是给筛选钮加背景阴影/毛玻璃；
+>      若后续要按钮侧渐变需另做。
+> 4. **★整体去除全局网络代理**（用户定稿，勿按旧文档恢复）：
+>    `api/Http.ets` 删 `@ohos.net.connection` 导入 / `ProxyConf` / 静态 `proxyConf` / `setProxy()` /
+>    `applyProxy()` / `getBytes` 里的 `Http.applyProxy(options)` → 所有请求直连、`usingProxy` 不再注入；
+>    `model/AppState.ets` 删 `net_proxy_v1` 持久化 + `netProxy()` / `setNetProxy()` + `init` 回灌；
+>    `pages/Settings.ets` 删「网络」分组、`NetCard()`、`ProxyDialog`、`proxyDialogController`、
+>    5 个 `@State`、`saveProxy()` / `proxyLabel()`。全库搜
+>    `ProxyConf|setProxy|netProxy|usingProxy|net_proxy_v1` = **0 命中**；设置页分组现为
+>    内容源 / 播放与投屏 / 首页 / 外观与显示 / 记录与数据 / 其他。
+>    ⚠️ `CastProxy`（投屏防盗链转发）、`AdProxy`（清单预处理）是**本机服务代理**，与全局代理无关，保留。
+>    旧首选项可能残留一条 `net_proxy_v1` 字符串，代码已不读、无影响（未加清理逻辑以免引入新 API）。
+> 5. **顶栏左右留白对称**（用户："RR影视 距左边界与'我的'按钮距右边界不一致，右边太小"）：
+>    `HomeView.HeaderStack` 与 `NewHomeView` 顶栏 Row 的 `.padding({left:14, right:6})` → `right:14`，
+>    与下方筛选钮 `.margin({right:14})` 对齐。真机截图左右各约 45–50px。
+> 6. **git 归档**：`4c174aa`（37 文件 / +4814 −1190，本批及此前累积改动）+ `36bef7a`（记忆补提交）
+>    已 push 到私有仓 `origin/main`，远端 HEAD 核实一致（2026-11-08 经 API 确认 `private=true`）。
+>    `build-profile.json5` **有意不入库**（仓库 HEAD 版不含凭据，本机改动会写入 `keyPassword` /
+>    `storePassword` + 绝对路径），提交用 `git add -A && git restore --staged build-profile.json5`
+>    排除，工作区常驻一条 ` M`。
+> 7. **本批编译 / 装机 / 踩坑**：`BUILD SUCCESSFUL`（ArkTS ERROR 0），装机后
+>    `install bundle successfully`、`force-stop`、`aa start` 全通过，真机截图确认首页正常、
+>    分类栏右端渐隐、页头无阴影、顶栏左右对称。
+>    ★★**判活方法纠错**：曾用 `socket.connect_ex` 扫端口 / ping / ARP 判设备在线，扫出 CLOSED、
+>    全端口段 0 开放、100% 丢包就误判"设备睡了"——**鸿蒙无线调试端口不接受普通 TCP 连接**，
+>    DevEco 走 hdc 自己的通道，设备一直连着。正解只有一条：`hdc list targets` 有设备 →
+>    直接 `hdc -t <target> shell echo HDC_OK` → 通了就 install，**不要绕端口探测**，
+>    也别在 IDE 连着时 `hdc kill` + `start -r`（会干扰已建立的连接）。
+>    另：`hdc install` 失败时 **exit code 仍是 0**，输出为 `[Fail][E001005]...`，必须按输出内容判成功。
+> 8. **§7 同步**：第四十六批验收项 ⑤「设置→网络→全局代理」已划掉（功能移除）；
+>    §3.2 批次记录加"已整体去除"注记；§3.4 去广告表格按第五十三批结论订正（见下）。
+>
 > **2026-11-06 第五十四批（首屏大图高清化 + 海报缓存分池）**：
 > 背景：用户报障「首页首屏大图有时候打开就是一张非常低清的图，等很久也不变高清」，
 > 并要求「海报缓存要有硬上限，不能无限量存」。
@@ -821,7 +875,8 @@ scovis/TVBox 配置源仓库的 **HarmonyOS 原生客户端**（ArkTS / ArkUI St
 
 - **交付物**：`RRVideo/` 文件夹（DevEco 工程根）。本工程**无外部三方 ohpm 依赖**（唯一依赖是工程内 `libjspider.so` 本地 file 依赖：`entry/oh-package.json5` 指向 `file:./src/main/cpp/types/libjspider` 纯类型声明包，ohpm 据此在 `entry/oh_modules/` 生成 symlink）。
 - **打包时建议剔除**（不影响构建，接手侧会自动重建）：`entry/build/`、`.idea/`、`.hvigor/`、`oh_modules/`（空壳）。若想附一份现成安装包，单独保留 `entry/build/default/outputs/default/entry-default-signed.hap`。
-- **git（2026-11-02 起为独立仓库）**：工程根自含 `.git`，远端 `github.com/studyguy/rrvideo`（**私有**）。★**push/pull 必须走代理**：`https_proxy=http://127.0.0.1:7897 git push`，直连不通。基线：`0ba836b` 改名+初始提交 → `b5fdabf` 记忆归档。`build-profile.json5` 的签名配置改动（11-02 晚）截至 2026-11-05 **未提交**（含本机材料路径与 DevEco 加密口令，远端为私有仓，是否入库自行斟酌）。
+- **git（2026-11-02 起为独立仓库）**：工程根自含 `.git`，远端 `github.com/studyguy/rrvideo`（**私有**，2026-11-08 经 `gh api` 确认 `private=true`）。★**push/pull 必须走代理**：`https_proxy=http://127.0.0.1:7897 git push`，直连不通。基线：`0ba836b` 改名+初始提交 → `b5fdabf` 记忆归档 → `4c174aa` 近期功能迭代（37 文件 / +4814 −1190）→ **`36bef7a` 当前 HEAD**（记忆补提交，远端已同步）。共 **216 个文件入库**，无按公开标准的内容删减；仅排除构建产物 / IDE 状态 / 签名证书 / 已移出工程的合规红线资产。
+  ★**`build-profile.json5` 的本机改动有意不入库**：仓库 HEAD 版不含任何凭据，本机版本含 `keyPassword` / `storePassword` 与 `/Users/Rodger/.ohos/config/...` 绝对路径（`.gitignore` 注释也写明"签名与本地凭据绝不入库"）。提交固定用 `git add -A && git restore --staged build-profile.json5` 排除，工作区常驻一条 ` M`。换机器按该文件注释用 DevEco 自动签名即可，不影响编译装机。
 - **合规红线资产存档**：`R18.json` / `yw_clean.json` 已移到工程外同级目录 `../TVBox_offline_assets/`（2026-10-16 整理，grep 全仓 0 引用）；原仓库根其余参考资产（`TVBoxWinMac/`、`LIVE/` 等）与鸿蒙版无关，按需索取。
 
 ---
@@ -1020,13 +1075,18 @@ scripts/                    build.sh(一键构建) / clean.sh(soft|deep 清理) 
 
 | 层 | 实现 | 状态 |
 |---|---|---|
-| 第一层 | `ad/AdProxy.ets` 回环代理改写 m3u8 清单 | **停用**（`Player.AD_PROXY_ENABLED = false`，因 AVPlayer 对 `127.0.0.1` 回环媒体源兼容性差，报 `CONTAINER_ERR`） |
-| 第二层 | `AdFilter` 解析清单算出广告区间 → `maybeSkipAd` 在播放到区间时自动前跳 | **生效** |
+| 第一层 | `ad/AdProxy.ets`：绑**局域网 IPv4 + 会话 token** 的本机服务，预拼接改写 m3u8 清单（清单按 Range 回 `206 + Content-Range`） | ★**生效**（`Player.AD_PROXY_ENABLED = true`，第五十三批真机跑通）。旧结论"AVPlayer 拒绝回环地址"**是错的**：真因是**代理 URL 没有媒体扩展名**，`suffixFor()` 给 URL 补 `.m3u8`/`.ts` 后 `prepared → playing`。实测 `ad removed 9seg/36994ms`，时长 3230→3199s |
+| 第二层 | `AdFilter` 解析清单算出广告区间 → `maybeSkipAd` 在播放到区间时自动前跳 | **生效**（第一层不可用时的兜底；seek 用 `SEEK_CLOSEST`，带补跳与"收益<1s 不回跳"三态） |
 
 **`AdFilter` 判定规则**（`common/AdFilter.ets`，纯逻辑、可单测）：
 - R1 明文标记（`# ppvod-ad-injected`）、R2 广告路径关键字、**R3 标准 CUE / SCTE-35 / DATERANGE**（实测 0 次，属未来兼容）、**R5 同素材重复**（同广告素材被插 2–3 次）、R4 **成对 `DISCONTINUITY` 包裹的短块**。
   ★**2026-10-17 订正**：本节此前写作"R3 同素材重复"**有误** —— 代码里 `AdFilter.ets:259` 的 R3 是 CUE/SCTE35/DATERANGE，同素材重复是 **R5**（`AdFilter.ets:229/264`），且原文漏列 R5。（归档的 v2.1 原文写"R1-R6 规则 + 8 条闸门"，编号在演进中变过，以**代码注释**为准。）
-- 安全原则：**宁可漏跳过，绝不误删正片**。闸门：分片数 ≤30（`MAX_AD_SEGS`）、时长 ≤120s（`MAX_AD_MS`）、剔除比例 <40%（`ABORT_RATIO`）。
+- 安全原则：**宁可漏跳过，绝不误删正片**。★闸门已按第五十三批「109 份真实清单普查」收紧：
+  分片数 **≤16**（`MAX_AD_SEGS`，原 30）、时长 **≤60s**（`MAX_AD_MS`，原 120s）；
+  **封装伪影闸门**：候选 ≥8 块或覆盖 >20% → 判为封装伪影、整份放弃（`abort=packaging`）；
+  **禁用尾块规则**（普查发现 16.9s 的正片尾块）；拼接处**保留恰好一条** `#EXT-X-DISCONTINUITY`。
+  普查结论：CUE/SCTE 出现 0 次、片头广告 0 次（最早 296s），明文标记 `# ppvod-ad-injected v1`、
+  路径 `/video/adjump/time/`、静默成对 DISCONTINUITY 才是真实形态。
 - **2026-10-15 修复 R4 bug**：原要求"成对 DISCONTINUITY **+ 目录突变** + 短块"三者同时成立，但存在大量**全哈希命名、分片直躺根目录**的源（目录集合为空）→ `allForeign` 恒 false → 规则被否决 → 明明有广告却报 `clean`。已把"目录突变"从**准入条件**降级为**置信度加分项**。
 - **离线验证数字（★存疑，勿引用为准确值）**：归档记录写"309 份真实清单，注入池 83/83=100% 检出、干净池 170 份 0 误报"，但 **83+170=253 ≠ 309**，原记录未说明其余清单归属。引用时请写"注入池 83 全检出、干净池 170 零误报"，**不要引用总数 309**。
 - 覆盖开关：设置页「自动跳过广告」（`ad_skip_v1`，默认开）；**只跳中插广告、片头不做**（覆盖旧"自动跳过片头不做"约定——两者不矛盾：仅中插）。
@@ -1351,6 +1411,7 @@ build() = Stack(alignContent: Top)                    ← ★必须显式 Top：
 | ⏳ 首屏 C 档左右渐隐观感 | `HomeView`：`heroFillBand`（`'sides'` 档）+ 三层嵌套 `linearGradientBlur` | C 档（r<0.58 细长竖图）属轮播偶然项，需多转几轮观察 |
 | ⏳ 旋转 / 折叠屏 / 平板观感 | 四档比例适配（A 近屏 / B 竖版 / C 细长 / D 方宽）已实现 | 单屏 Banner 随比例自适应未逐项走查 |
 | ⏳ 角标重叠修复目视确认 | 第二十八批 `.align()` 误用修复 | 真机截图确认 |
+| ⏳ 第五十五批两处补验 | `NewHomeView` 顶栏左右对称、`Settings`「网络」分组消失 | 代码已同步改，需切到聚合模式 / 打开设置页各看一眼（本批装机后截图只覆盖了首页） |
 | ⏳ **第四十六批（影视仓移植第一期）** | §3.1 CMS 缓存 / §3.2 站点 HTTP+代理 / §3.3 LinkCheck / §3.4 失败三分类 / §2.1 自动换源 / §3.5 加密配置 / §3.6 type0 嗅探（见本文件头部批次记录） | ① 二次进同一分类 0 网络请求、下拉刷新仍出新数据；② 死站探测 5s 内沉底（连续 3 次才置底）；③ 人为断流源播放失败后 ≤10s 自动换源、集数与进度保持、最多试 3 源、设置开关可关；④ 片源列表「疑似改版」标签可一键重检；⑤ ~~设置→网络→全局代理~~（2026-11-07 功能已整体移除，不再验收）；⑥ 带 type0 解析器的配置播放时嗅探出直链（全部超时则按批次记录⑦的后备方案排查） |
 
 ### 7.1 已确认闭环 · 从待办中移除（附依据）
@@ -1370,6 +1431,7 @@ build() = Stack(alignContent: Top)                    ← ★必须显式 Top：
 | ✅ type3 `parse:1` 解析器 | `ConfigParser` 解析 `parses` → `Player.resolveParseUrl`（L1442） |
 | ✅ 豆瓣否定缓存误写根治 / 百科兜底 / 高清海报补拉泵 / 四档比例适配 | 第 27–34 批实现，且多数已真机验证（§149–155） |
 | ✅ 搜索联想改独立浮层 | 已真机复验通过（§149–155），无需再验 |
+| ✅ **第五十五批：页头去阴影 / 轮播跟手 / 分类栏回弹与渐隐 / 顶栏左右对称 / 去除全局代理** | 2026-11-07 编译通过并装机（`install bundle successfully`）；真机截图确认首页正常启动、标题与 chip 无阴影、分类栏右端渐隐、顶栏左右各约 45–50px；轮播跟手由用户真机确认可用；全库 `ProxyConf` / `setProxy` / `netProxy` / `usingProxy` **0 命中** |
 
 ### 7.2 真实待办（**确实未完成**）
 
@@ -1470,9 +1532,9 @@ grep -n "EXT-X-DISCONTINUITY" ep.m3u8
 
 - **本工程自 2026-11-02 起为独立 git 仓库**（工程根含 `.git`，远端 `github.com/studyguy/rrvideo` **私有仓**）；旧仓库 `tvbox` 的 `feat/carlink-cast` 分支历史（type3 引擎、投屏优化等）留在旧仓库，不在本仓。
 - ★**push/pull/fetch 必须走代理**：`https_proxy=http://127.0.0.1:7897 git push`，直连 GitHub 不通。
-- 提交前先看 `git status`：`.gitignore` 已覆盖构建产物 / IDE / `oh_modules`（根目录与 `entry/` 下的）；**`build-profile.json5` 的 `signingConfigs` 含本机签名材料路径与 DevEco 加密口令**（2026-11-02 晚启用，截至 2026-11-05 未提交），是否入库自行斟酌。
+- 提交前先看 `git status`：`.gitignore` 已覆盖构建产物 / IDE / `oh_modules`（根目录与 `entry/` 下的）。★**`build-profile.json5` 的本机签名配置改动不入库**（含本机材料路径与 DevEco 加密口令；仓库 HEAD 版是干净的）——固定做法 `git add -A && git restore --staged build-profile.json5`。当前 HEAD `36bef7a`，远端 `origin/main` 已同步；push 走 `https_proxy=http://127.0.0.1:7897`。★`hdc install` 失败时 exit code 仍为 0，判成功要看输出里的 `install bundle successfully`。
 - **记忆位置**：Agent 侧记忆只维护 `.workbuddy/memory/` 一处（`.workbuddy-ai/` 已于 2026-10-16 去重删除，勿再双写）；人类交接看本文档即可。
 
 ---
 
-*（本文档由 v2《交接文档.md》+《项目交接说明.md》+ 四份规划文档合并整理，原文件存于 `archive/`。）*
+*（本文档由 v2《交接文档.md》+《项目交接说明.md》+ 四份规划文档合并整理，原文件存于 `archive/`。**2026-11-08 起本文件更名为 `HANDOFF.md`**；文中及历史记录里出现的「交接文档」一律指本文件。）*
