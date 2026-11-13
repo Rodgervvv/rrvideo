@@ -101,7 +101,6 @@ export class RatingsApi {
 
     const out = new RatingsInfo();
     out.douban = db !== null && db.rating > 0 ? db.rating.toFixed(1) : '';
-    Logger.info(TAG, `probe: cache miss, try suggest by source name`);
     // ★身份识别三层兜底（第五十八批）：
     //   ① 片名元数据学习缓存（一次识别过就长期记住，豆瓣限流也不受影响）
     //   ② 源站标题直连 IMDb 联想（欧美片源名常为英文，此步即命中）
@@ -118,7 +117,6 @@ export class RatingsApi {
     }
     if (hit === null) {
       hit = await RatingsApi.trySuggest(m, m.name);
-      Logger.info(TAG, `probe: suggest1 done hit=${hit !== null}`);
     }
     if (hit === null) {
       let ft = db !== null ? db.foreignTitle : '';

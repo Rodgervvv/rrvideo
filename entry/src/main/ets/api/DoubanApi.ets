@@ -41,6 +41,12 @@ export class DoubanInfo {
   actors: string = '';
   confidence: number = 2;
   /**
+   * 匹配度三档（2026-11-13 用户定稿）：0 = 低，1 = 高，2 = 完全匹配。
+   * 由 DoubanMatcher 的 score 分级：≥5 完全（标题精确+年份+类型+集数全对）、
+   * 4 = 高、2-3 = 低。UI 显示「匹配度：高/低」，完全匹配不显示。
+   */
+  matchLevel: number = 1;
+  /**
    * 封面专用闸门（与 confidence 分开，2026-11-06）：
    * confidence 2 要求 score≥4（标题+年份+类型+集数都对），但「标题精确 + 年份相同」的
    * score=3 已足以确认是同一部片，只是类型/集数对不上。旧规则把这类片的封面一律丢弃，
@@ -114,7 +120,7 @@ export class DoubanApi {
       return;
     }
     try {
-      const n = AppState.purgeCacheIf('douban_v4|', '"none":true');
+      const n = AppState.purgeCacheIf('douban_v5|', '"none":true');
       AppState.putString('douban_negpurge_v1', '1');
       Logger.info(TAG, `purge stale negatives: ${n}`);
     } catch (e) {
@@ -230,7 +236,7 @@ export class DoubanApi {
   // 带缓存的匹配入口（Detail 调用）。sourceEpCount = 源解析出的总集数（未知传 0）
   static async cachedMatch(m: Movie, sourceEpCount: number): Promise<DoubanInfo | null> {
     DoubanApi.purgeStaleNegatives(); // 一次性迁移：清掉历史误判的否定缓存（有标记键，只跑一次）
-    const key = `douban_v4|${m.siteKey}|${m.vodId}`;
+    const key = `douban_v5|${m.siteKey}|${m.vodId}`;
     const raw = AppState.getString(key, '');
     if (raw.length > 0) {
       try {
@@ -255,6 +261,10 @@ export class DoubanApi {
           info.directors = `${o['directors']}`;
           info.actors = `${o['actors']}`;
           info.confidence = typeof o['confidence'] === 'number' ? o['confidence'] as number : 1;
+          // 老缓存无 matchLevel → 按 confidence 回落（高/低），绝不误判成"完全匹配"
+          info.matchLevel = typeof o['matchLevel'] === 'number'
+            ? o['matchLevel'] as number
+            : (info.confidence >= 2 ? 1 : 0);
           info.coverOk = typeof o['coverOk'] === 'boolean'
             ? o['coverOk'] as boolean
             : (info.confidence >= 2);
@@ -276,7 +286,7 @@ export class DoubanApi {
 
   // 只读缓存：取 previously 匹配过的豆瓣信息，绝不发起网络请求（播放器/列表角标用）
   static cachedOnly(siteKey: string, vodId: string): DoubanInfo | null {
-    const key = `douban_v4|${siteKey}|${vodId}`;
+    const key = `douban_v5|${siteKey}|${vodId}`;
     const raw = AppState.getString(key, '');
     if (raw.length === 0) {
       return null;
@@ -301,9 +311,14 @@ export class DoubanApi {
       info.ratingCount = typeof o['ratingCount'] === 'number' ? o['ratingCount'] as number : 0;
       info.intro = `${o['intro']}`;
       info.coverUrl = `${o['coverUrl']}` === 'undefined' ? '' : `${o['coverUrl']}`;
+      info.foreignTitle = `${o['foreignTitle']}` === 'undefined' ? '' : `${o['foreignTitle']}`;
       info.directors = `${o['directors']}`;
       info.actors = `${o['actors']}`;
       info.confidence = typeof o['confidence'] === 'number' ? o['confidence'] as number : 1;
+      // 老缓存无 matchLevel → 按 confidence 回落（高/低），绝不误判成"完全匹配"
+      info.matchLevel = typeof o['matchLevel'] === 'number'
+        ? o['matchLevel'] as number
+        : (info.confidence >= 2 ? 1 : 0);
       // 老缓存无该字段 → 回落旧规则（confidence>=2），不会突然放宽
       info.coverOk = typeof o['coverOk'] === 'boolean'
         ? o['coverOk'] as boolean
@@ -347,11 +362,12 @@ export class DoubanApi {
           'ratingCount': info.ratingCount, 'intro': info.intro,
           'coverUrl': info.coverUrl, 'foreignTitle': info.foreignTitle,
           'directors': info.directors, 'actors': info.actors,
-          'confidence': info.confidence, 'coverOk': info.coverOk, '_t': Date.now()
+          'confidence': info.confidence, 'coverOk': info.coverOk,
+          'matchLevel': info.matchLevel, '_t': Date.now()
         });
       }
       AppState.putString(key, value);
-      AppState.trimCache('douban_v4|', CACHE_MAX);
+      AppState.trimCache('douban_v5|', CACHE_MAX);
     } catch (e) {
       Logger.info(TAG, `cache store fail: ${(e as Error).message}`);
     }
@@ -546,6 +562,8 @@ export class DoubanMatcher {
       return null;
     }
     best.confidence = bestScore >= 4 ? 2 : 1;
+    // 匹配度三档（与 confidence 并存，UI 用三档）：5 分=全部命中=完全匹配
+    best.matchLevel = bestScore >= 5 ? 2 : (bestScore >= 4 ? 1 : 0);
     // 封面闸门与置信档位分离：标题精确+年份相同即可出封面（见 isTitleYearExact 注释）
     best.coverOk = bestScore >= 4 || DoubanMatcher.isTitleYearExact(m, best);
     // 条目详情：评分/集数/首播/简介/演职人员（suggest 只带身份字段，评分等必须二次拉取）

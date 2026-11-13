@@ -1026,6 +1026,61 @@ export struct Detail {
     return parts.join(' / ');
   }
 
+  // ---------- 集数一行（2026-11-13 用户定稿）：总集数 + 当前更新集数合并展示 ----------
+  // 口径继承既有逻辑：总数优先豆瓣 episodesCount、其次源备注（全/共N集）；更新集数从
+  // 源备注解析（更新至N集）；完结态并入同一行。非集数类备注（HD/TC）仍单独显示。
+
+  /** 备注里的「更新至 N 集」；无则 0 */
+  private remarkUpdated(): number {
+    const mm = /(?:更新至|更新)\s*第?\s*([0-9]+)\s*[集话話期]/.exec(this.movie.remarks);
+    return mm !== null ? Number(mm[1]) : 0;
+  }
+
+  /** 备注里的「全/共 N 集」或「N 集全」；无则 0 */
+  private remarkTotal(): number {
+    const mm = /(?:全|共)\s*([0-9]+)\s*集/.exec(this.movie.remarks);
+    if (mm !== null) {
+      return Number(mm[1]);
+    }
+    const m2 = /([0-9]+)\s*集全/.exec(this.movie.remarks);
+    return m2 !== null ? Number(m2[1]) : 0;
+  }
+
+  /** 备注是否属于集数/完结类（这类不再单独占一行，统一并入集数行） */
+  private remarkIsEpisodic(): boolean {
+    return /[集话話期]|完结|连载|更新/.test(this.movie.remarks);
+  }
+
+  /**
+   * 集数一行文案：
+   *   更新至 12 集 · 全 30 集（连载中，总数来自豆瓣或备注）
+   *   全 30 集 · 已完结 / 全 30 集（完结或只有总数）
+   *   更新至 8 集（只有更新数）/ 已完结（只有完结标记）
+   * 空串 = 无任何集数信息，不渲染。
+   */
+  episodeLine(): string {
+    const r = this.movie.remarks;
+    const upd = this.remarkUpdated();
+    let total = this.douban !== null ? this.douban.episodesCount : 0;
+    if (total <= 0) {
+      total = this.remarkTotal();
+    }
+    const done = /已完结|完结/.test(r);
+    if (upd > 0) {
+      if (total > 0 && upd < total) {
+        return `更新至 ${upd} 集 · 全 ${total} 集`;
+      }
+      if (total > 0) {
+        return `全 ${total} 集`;
+      }
+      return `更新至 ${upd} 集`;
+    }
+    if (total > 0) {
+      return done ? `全 ${total} 集 · 已完结` : `全 ${total} 集`;
+    }
+    return done ? '已完结' : '';
+  }
+
   // 演职人员拆分为独立名字（豆瓣补全的「、」与源方「,/，」都能拆），用于 chip 排版。
   // 部分源用空格分隔中文名（"张三 李四"）：逗号系拆完仍是单段且中日韩字符过半时，
   // 再按空格二次拆分——西文名（Tom Hanks）拉丁字符为主则保持完整
@@ -1474,7 +1529,8 @@ export struct Detail {
                     .fontSize(12)
                     .fontColor($r('app.color.tv_text_sub'))
                 }
-                if (this.movie.remarks.length > 0) {
+                // 备注：只保留非集数类（如画质标记 HD/TC）——集数/完结信息统一并入下方「集数行」
+                if (this.movie.remarks.length > 0 && !this.remarkIsEpisodic()) {
                   Text(this.movie.remarks)
                     .fontSize(12)
                     .fontColor($r('app.color.tv_primary'))
@@ -1503,23 +1559,18 @@ export struct Detail {
                   }
                   .width('100%')
                 }
-                // 匹配可能标记保留（豆瓣置信度安全提示，与评分展示无关）
-                if (this.douban !== null && this.douban.confidence < 2) {
-                  Text('匹配可能')
-                    .fontSize(9)
-                    .fontColor($r('app.color.tv_text_faint'))
+                if (this.douban !== null && this.douban.pubdateText.length > 0) {
+                  Text(`上映/首播：${this.douban.pubdateText}`)
+                    .fontSize(11)
+                    .fontColor($r('app.color.tv_text_sub'))
                 }
-                if (this.douban !== null) {
-                  if (this.douban.pubdateText.length > 0) {
-                    Text(`上映/首播：${this.douban.pubdateText}`)
-                      .fontSize(11)
-                      .fontColor($r('app.color.tv_text_sub'))
-                  }
-                  if (this.douban.episodesCount > 0) {
-                    Text(`全 ${this.douban.episodesCount} 集`)
-                      .fontSize(11)
-                      .fontColor($r('app.color.tv_text_sub'))
-                  }
+                // ★集数一行（用户 2026-11-13 定稿）：总集数 + 当前更新集数合并、样式统一。
+                //   口径继承既有逻辑：总数优先豆瓣 episodesCount，其次源备注（全/共N集）；
+                //   更新集数从源备注解析（更新至N集）；完结态并入同一行。
+                if (this.episodeLine().length > 0) {
+                  Text(this.episodeLine())
+                    .fontSize(11)
+                    .fontColor($r('app.color.tv_text_sub'))
                 }
                 if (this.movie.director.length > 0) {
                   Text(`导演：${this.movie.director}`)
@@ -1527,6 +1578,13 @@ export struct Detail {
                     .fontColor($r('app.color.tv_text_sub'))
                     .maxLines(2)
                     .textOverflow({ overflow: TextOverflow.Ellipsis })
+                }
+                // ★匹配度（用户 2026-11-13）：海报右侧信息的**最后一栏**；
+                //   完全匹配（matchLevel=2）不显示，其余显示「匹配度：高/低」。
+                if (this.douban !== null && this.douban.matchLevel < 2) {
+                  Text(`匹配度：${this.douban.matchLevel >= 1 ? '高' : '低'}`)
+                    .fontSize(9)
+                    .fontColor($r('app.color.tv_text_faint'))
                 }
               }
               .alignItems(HorizontalAlign.Start)
