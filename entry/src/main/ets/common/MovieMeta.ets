@@ -70,6 +70,28 @@ export class MovieMeta {
     return -1;
   }
 
+  /** 备注里的「全/共 N 集」或「N 集全」；无则 0（电影/无集数备注返回 0） */
+  static epTotalFromRemark(r: string): number {
+    const mm = /(?:全|共)\s*([0-9]+)\s*集/.exec(r);
+    if (mm !== null) {
+      return Number(mm[1]);
+    }
+    const m2 = /([0-9]+)\s*集全/.exec(r);
+    return m2 !== null ? Number(m2[1]) : 0;
+  }
+
+  /** 备注里的「更新至/更新 N 集」；无则 0 */
+  static epUpdatedFromRemark(r: string): number {
+    const mm = /(?:更新至|更新)\s*第?\s*([0-9]+)\s*[集话話期]/.exec(r);
+    return mm !== null ? Number(mm[1]) : 0;
+  }
+
+  /** 兜底集数：优先「全 N 集」，其次「更新至 N 集」；都无则 0 */
+  static epFromRemark(r: string): number {
+    const total = MovieMeta.epTotalFromRemark(r);
+    return total > 0 ? total : MovieMeta.epUpdatedFromRemark(r);
+  }
+
   static isSeriesRemark(remark: string): boolean {
     return MovieMeta.SERIES_REMARK_RE.test(remark);  }
 

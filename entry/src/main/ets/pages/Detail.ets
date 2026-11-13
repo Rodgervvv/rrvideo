@@ -210,6 +210,7 @@ export struct Detail {
     for (let i = 0; i < this.groups.length; i++) {
       epCount += this.groups[i].episodes.length;
     }
+    // 集数为 0 时由 DoubanApi.cachedMatch 内部用备注集数兜底（统一入口，勿在此重复实现）
     let info: DoubanInfo | null = null;
     try {
       info = await DoubanApi.cachedMatch(m, epCount);
@@ -1030,20 +1031,14 @@ export struct Detail {
   // 口径继承既有逻辑：总数优先豆瓣 episodesCount、其次源备注（全/共N集）；更新集数从
   // 源备注解析（更新至N集）；完结态并入同一行。非集数类备注（HD/TC）仍单独显示。
 
-  /** 备注里的「更新至 N 集」；无则 0 */
+  /** 备注里的「更新至 N 集」；无则 0（解析统一走 MovieMeta） */
   private remarkUpdated(): number {
-    const mm = /(?:更新至|更新)\s*第?\s*([0-9]+)\s*[集话話期]/.exec(this.movie.remarks);
-    return mm !== null ? Number(mm[1]) : 0;
+    return MovieMeta.epUpdatedFromRemark(this.movie.remarks);
   }
 
-  /** 备注里的「全/共 N 集」或「N 集全」；无则 0 */
+  /** 备注里的「全/共 N 集」或「N 集全」；无则 0（解析统一走 MovieMeta） */
   private remarkTotal(): number {
-    const mm = /(?:全|共)\s*([0-9]+)\s*集/.exec(this.movie.remarks);
-    if (mm !== null) {
-      return Number(mm[1]);
-    }
-    const m2 = /([0-9]+)\s*集全/.exec(this.movie.remarks);
-    return m2 !== null ? Number(m2[1]) : 0;
+    return MovieMeta.epTotalFromRemark(this.movie.remarks);
   }
 
   /** 备注是否属于集数/完结类（这类不再单独占一行，统一并入集数行） */

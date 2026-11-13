@@ -43,8 +43,9 @@ export class DoubanInfo {
   confidence: number = 2;
   /**
    * 匹配度三档（2026-11-13 用户定稿）：0 = 低，1 = 高，2 = 完全匹配。
-   * 由 DoubanMatcher 的 score 分级：≥5 完全（标题精确+年份+类型+集数全对）、
-   * 4 = 高、2-3 = 低。UI 显示「匹配度：高/低」，完全匹配不显示。
+   * 完全匹配 = **所有适用维度全部命中**（标题精确 + 年份相同 + 类型相符 +
+   * 集数在适用时相等；电影无集数维度视为通过）；否则按 score ≥4 为高、2-3 为低。
+   * UI 显示「匹配度：高/低」，完全匹配不显示。
    */
   matchLevel: number = 1;
   /**
@@ -137,7 +138,7 @@ export class DoubanApi {
       return;
     }
     try {
-      const n = AppState.purgeCacheIf('douban_v6|', '"none":true');
+      const n = AppState.purgeCacheIf('douban_v10|', '"none":true');
       AppState.putString('douban_negpurge_v1', '1');
       Logger.info(TAG, `purge stale negatives: ${n}`);
     } catch (e) {
@@ -253,7 +254,12 @@ export class DoubanApi {
   // 带缓存的匹配入口（Detail 调用）。sourceEpCount = 源解析出的总集数（未知传 0）
   static async cachedMatch(m: Movie, sourceEpCount: number): Promise<DoubanInfo | null> {
     DoubanApi.purgeStaleNegatives(); // 一次性迁移：清掉历史误判的否定缓存（有标记键，只跑一次）
-    const key = `douban_v6|${m.siteKey}|${m.vodId}`;
+    // ★集数兜底（2026-11-13）：首页角标等调用方没有播出列表（传 0），此时匹配器拿不到
+    //   集数维度 → 连载剧会被误判成"完全匹配"并写入缓存。统一用备注里的集数补上。
+    if (sourceEpCount <= 0 && m.remarks.length > 0) {
+      sourceEpCount = MovieMeta.epFromRemark(m.remarks);
+    }
+    const key = `douban_v10|${m.siteKey}|${m.vodId}`;
     const raw = AppState.getString(key, '');
     if (raw.length > 0) {
       try {
@@ -304,7 +310,7 @@ export class DoubanApi {
 
   // 只读缓存：取 previously 匹配过的豆瓣信息，绝不发起网络请求（播放器/列表角标用）
   static cachedOnly(siteKey: string, vodId: string): DoubanInfo | null {
-    const key = `douban_v6|${siteKey}|${vodId}`;
+    const key = `douban_v10|${siteKey}|${vodId}`;
     const raw = AppState.getString(key, '');
     if (raw.length === 0) {
       return null;
@@ -385,7 +391,7 @@ export class DoubanApi {
         });
       }
       AppState.putString(key, value);
-      AppState.trimCache('douban_v6|', CACHE_MAX);
+      AppState.trimCache('douban_v10|', CACHE_MAX);
     } catch (e) {
       Logger.info(TAG, `cache store fail: ${(e as Error).message}`);
     }
@@ -581,15 +587,17 @@ export class DoubanMatcher {
       return null;
     }
     best.confidence = bestScore >= 4 ? 2 : 1;
-    // 匹配度三档（与 confidence 并存，UI 用三档）：5 分=全部命中=完全匹配
-    best.matchLevel = bestScore >= 5 ? 2 : (bestScore >= 4 ? 1 : 0);
+    // matchLevel（完全/高/低）不在这里定：需等 subject 详情补齐年份/集数后再算，
+    // 否则电影/连载剧的「集数维度」判定不准（见下方计算注释）
     // 封面闸门与置信档位分离：标题精确+年份相同即可出封面（见 isTitleYearExact 注释）
     best.coverOk = bestScore >= 4 || DoubanMatcher.isTitleYearExact(m, best);
     // 条目详情：评分/集数/首播/简介/演职人员（suggest 只带身份字段，评分等必须二次拉取）
     const detail = await DoubanApi.subject(best.isTv ? 'tv' : 'movie', best.doubanId);
     if (detail !== null) {
       best.title = detail.title;
-      best.year = detail.year;
+      if (detail.year.length > 0) {
+        best.year = detail.year; // 详情缺年份时保留 suggest 的年份（匹配度判定要用）
+      }
       best.isTv = detail.isTv;
       if (detail.episodesCount > 0) {
         best.episodesCount = detail.episodesCount;
@@ -609,7 +617,33 @@ export class DoubanMatcher {
     } else {
       Logger.info(TAG, `subject fetch failed, candidate-only: ${best.title}`);
     }
-    Logger.info(TAG, `matched: ${m.name} -> ${best.title} (id=${best.doubanId}, score=${bestScore})`);
+    // ---------- 匹配度三档（2026-11-13 修正） ----------
+    // 旧定义靠"凑满 5 分"，但电影没有集数维度 → 上限只有 4 分，完全匹配永远不可达。
+    // 新定义：**所有适用维度全部命中**才算完全匹配，不适用（电影无集数）即视为通过：
+    //   标题精确相等 + 年份双方都有且相同 + 类型双方已知且相符
+    //   + 集数（双方都有且有剧集意义时必须相等）
+    // 任一维度缺失（如源站无年份/类型未知）都不算完全匹配 —— 宁严勿松，
+    // 因为"完全匹配"在 UI 上意味着不显示匹配度，必须真的可信。
+    const bBaseC = DoubanMatcher.norm(best.title);
+    const titleExact: boolean = baseSrc === bBaseC;
+    const yearSame: boolean = m.year.length > 0 && best.year.length > 0
+      && Number(m.year) === Number(best.year);
+    const typeSame: boolean = srcKind >= 0
+      && ((srcIsTv && best.isTv) || (srcIsMovie && !best.isTv));
+    const epsApplicable: boolean = sourceEpCount > 0 && best.episodesCount > 0;
+    const epsSame: boolean = !epsApplicable || sourceEpCount === best.episodesCount;
+    // 剧集必须真的校验过集数才算完全匹配（电影无集数维度，不要求）
+    const epsRequired: boolean = !best.isTv || epsApplicable;
+    // 年份「明确冲突」才降级：源站缺年份很常见，不能因此打成低
+    const yearConflict: boolean = m.year.length > 0 && best.year.length > 0
+      && Number(m.year) !== Number(best.year);
+    // 三档：全部适用维度命中→完全匹配（不显示）；
+    //       标题精确且年份无冲突（类型/集数不确定，如动画类型未知）→高；
+    //       标题只有前缀包含关系或年份明确冲突 →低
+    best.matchLevel = (titleExact && yearSame && typeSame && epsSame && epsRequired) ? 2
+      : ((titleExact && !yearConflict) ? 1 : 0);
+    Logger.info(TAG, `matched: ${m.name} -> ${best.title} (id=${best.doubanId}, score=${bestScore}, ` +
+      `level=${best.matchLevel}, exact=${titleExact}/${yearSame}/${typeSame}/${epsSame})`);
     return best;
   }
 
