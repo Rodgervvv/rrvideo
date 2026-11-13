@@ -773,18 +773,27 @@ export struct Detail {
       sites.push(s);
     }
     this.srcTotal = sites.length;
-    const batch = 6;
-    for (let start = 0; start < sites.length; start += batch) {
-      if (seq !== this.srcSeq) {
-        return;
+    // ★逐源即时上屏（用户 2026-11-13 定稿）：不用"分批 await"，改并发池——
+    //   任何源一命中就追加一行立即显示，集数/清晰度由后台队列逐项补全，
+    //   绝不等到全部源检测完才出列表。
+    const batch: number = 6; // 搜索并发数
+    let launched = 0;
+    const worker = async (): Promise<void> => {
+      while (launched < sites.length) {
+        if (seq !== this.srcSeq) {
+          return;
+        }
+        const idx = launched;
+        launched++;
+        await this.searchSourceOne(sites[idx], name, seq);
       }
-      const end = Math.min(start + batch, sites.length);
-      const tasks: Promise<void>[] = [];
-      for (let i = start; i < end; i++) {
-        tasks.push(this.searchSourceOne(sites[i], name, seq));
-      }
-      await Promise.all(tasks);
+    };
+    const workers: Promise<void>[] = [];
+    const n = Math.min(batch, sites.length);
+    for (let i = 0; i < n; i++) {
+      workers.push(worker());
     }
+    await Promise.all(workers);
     if (seq === this.srcSeq) {
       this.srcSearching = false;
       Logger.info(TAG, `src search done: ${this.srcDone}/${this.srcTotal} hits=${this.srcHits.length} skipped=${this.srcSkipped}`);
@@ -861,16 +870,16 @@ export struct Detail {
     }
   }
 
-  /** 换源行集数文案：先集数后完结态（用户 2026-11-13 定稿） */
+  /** 换源行集数文案：先集数后完结态（用户 2026-11-13 定稿）；单集（电影）不显示集数 */
   private hitEpLine(h: SourceHit): string {
     const n = h.epCount > 0 ? h.epCount : h.epUpdated;
-    if (n > 0) {
+    if (n > 1) {
       return h.done ? `第${n}集 · 已完结` : `更新至第${n}集`;
     }
     if (h.done) {
       return '已完结';
     }
-    return '';
+    return ''; // 电影/单集：没有"更新到第几集"的概念
   }
 
   /** 清晰度徽标颜色：4K 金 / 2K 紫 / 1080P 绿 / 720P 蓝 / 低清灰 */
