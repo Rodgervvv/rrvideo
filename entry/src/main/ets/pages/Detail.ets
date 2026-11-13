@@ -1486,16 +1486,16 @@ export struct Detail {
                 if (this.ratings.hasAny()) {
                   Flex({ wrap: FlexWrap.Wrap }) {
                     if (this.ratings.douban.length > 0) {
-                      this.RatingChip($r('app.media.ic_rate_douban'), this.ratings.douban, '豆瓣', 19);
+                      this.RatingChip($r('app.media.ic_rate_douban'), this.ratings.douban, '豆瓣', 18);
                     }
                     if (this.ratings.imdb.length > 0) {
-                      this.RatingChip($r('app.media.ic_rate_imdb'), this.ratings.imdb, 'IMDb', 40);
+                      this.RatingChip($r('app.media.ic_rate_imdb'), this.ratings.imdb, 'IMDb', 39.6);
                     }
                     if (this.ratings.trakt.length > 0) {
                       this.RatingChip($r('app.media.ic_rate_trakt'), this.ratings.trakt, 'Trakt', 18);
                     }
                     if (this.ratings.rtCritics.length > 0) {
-                      this.RatingChip($r('app.media.ic_rate_tomato'), this.ratings.rtCritics, '烂番茄影评人', 20);
+                      this.RatingChip($r('app.media.ic_rate_tomato'), this.ratings.rtCritics, '烂番茄影评人', 17.3);
                     }
                     if (this.ratings.rtAudience.length > 0) {
                       this.RatingChip($r('app.media.ic_rate_popcorn'), this.ratings.rtAudience, '烂番茄观众', 15);
