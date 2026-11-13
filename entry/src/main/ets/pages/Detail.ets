@@ -5,6 +5,7 @@ import { CmsApi } from '../api/CmsApi';
 import { PlayListParser } from '../api/CmsJsonApi';
 import { DoubanApi, DoubanInfo } from '../api/DoubanApi';
 import { BaikeApi, BaikeInfo } from '../api/BaikeApi';
+import { RatingsApi, RatingsInfo } from '../api/RatingsApi';
 import { TranslateApi } from '../api/TranslateApi';
 import { MovieMeta } from '../common/MovieMeta';
 import { EnterAnim } from '../common/EnterAnim';
@@ -71,14 +72,15 @@ export struct Detail {
   @State briefOverflow: boolean = false; // 简介是否超过 3 行（决定是否显示 展开/收起）
   @State douban: DoubanInfo | null = null; // 豆瓣联动结果（null = 未匹配，卡片不显示）
   @State baike: BaikeInfo | null = null;   // 百度百科兜底（豆瓣未收录时提供海报/简介，不提供评分）
+  /** 多评分渠道（第五十六批）：整体替换触发刷新；字段空串 = 该渠道不渲染 */
+  @State ratings: RatingsInfo = new RatingsInfo();
+  private ratingsSeq: number = 0;        // 换片/换源时作废在途的评分请求
   @State introShow: string = '';   // 展示用简介（豆瓣替换/机翻结果；空 = 用源简介）
   @State introSource: string = ''; // 简介来源标注
   @State nameTrans: string = '';   // 非中文标题的译文（小字显示在原名下方；空 = 不显示）
   private nameSeq: number = 0;     // 标题翻译竞态防护（换源/换片时作废旧请求）
   @State headerIn: boolean = false;  // 入场编排：海报弹性 + 区块错峰
   @State scrollY: number = 0;        // 滚动位移（氛围层视差）
-  @State ratingShown: number = 0;    // 评分滚动动画当前值
-  private ratingTimer: number = -1;
   @State burstOn: boolean = false;   // 星标光点爆发进行中
   @State burstP: number = 0;         // 爆发进度 0→1
   private burstTimer: number = -1;
@@ -201,13 +203,9 @@ export struct Detail {
       this.introSource = '';
       this.introTried = '';
       this.briefOpen = false;
-      this.ratingShown = 0;
-      if (this.ratingTimer >= 0) {
-        clearInterval(this.ratingTimer);
-        this.ratingTimer = -1;
-      }
-    }
-    const seq = ++this.doubanSeq;
+      this.ratings = new RatingsInfo();
+      this.ratingsSeq++;
+    }    const seq = ++this.doubanSeq;
     let epCount = 0;
     for (let i = 0; i < this.groups.length; i++) {
       epCount += this.groups[i].episodes.length;
@@ -222,9 +220,16 @@ export struct Detail {
       return;
     }
     this.douban = info;
-    if (info !== null && info.rating > 0 && this.ratingShown !== info.rating) {
-      this.animateRating(info.rating);
+    // 评分行即时种子（2026-11-13 融入头部后）：豆瓣分不等 IMDb/烂番茄链路，先显示
+    if (info !== null && info.rating > 0) {
+      const seed = new RatingsInfo();
+      seed.douban = info.rating.toFixed(1);
+      this.ratings = seed;
     }
+    // ★多评分渠道独立异步补齐：loadDouban 后面有多处提前 return，故紧跟结果赋值触发，
+    //   fire-and-forget，不阻塞简介/百科链路；失败由 RatingsApi 内部静默吞掉。
+    const rseq = ++this.ratingsSeq;
+    this.loadRatings(m, info, rseq);
     // ★豆瓣未收录（港澳/欧美/日韩较常见）→ 百度百科兜底：只补"海报 + 中文简介"，不补评分
     if (info === null) {
       try {
@@ -289,6 +294,36 @@ export struct Detail {
     this.updateBriefOverflow();
   }
 
+  /** 多评分渠道补齐：整体替换 @State 触发刷新；换片时由 ratingsSeq 作废旧结果。 */
+  private async loadRatings(m: Movie, info: DoubanInfo | null, seq: number): Promise<void> {
+    try {
+      const r = await RatingsApi.lookup(m, info);
+      if (seq !== this.ratingsSeq) {
+        return;
+      }
+      this.ratings = r;
+    } catch (e) {
+      Logger.info(TAG, `ratings load fail: ${(e as Error).message}`);
+    }
+  }
+
+  /** 评分渠道统一形态（用户 2026-11-13 定稿）：纯彩色 icon + 分数，无药丸底色。空值调用侧过滤。 */
+  @Builder
+  RatingChip(icon: Resource, value: string, label: string) {
+    Row({ space: 5 }) {
+      Image(icon)
+        .width(18)
+        .height(18)
+        .objectFit(ImageFit.Contain)
+      Text(value)
+        .fontSize(14)
+        .fontWeight(FontWeight.Bold)
+        .fontColor($r('app.color.tv_text'))
+    }
+    .margin({ right: 10, bottom: 4 })
+    .accessibilityText(`${label} ${value}`)
+  }
+
   aboutToAppear(): void {
     setTimeout(() => {
       this.headerIn = true;
@@ -296,10 +331,6 @@ export struct Detail {
   }
 
   aboutToDisappear(): void {
-    if (this.ratingTimer >= 0) {
-      clearInterval(this.ratingTimer);
-      this.ratingTimer = -1;
-    }
     if (this.burstTimer >= 0) {
       clearTimeout(this.burstTimer);
       this.burstTimer = -1;
@@ -323,24 +354,6 @@ export struct Detail {
       return this.douban.coverUrl;
     }
     return this.baike !== null ? BaikeApi.largerCover(this.baike.coverUrl) : '';
-  }
-
-  // 评分滚动动画：0 → 目标分（进详情一次性）
-  private animateRating(target: number): void {
-    if (this.ratingTimer >= 0) {
-      clearInterval(this.ratingTimer);
-    }
-    const steps: number = 14;
-    let i: number = 0;
-    this.ratingTimer = setInterval(() => {
-      i++;
-      this.ratingShown = Math.round(target * i / steps * 10) / 10;
-      if (i >= steps) {
-        clearInterval(this.ratingTimer);
-        this.ratingTimer = -1;
-        this.ratingShown = target;
-      }
-    }, 45);
   }
 
   // 由 NavDestination.onShown 调用（参数已在 onReady 写入 navParam）
@@ -1464,36 +1477,35 @@ export struct Detail {
                     .maxLines(1)
                     .textOverflow({ overflow: TextOverflow.Ellipsis })
                 }
-                // 豆瓣信息融入头部：评分/人数/首播/总集数（仅高/中置信匹配时出现）
-                if (this.douban !== null) {
-                  Row({ space: 6 }) {
-                    Text('豆瓣')
-                      .fontSize(10)
-                      .fontColor($r('app.color.tv_primary'))
-                      .padding({ left: 6, right: 6, top: 2, bottom: 2 })
-                      .backgroundColor('#26FF6A00')
-                      .borderRadius(6)
-                    if (this.douban.rating > 0) {
-                      Text(this.ratingShown.toFixed(1))
-                        .fontSize(16)
-                        .fontWeight(FontWeight.Bold)
-                        .fontColor($r('app.color.tv_primary'))
-                      Text(this.douban.ratingCount >= 10000
-                        ? `${(this.douban.ratingCount / 10000).toFixed(1)}万人评过`
-                        : `${this.douban.ratingCount}人评过`)
-                        .fontSize(11)
-                        .fontColor($r('app.color.tv_text_sub'))
-                    } else {
-                      Text('暂无评分')
-                        .fontSize(12)
-                        .fontColor($r('app.color.tv_text_sub'))
+                // ★多评分渠道融入头部（用户 2026-11-13 定稿）：替换原「豆瓣 8.7 · N人评过」行——
+                //   不单独开板块、不加药丸底色，直接 icon+分数；有就显示没有不显示，全空整行不渲染。
+                if (this.ratings.hasAny()) {
+                  Flex({ wrap: FlexWrap.Wrap }) {
+                    if (this.ratings.douban.length > 0) {
+                      this.RatingChip($r('app.media.ic_rate_douban'), this.ratings.douban, '豆瓣');
                     }
-                    if (this.douban.confidence < 2) {
-                      Text('匹配可能')
-                        .fontSize(9)
-                        .fontColor($r('app.color.tv_text_faint'))
+                    if (this.ratings.imdb.length > 0) {
+                      this.RatingChip($r('app.media.ic_rate_imdb'), this.ratings.imdb, 'IMDb');
+                    }
+                    if (this.ratings.trakt.length > 0) {
+                      this.RatingChip($r('app.media.ic_rate_trakt'), this.ratings.trakt, 'Trakt');
+                    }
+                    if (this.ratings.rtCritics.length > 0) {
+                      this.RatingChip($r('app.media.ic_rate_tomato'), this.ratings.rtCritics, '烂番茄影评人');
+                    }
+                    if (this.ratings.rtAudience.length > 0) {
+                      this.RatingChip($r('app.media.ic_rate_popcorn'), this.ratings.rtAudience, '烂番茄观众');
                     }
                   }
+                  .width('100%')
+                }
+                // 匹配可能标记保留（豆瓣置信度安全提示，与评分展示无关）
+                if (this.douban !== null && this.douban.confidence < 2) {
+                  Text('匹配可能')
+                    .fontSize(9)
+                    .fontColor($r('app.color.tv_text_faint'))
+                }
+                if (this.douban !== null) {
                   if (this.douban.pubdateText.length > 0) {
                     Text(`上映/首播：${this.douban.pubdateText}`)
                       .fontSize(11)

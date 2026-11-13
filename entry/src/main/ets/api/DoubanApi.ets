@@ -26,6 +26,9 @@ const CANARY_Q: string = '庆余年';
 export class DoubanInfo {
   doubanId: string = '';
   title: string = '';
+  // 外文名（2026-11-13 第五十六批）：suggest 的 sub_title / subject 的 aka 提取，
+  // 供多评分渠道 IMDb/烂番茄联想兜底（源站多为中文标题，IMDb 联想中文常返回空）。
+  foreignTitle: string = '';
   year: string = '';
   isTv: boolean = false;
   episodesCount: number = 0;
@@ -83,6 +86,31 @@ export class DoubanApi {
     } catch (e) {
       Logger.info(TAG, `purge fail: ${(e as Error).message}`);
     }
+  }
+
+  /**
+   * 多评分渠道兜底（2026-11-13）：独立查一次豆瓣联想，只取外文名。
+   * 不依赖豆瓣信息缓存新旧——老缓存没有 foreignTitle 字段时也能补上；
+   * 候选必须标题沾边（与 DoubanMatcher 同规则），防止拿到别的片的英文名。
+   */
+  static async foreignTitleOf(m: Movie): Promise<string> {
+    const list = await DoubanApi.search(m.name);
+    if (list === null) {
+      return '';
+    }
+    const base = DoubanMatcher.norm(m.name);
+    for (let i = 0; i < list.length; i++) {
+      const c = list[i];
+      if (c.foreignTitle.length === 0) {
+        continue;
+      }
+      const cb = DoubanMatcher.norm(c.title);
+      if (cb === base || (cb.length >= 2 && base.length >= 2
+        && (cb.indexOf(base) === 0 || base.indexOf(cb) === 0))) {
+        return c.foreignTitle;
+      }
+    }
+    return '';
   }
 
   // 搜索（网页版联想接口）；无法确认（限频/网络错误）返回 null，明确搜到 0 条返回 []
@@ -153,6 +181,7 @@ export class DoubanApi {
       }
       info.coverUrl = DoubanApi.str(d, 'cover_url');
       info.intro = DoubanApi.str(d, 'intro');
+      info.foreignTitle = DoubanApi.pickForeign(d);
       info.directors = DoubanApi.names(d, 'directors');
       info.actors = DoubanApi.names(d, 'actors');
       return info;
@@ -188,6 +217,7 @@ export class DoubanApi {
           info.ratingCount = typeof o['ratingCount'] === 'number' ? o['ratingCount'] as number : 0;
           info.intro = `${o['intro']}`;
           info.coverUrl = `${o['coverUrl']}` === 'undefined' ? '' : `${o['coverUrl']}`;
+          info.foreignTitle = `${o['foreignTitle']}` === 'undefined' ? '' : `${o['foreignTitle']}`;
           info.directors = `${o['directors']}`;
           info.actors = `${o['actors']}`;
           info.confidence = typeof o['confidence'] === 'number' ? o['confidence'] as number : 1;
@@ -281,7 +311,7 @@ export class DoubanApi {
           'isTv': info.isTv, 'episodesCount': info.episodesCount,
           'pubdateText': info.pubdateText, 'rating': info.rating,
           'ratingCount': info.ratingCount, 'intro': info.intro,
-          'coverUrl': info.coverUrl,
+          'coverUrl': info.coverUrl, 'foreignTitle': info.foreignTitle,
           'directors': info.directors, 'actors': info.actors,
           'confidence': info.confidence, 'coverOk': info.coverOk, '_t': Date.now()
         });
@@ -295,6 +325,29 @@ export class DoubanApi {
 
   private static str(d: Record<string, Object>, k: string): string {
     return d[k] !== undefined && d[k] !== null ? `${d[k]}` : '';
+  }
+
+  /** 外文名提取：original_title 优先，aka 里挑第一个含拉丁字母的条目（英文名供 IMDb 联想）。 */
+  private static pickForeign(d: Record<string, Object>): string {
+    const orig = DoubanApi.str(d, 'original_title');
+    if (orig.length > 0 && DoubanApi.hasLatin(orig)) {
+      return orig;
+    }
+    const aka = d['aka'];
+    if (Array.isArray(aka)) {
+      const items = aka as Array<string>;
+      for (let i = 0; i < items.length; i++) {
+        const s = `${items[i]}`;
+        if (s.length > 0 && DoubanApi.hasLatin(s)) {
+          return s;
+        }
+      }
+    }
+    return '';
+  }
+
+  private static hasLatin(s: string): boolean {
+    return /[a-zA-Z]/.test(s);
   }
 
   private static num(d: Record<string, Object>, k: string): number {
@@ -334,6 +387,7 @@ export class DoubanApi {
         info.isTv = ep.length > 0;
         info.episodesCount = Number(ep) || 0;
         info.coverUrl = DoubanApi.str(it, 'img');
+        info.foreignTitle = DoubanApi.str(it, 'sub_title');
         if (info.doubanId.length === 0 || info.title.length === 0) {
           continue;
         }
@@ -478,6 +532,9 @@ export class DoubanMatcher {
       best.intro = detail.intro;
       best.directors = detail.directors;
       best.actors = detail.actors;
+      if (detail.foreignTitle.length > 0) {
+        best.foreignTitle = detail.foreignTitle; // aka 提取；suggest 的 sub_title 兜底已在 best 上
+      }
     } else {
       Logger.info(TAG, `subject fetch failed, candidate-only: ${best.title}`);
     }

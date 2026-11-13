@@ -585,6 +585,7 @@ export struct Settings {
   @State repoPickList: RepoEntry[] = [];
   @State autoNext: boolean = false;      // 自动连播
   @State autoSrc: boolean = true;        // 播放失败自动换源（§2.1）
+  @State traktId: string = '';           // 多评分渠道：Trakt 官方 API 的 client_id（选填）
   @State autoResumeOn: boolean = true;   // 自动续播
   @State castCompatOn: boolean = false;  // 投屏兼容模式
   @State introTranslateOn: boolean = true; // 简介机翻兜底
@@ -664,6 +665,7 @@ export struct Settings {
     this.appearance = AppState.appearance;
     this.autoNext = AppState.autoPlayNext();
     this.autoSrc = AppState.playAutoSource();
+    this.traktId = AppState.traktClientId();
     this.autoResumeOn = AppState.autoResume();
     this.castCompatOn = AppState.castCompat();
     this.introTranslateOn = AppState.introTranslate();
@@ -1270,6 +1272,48 @@ export struct Settings {
     .margin({ bottom: 12 + this.safeBottom })
   }
 
+  /** 多评分渠道（第五十六批）：只有 Trakt 需要可选凭据，其余渠道走直连公开数据。 */
+  @Builder
+  RatingCard() {
+    Column({ space: 9 }) {
+      Text('Trakt 评分（选填）')
+        .fontSize(14)
+        .fontWeight(FontWeight.Bold)
+        .fontColor($r('app.color.tv_text'))
+      Text('IMDb 与烂番茄评分可直连获取，无需配置。Trakt 需在其官网「Settings → Your API Apps」免费创建应用后填 Client ID；留空则详情页不显示该项。')
+        .fontSize(11)
+        .fontColor($r('app.color.tv_text_sub'))
+      Row({ space: 8 }) {
+        TextInput({ placeholder: 'Trakt Client ID', text: this.traktId })
+          .layoutWeight(1)
+          .height(40)
+          .fontSize(13)
+          .fontColor($r('app.color.tv_text'))
+          .placeholderColor($r('app.color.tv_text_faint'))
+          .backgroundColor($r('app.color.tv_bg'))
+          .borderRadius(Theme.RADIUS_SM)
+          .onChange((v: string) => {
+            this.traktId = v;
+          })
+        Button('保存')
+          .fontSize(13)
+          .height(40)
+          .backgroundColor($r('app.color.tv_primary'))
+          .fontColor('#FFFFFF')
+          .borderRadius(Theme.RADIUS_SM)
+          .onClick(() => {
+            AppState.setTraktClientId(this.traktId);
+            Toast.info('Trakt Client ID 已保存');
+          })
+      }
+      .width('100%')
+    }
+    .width('100%')
+    .padding(12)
+    .backgroundColor($r('app.color.tv_bg_card'))
+    .borderRadius(12)
+  }
+
   // 顶栏：由 GlassHeader 承载（毛玻璃，内容从下面滚过）
   @Builder
   TitleBar() {
@@ -1322,6 +1366,9 @@ export struct Settings {
 
             this.SectionLabel('记录与数据')
             this.DataCard()
+
+            this.SectionLabel('评分来源')
+            this.RatingCard()
 
             this.SectionLabel('其他')
             this.OtherCard()

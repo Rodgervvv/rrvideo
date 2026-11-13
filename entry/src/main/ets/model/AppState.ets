@@ -1007,6 +1007,17 @@ export class AppState {
     AppState.putString('play_auto_source_v1', on ? '1' : '0');
   }
 
+  // ---------- 多评分渠道：Trakt 官方 API 的 client_id（可选；空 = 不请求、不显示 Trakt 分数） ----------
+  // 其余渠道（豆瓣 / IMDb / 烂番茄两项）均为直连公开数据，无需凭据。
+
+  static traktClientId(): string {
+    return AppState.getString('ratings_trakt_client_v1', '');
+  }
+
+  static setTraktClientId(id: string): void {
+    AppState.putString('ratings_trakt_client_v1', id.trim());
+  }
+
   // ---------- 记忆续播：key = siteKey_vodId_集下标，value = { p: 已播毫秒, d: 总时长, t: 时间戳 } ----------
   // 解析结果静态缓存：Detail 续播提示会按集数多次查询，避免每集都 JSON.parse 整个映射
   private static resumeCache: Record<string, Record<string, Object>> | null = null;
