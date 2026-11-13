@@ -5,6 +5,8 @@ import { NavStack } from '../common/NavStack';
 import { GlassHeader } from '../components/GlassHeader';
 import { glassBlurOptions, GLASS_RADIUS_VP, GLASS_TAIL_VP } from '../common/GlassBlur';
 import { PosterCache } from '../common/PosterCache';
+import { AggCache } from '../common/AggCache';
+import { SearchCache } from '../common/SearchCache';
 import { SettingActionRow } from '../components/SettingRows';
 import { DialogCenter } from '../common/DialogCenter';
 
@@ -132,18 +134,25 @@ export struct SettingsData {
               Divider()
                 .color($r('app.color.tv_divider'))
                 .margin({ left: 46 })
-              // 清空缓存：海报图片磁盘缓存（低清 40MB + 高清 80MB），删后浏览时自动重新下载，无数据风险
+              // 清空缓存（2026-11-13 扩展）：海报图片磁盘缓存 + 全部数据缓存
+              // （豆瓣/评分/百科/翻译/Emby/封面/CMS/图片尺寸/TVmaze 否定 + 源健康状态）
+              // 删后浏览时自动重新请求/下载，无数据风险；用户数据（收藏/历史/续播/设置）不受影响
               SettingActionRow({
                 icon: $r('app.media.ic_delete'),
                 title: '清空缓存',
-                sub: this.cacheSize.length > 0 ? this.cacheSize : '海报图片缓存（低清 40MB + 高清 80MB）',
+                sub: this.cacheSize.length > 0 ? this.cacheSize : '海报图片 + 豆瓣/评分/百科等数据缓存',
                 danger: false,
                 onTap: () => {
-                  this.confirmClear('清空缓存', '将删除全部海报图片缓存（浏览时会自动重新下载）。确定继续吗？', (): void => {
-                    PosterCache.clear();
-                    this.refreshCacheSize();
-                    Toast.success('缓存已清空');
-                  });
+                  this.confirmClear('清空缓存',
+                    '将删除海报图片缓存，以及豆瓣、评分、百科、翻译等全部数据缓存（浏览时会自动重新请求）。确定继续吗？',
+                    (): void => {
+                      PosterCache.clear();
+                      const n = AppState.clearDataCaches();
+                      AggCache.clear();
+                      SearchCache.clear();
+                      this.refreshCacheSize();
+                      Toast.success(`缓存已清空（含 ${n} 条数据缓存）`);
+                    });
                 }
               })
               Divider()
@@ -157,6 +166,10 @@ export struct SettingsData {
                 onTap: () => {
                   this.confirmClear('恢复默认设置', '将清空全部配置源、收藏、观看记录、续播与外观设置。确定继续吗？', (): void => {
                     AppState.resetAll();
+                    PosterCache.clear(); // prefs 之外的两池图片文件一并清掉（2026-11-13）
+                    AggCache.clear();
+                    SearchCache.clear();
+                    this.refreshCacheSize();
                     Toast.success('已恢复默认设置，重新添加配置源即可使用');
                   });
                 }

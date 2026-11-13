@@ -841,10 +841,75 @@ export class AppState {
     return removed;
   }
 
+  /**
+   * 清空全部**数据缓存**（设置 → 记录与数据 → 清空缓存，2026-11-13 第五十七批）。
+   *
+   * 背景：此前该入口只清海报图片，豆瓣/评分/百科等旧缓存仍在，
+   * 开发时容易「改了算法却看到旧结果」。这里统一清掉所有 `前缀|xxx`
+   * 形式的持久化缓存 + 源健康状态；**不动**用户数据（收藏/历史/续播/设置/凭据/诊断日志）。
+   * 清单与各 API 的 CACHE_PREFIX 保持同步，新增缓存时务必加到这里。
+   * @returns 删除的键数量
+   */
+  static clearDataCaches(): number {
+    if (AppState.prefs === null) {
+      return 0;
+    }
+    const prefixes: string[] = [
+      'douban_v4|',        // DoubanApi：豆瓣信息/评分/简介
+      'ratings_v4|',       // RatingsApi：多评分渠道结果
+      'baike_v2|',         // BaikeApi：百科兜底
+      'trans_v1|',         // TranslateApi：机翻缓存
+      'emby_v1|',          // EmbyApi：媒体服务器浏览
+      'cover_v1|',         // CoverApi：封面命中记录
+      'cms_v1|',           // CmsCache：CMS 接口响应
+      'imgbox_v1|',        // 图片实测尺寸 LRU
+      'covern_tvmaze_v1|'  // TvmazeApi：封面否定缓存
+    ];
+    // 源健康状态（失败/降权）：下次请求自动重建，清掉可解除误判
+    const exactKeys: string[] = ['site_fail_v1', 'site_demoted_v1'];
+    let removed = 0;
+    try {
+      const all = AppState.prefs.getAllSync() as Record<string, Object>;
+      const keys = Object.keys(all);
+      for (let i = 0; i < keys.length; i++) {
+        let hit = false;
+        for (let p = 0; p < prefixes.length; p++) {
+          if (keys[i].startsWith(prefixes[p])) {
+            hit = true;
+            break;
+          }
+        }
+        if (!hit) {
+          for (let e = 0; e < exactKeys.length; e++) {
+            if (keys[i] === exactKeys[e]) {
+              hit = true;
+              break;
+            }
+          }
+        }
+        if (!hit) {
+          continue;
+        }
+        try {
+          AppState.prefs.deleteSync(keys[i]);
+          removed++;
+        } catch (err) {
+          // 单键删除失败不影响其余
+        }
+      }
+      if (removed > 0) {
+        AppState.prefs.flush();
+      }
+      Logger.info(TAG, `clearDataCaches: removed ${removed}`);
+    } catch (e) {
+      Logger.info(TAG, `clearDataCaches fail: ${(e as Error).message}`);
+    }
+    return removed;
+  }
+
   // 清空续播位置（观看记录的一部分，数据管理单独清空时随记录一起走）
   static clearResume(): void {
-    AppState.putString(KEY_RESUME, '{}');
-    AppState.resumeCache = null;
+    AppState.putString(KEY_RESUME, '{}');    AppState.resumeCache = null;
   }
 
   // 恢复默认：清空所有持久化数据与内存状态
