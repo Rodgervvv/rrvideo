@@ -3,6 +3,7 @@ import { Logger } from '../common/Logger';
 import { AppState } from '../model/AppState';
 import { Movie } from '../model/Models';
 import { DoubanApi, DoubanInfo } from './DoubanApi';
+import { TitleMeta } from '../common/TitleMeta';
 
 const TAG: string = 'Ratings';
 
@@ -44,9 +45,12 @@ const GQL_HEADERS: Record<string, string> = {
   'User-Agent': DESKTOP_UA
 };
 
-const CACHE_PREFIX: string = 'ratings_v4|';
+const CACHE_PREFIX: string = 'ratings_v6|';
 const CACHE_TTL_FULL: number = 7 * 24 * 3600 * 1000;
-const CACHE_TTL_PARTIAL: number = 6 * 3600 * 1000;
+const CACHE_TTL_PARTIAL: number = 3600 * 1000;
+// 全空结果（五个渠道都没拿到）只短存 30 分钟：多半是临时限流/超时，
+// 存 6 小时会让「豆瓣软限流一次 → 这部片一整天没评分」（2026-11-13 实测踩坑）
+const CACHE_TTL_EMPTY: number = 30 * 60 * 1000;
 const CACHE_MAX: number = 200;
 
 /** 五个渠道的展示值：空串 = 无数据 = 不渲染。 */
@@ -86,6 +90,7 @@ export class RatingsApi {
    * @param db 已匹配的豆瓣信息（评分 + 外文名兜底；可为 null）
    */
   static async lookup(m: Movie, db: DoubanInfo | null): Promise<RatingsInfo> {
+    Logger.info(TAG, `lookup start: ${m.name} | ${m.siteKey}|${m.vodId}`);
     const key: string = CACHE_PREFIX + m.siteKey + '_' + m.vodId;
     const hitCache = RatingsApi.readCache(key);
     if (hitCache !== null) {
@@ -96,8 +101,25 @@ export class RatingsApi {
 
     const out = new RatingsInfo();
     out.douban = db !== null && db.rating > 0 ? db.rating.toFixed(1) : '';
-    // 联想两段式：源站标题（常为中文）→ 豆瓣外文名兜底（西片 IMDb 联想对中文常返回空）
-    let hit = await RatingsApi.trySuggest(m, m.name);
+    Logger.info(TAG, `probe: cache miss, try suggest by source name`);
+    // ★身份识别三层兜底（第五十八批）：
+    //   ① 片名元数据学习缓存（一次识别过就长期记住，豆瓣限流也不受影响）
+    //   ② 源站标题直连 IMDb 联想（欧美片源名常为英文，此步即命中）
+    //   ③ 豆瓣外文名（suggest 的 sub_title / aka）
+    let hit: ImdbHit | null = null;
+    const meta = TitleMeta.get(m.siteKey, m.vodId);
+    if (meta !== null && meta.imdbId.length > 0) {
+      hit = new ImdbHit();
+      hit.id = meta.imdbId;
+      hit.title = meta.enTitle;
+      hit.isTv = meta.isTv;
+      hit.year = meta.year;
+      Logger.info(TAG, `identity by learned meta: ${meta.imdbId} '${meta.enTitle}'`);
+    }
+    if (hit === null) {
+      hit = await RatingsApi.trySuggest(m, m.name);
+      Logger.info(TAG, `probe: suggest1 done hit=${hit !== null}`);
+    }
     if (hit === null) {
       let ft = db !== null ? db.foreignTitle : '';
       if (ft.length === 0) {
@@ -116,6 +138,8 @@ export class RatingsApi {
       out.imdbId = hit.id;
       out.enTitle = hit.title;
       out.isTv = hit.isTv;
+      // 学习：下次打开（含豆瓣故障期）直接用，不再走识别链路
+      TitleMeta.put(m.siteKey, m.vodId, hit.id, hit.title, hit.isTv, hit.year);
       // 三条链路互不依赖（RT 只用英文名、Trakt 只用 tt ID），并发发出
       const jobs: Promise<void>[] = [
         RatingsApi.fillImdb(hit, out),
@@ -153,12 +177,14 @@ export class RatingsApi {
     try {
       const r: HttpReply = await Http.requestText('GET', url, '', null, 5000, 8000);
       if (r.code !== 200 || r.text.length === 0) {
+        Logger.info(TAG, `suggest http ${r.code} len=${r.text.length} err=${r.err} q=${q}`);
         return null;
       }
       // 返回是 JSONP：imdb$xxx({...}) → 剥壳再解析
       const l = r.text.indexOf('(');
       const rr = r.text.lastIndexOf(')');
       if (l < 0 || rr <= l) {
+        Logger.info(TAG, `suggest not jsonp: ${r.text.substring(0, 80)}`);
         return null;
       }
       const obj = JSON.parse(r.text.substring(l + 1, rr)) as Record<string, Object>;
@@ -371,7 +397,8 @@ export class RatingsApi {
       const o = JSON.parse(raw) as Record<string, Object>;
       const t = typeof o['_t'] === 'number' ? o['_t'] as number : 0;
       const full = typeof o['full'] === 'boolean' ? o['full'] as boolean : false;
-      const ttl = full ? CACHE_TTL_FULL : CACHE_TTL_PARTIAL;
+      const empty = typeof o['empty'] === 'boolean' ? o['empty'] as boolean : false;
+      const ttl = full ? CACHE_TTL_FULL : (empty ? CACHE_TTL_EMPTY : CACHE_TTL_PARTIAL);
       if (Date.now() - t > ttl) {
         return null;
       }
@@ -396,7 +423,7 @@ export class RatingsApi {
         'douban': info.douban, 'imdb': info.imdb, 'trakt': info.trakt,
         'rtCritics': info.rtCritics, 'rtAudience': info.rtAudience,
         'imdbId': info.imdbId, 'enTitle': info.enTitle, 'isTv': info.isTv,
-        'full': info.isComplete(), '_t': Date.now()
+        'full': info.isComplete(), 'empty': !info.hasAny(), '_t': Date.now()
       };
       AppState.putString(key, JSON.stringify(o));
       AppState.trimCache(CACHE_PREFIX, CACHE_MAX);

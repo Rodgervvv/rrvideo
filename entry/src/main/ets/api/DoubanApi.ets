@@ -59,8 +59,42 @@ export class DoubanApi {
   // 只有干净结果才允许写否定缓存——限频/网络错误不得污染缓存
   static lastMatchClean: boolean = false;
 
+  // ★请求闸门（2026-11-13）：串行 + 最小间隔。清空缓存后首页多张卡片同时匹配，
+  //   瞬时并发正是豆瓣软限流的主因（实测清缓存 1 秒内 6 个词条请求 → 金丝雀探针失败）。
+  //   串行化后最坏只是慢一点，远比整站静默 3 分钟好。
+  private static queueTail: Promise<void> = Promise.resolve();
+  private static lastOpAt: number = 0;
+  private static readonly MIN_GAP_MS: number = 260;
+
   static rateLimited(): boolean {
     return Date.now() < DoubanApi.limitedUntil;
+  }
+
+  /** 请求闸门：排队执行 fn，两次真实请求之间至少间隔 MIN_GAP_MS */
+  private static async withGate<T>(fn: () => Promise<T>): Promise<T> {
+    const prev: Promise<void> = DoubanApi.queueTail;
+    let done: () => void = (): void => {};
+    const slot: Promise<void> = new Promise<void>((resolve) => {
+      done = (): void => {
+        resolve();
+      };
+    });
+    DoubanApi.queueTail = prev.then((): Promise<void> => slot);
+    await prev;
+    const gap: number = DoubanApi.MIN_GAP_MS - (Date.now() - DoubanApi.lastOpAt);
+    if (gap > 0) {
+      await new Promise<void>((resolve) => {
+        setTimeout(() => {
+          resolve();
+        }, gap);
+      });
+    }
+    try {
+      return await fn();
+    } finally {
+      DoubanApi.lastOpAt = Date.now();
+      done();
+    }
   }
 
   // 软限流标记：接口 200 但返回空（经金丝雀探测判定为限流而非真的无此片）时调用，
@@ -121,7 +155,7 @@ export class DoubanApi {
     const url = SUGGEST_URL.replace('{q}', encodeURIComponent(q));
     let text: string;
     try {
-      text = await Http.getText(url, 6000, 10000, DB_HEADERS);
+      text = await DoubanApi.withGate<string>(() => Http.getText(url, 6000, 10000, DB_HEADERS));
     } catch (e) {
       const msg = (e as Error).message;
       if (msg.indexOf('403') >= 0) {
@@ -152,7 +186,7 @@ export class DoubanApi {
     const url = SUBJECT_URL.replace('{kind}', kind).replace('{id}', id);
     let text: string;
     try {
-      text = await Http.getText(url, 6000, 10000, SUB_HEADERS);
+      text = await DoubanApi.withGate<string>(() => Http.getText(url, 6000, 10000, SUB_HEADERS));
     } catch (e) {
       const msg = (e as Error).message;
       if (msg.indexOf('403') >= 0) {
