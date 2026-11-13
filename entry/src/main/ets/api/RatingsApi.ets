@@ -4,6 +4,7 @@ import { AppState } from '../model/AppState';
 import { Movie } from '../model/Models';
 import { DoubanApi, DoubanInfo } from './DoubanApi';
 import { TitleMeta } from '../common/TitleMeta';
+import { MovieMeta } from '../common/MovieMeta';
 
 const TAG: string = 'Ratings';
 
@@ -45,7 +46,7 @@ const GQL_HEADERS: Record<string, string> = {
   'User-Agent': DESKTOP_UA
 };
 
-const CACHE_PREFIX: string = 'ratings_v6|';
+const CACHE_PREFIX: string = 'ratings_v7|';
 const CACHE_TTL_FULL: number = 7 * 24 * 3600 * 1000;
 const CACHE_TTL_PARTIAL: number = 3600 * 1000;
 // 全空结果（五个渠道都没拿到）只短存 30 分钟：多半是临时限流/超时，
@@ -192,10 +193,11 @@ export class RatingsApi {
         return null;
       }
       const wantYear = Number(m.year);
-      // 源类型已知（剧/电影）时作硬护栏：类型不符宁可不显示，绝不显示错分
-      // （2026-11-13 "幻视任务"实测：2025 同名短片年份差 1 过旧护栏，排在 2026 正主剧集前）
-      const srcIsTvKnown = /剧|连续/.test(m.typeName) || /电影/.test(m.typeName);
-      const srcIsTv = /剧|连续/.test(m.typeName);
+      // 源类型判定统一走 MovieMeta.kindOf（'剧情片' 不能被当成剧集，见其注释）；
+      // 类型已知时作硬护栏：类型不符宁可不显示，绝不显示错分
+      const srcKind = MovieMeta.kindOf(m.typeName);
+      const srcIsTvKnown = srcKind >= 0;
+      const srcIsTv = srcKind === 1;
       const normQ = lower.replace(/[^a-z0-9]/g, '');
       let best: ImdbHit | null = null;
       let bestScore = -100;

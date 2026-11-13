@@ -3,6 +3,7 @@ import { Logger } from '../common/Logger';
 import { AppState } from '../model/AppState';
 import { Movie } from '../model/Models';
 import { TitleKey } from '../common/TitleKey';
+import { MovieMeta } from '../common/MovieMeta';
 
 const TAG: string = 'Douban';
 // 搜索走网页版联想接口（实测无严格配额；rexxar 的 /search 有按 IP 的匿名配额，惩罚期长）
@@ -70,7 +71,10 @@ export class DoubanApi {
   //   串行化后最坏只是慢一点，远比整站静默 3 分钟好。
   private static queueTail: Promise<void> = Promise.resolve();
   private static lastOpAt: number = 0;
-  private static readonly MIN_GAP_MS: number = 260;
+  private static readonly MIN_GAP_MS: number = 380;
+  // 单个操作硬超时（真机出现过 Http 层 readTimeout 未生效、连接悬挂）：
+  // 没有看门狗时，一个卡死的请求会让整个串行队列永久排队（2026-11-13 实测全站静默）
+  private static readonly OP_TIMEOUT_MS: number = 12000;
 
   static rateLimited(): boolean {
     return Date.now() < DoubanApi.limitedUntil;
@@ -96,7 +100,20 @@ export class DoubanApi {
       });
     }
     try {
-      return await fn();
+      // 看门狗：fn 若悬挂，到点强制失败并释放队列（Promise.race 双方都挂监听，
+      // 超时后拒绝不会变成 unhandled rejection）
+      let timedOut: boolean = false;
+      const watchdog: Promise<T> = new Promise<T>((_resolve, reject) => {
+        setTimeout(() => {
+          timedOut = true;
+          reject(new Error('douban op timeout'));
+        }, DoubanApi.OP_TIMEOUT_MS);
+      });
+      const result = await Promise.race<T>([fn(), watchdog]);
+      if (timedOut) {
+        Logger.info(TAG, 'gate watchdog fired');
+      }
+      return result;
     } finally {
       DoubanApi.lastOpAt = Date.now();
       done();
@@ -120,7 +137,7 @@ export class DoubanApi {
       return;
     }
     try {
-      const n = AppState.purgeCacheIf('douban_v5|', '"none":true');
+      const n = AppState.purgeCacheIf('douban_v6|', '"none":true');
       AppState.putString('douban_negpurge_v1', '1');
       Logger.info(TAG, `purge stale negatives: ${n}`);
     } catch (e) {
@@ -236,7 +253,7 @@ export class DoubanApi {
   // 带缓存的匹配入口（Detail 调用）。sourceEpCount = 源解析出的总集数（未知传 0）
   static async cachedMatch(m: Movie, sourceEpCount: number): Promise<DoubanInfo | null> {
     DoubanApi.purgeStaleNegatives(); // 一次性迁移：清掉历史误判的否定缓存（有标记键，只跑一次）
-    const key = `douban_v5|${m.siteKey}|${m.vodId}`;
+    const key = `douban_v6|${m.siteKey}|${m.vodId}`;
     const raw = AppState.getString(key, '');
     if (raw.length > 0) {
       try {
@@ -244,6 +261,7 @@ export class DoubanApi {
         const t = typeof o['_t'] === 'number' ? o['_t'] as number : 0;
         if (Date.now() - t < (o['none'] === true ? CACHE_TTL_NONE : CACHE_TTL_OK)) {
           if (o['none'] === true) {
+            Logger.info(TAG, `negative cache hit: ${m.name}`);
             return null;
           }
           const info = new DoubanInfo();
@@ -286,7 +304,7 @@ export class DoubanApi {
 
   // 只读缓存：取 previously 匹配过的豆瓣信息，绝不发起网络请求（播放器/列表角标用）
   static cachedOnly(siteKey: string, vodId: string): DoubanInfo | null {
-    const key = `douban_v5|${siteKey}|${vodId}`;
+    const key = `douban_v6|${siteKey}|${vodId}`;
     const raw = AppState.getString(key, '');
     if (raw.length === 0) {
       return null;
@@ -367,7 +385,7 @@ export class DoubanApi {
         });
       }
       AppState.putString(key, value);
-      AppState.trimCache('douban_v5|', CACHE_MAX);
+      AppState.trimCache('douban_v6|', CACHE_MAX);
     } catch (e) {
       Logger.info(TAG, `cache store fail: ${(e as Error).message}`);
     }
@@ -501,8 +519,9 @@ export class DoubanMatcher {
       return null;
     }
     const seasonSrc = DoubanMatcher.seasonNum(m.name);
-    const srcIsTv = /剧|连续/.test(m.typeName);
-    const srcIsMovie = /电影/.test(m.typeName);
+    const srcKind = MovieMeta.kindOf(m.typeName);
+    const srcIsTv = srcKind === 1;
+    const srcIsMovie = srcKind === 0;
     let best: DoubanInfo | null = null;
     let bestScore = -1;
     for (let i = 0; i < candidates.length; i++) {

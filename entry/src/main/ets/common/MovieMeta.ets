@@ -36,9 +36,42 @@ export class MovieMeta {
     return Date.UTC(y, mo - 1, da, hh, mi, ss);
   }
 
-  static isSeriesRemark(remark: string): boolean {
-    return MovieMeta.SERIES_REMARK_RE.test(remark);
+  /**
+   * 源站 typeName → 内容类型：1 = 剧集，0 = 电影，-1 = 未知（2026-11-13 第五十九批）。
+   *
+   * ★不能用 `/剧|连续/` 粗判：'剧情片'、'喜剧片' 含「剧」字会被误判成剧集，
+   *   后果是豆瓣匹配按剧集维度扣 2 分直接否掉、IMDb 候选被类型护栏全部过滤
+   *   （真机案例：绵羊侦探团（剧情片）→ 豆瓣 7.5 分、IMDb tt32565993 全部丢失）。
+   * 判定顺序：动画先归「未知」（剧场版/番剧都有）→ 综艺按多期 → 电影/…片 → 剧集。
+   */
+  static kindOf(typeName: string): number {
+    const t = typeName.trim();
+    if (t.length === 0) {
+      return -1;
+    }
+    if (/动漫|动画/.test(t)) {
+      return -1;
+    }
+    if (/综艺|真人秀|脱口秀/.test(t)) {
+      return 1;
+    }
+    if (/电影/.test(t)) {
+      return 0;
+    }
+    if (/片$/.test(t)) {
+      return 0;
+    }
+    if (/剧$/.test(t) || /连续|剧集|电视剧|短剧/.test(t)) {
+      return 1;
+    }
+    if (/(美|韩|日|港|台|泰|英|国产|欧美|香港|台湾|内地)剧/.test(t)) {
+      return 1;
+    }
+    return -1;
   }
+
+  static isSeriesRemark(remark: string): boolean {
+    return MovieMeta.SERIES_REMARK_RE.test(remark);  }
 
   // 电影类目判定：含"电影/片"，且不含剧集类字样（连续剧/综艺/动漫/纪录/短剧等）
   static isMovieCategory(name: string): boolean {

@@ -1051,6 +1051,11 @@ export struct Detail {
     return /[集话話期]|完结|连载|更新/.test(this.movie.remarks);
   }
 
+  /** 集数行是否属于"状态类"（更新至/完结）：这类沿用旧备注样式（橙色 12fp） */
+  private episodeIsStatus(): boolean {
+    return this.remarkUpdated() > 0 || /已完结|完结/.test(this.movie.remarks);
+  }
+
   /**
    * 集数一行文案：
    *   更新至 12 集 · 全 30 集（连载中，总数来自豆瓣或备注）
@@ -1569,8 +1574,8 @@ export struct Detail {
                 //   更新集数从源备注解析（更新至N集）；完结态并入同一行。
                 if (this.episodeLine().length > 0) {
                   Text(this.episodeLine())
-                    .fontSize(11)
-                    .fontColor($r('app.color.tv_text_sub'))
+                    .fontSize(this.episodeIsStatus() ? 12 : 11)
+                    .fontColor(this.episodeIsStatus() ? $r('app.color.tv_primary') : $r('app.color.tv_text_sub'))
                 }
                 if (this.movie.director.length > 0) {
                   Text(`导演：${this.movie.director}`)
