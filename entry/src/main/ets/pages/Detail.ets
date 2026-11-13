@@ -307,12 +307,16 @@ export struct Detail {
     }
   }
 
-  /** 评分渠道统一形态（用户 2026-11-13 定稿）：纯彩色 icon + 分数，无药丸底色。空值调用侧过滤。 */
+  /**
+   * 评分渠道统一形态（用户 2026-11-13 定稿）：纯彩色 icon + 分数，无药丸底色。
+   * 图标按各自自然比例显示（不强制 1:1）：统一高 18vp，宽度逐项指定；
+   * 空值由调用侧过滤，不渲染占位。
+   */
   @Builder
-  RatingChip(icon: Resource, value: string, label: string) {
+  RatingChip(icon: Resource, value: string, label: string, w: number) {
     Row({ space: 5 }) {
       Image(icon)
-        .width(18)
+        .width(w)
         .height(18)
         .objectFit(ImageFit.Contain)
       Text(value)
@@ -1482,19 +1486,19 @@ export struct Detail {
                 if (this.ratings.hasAny()) {
                   Flex({ wrap: FlexWrap.Wrap }) {
                     if (this.ratings.douban.length > 0) {
-                      this.RatingChip($r('app.media.ic_rate_douban'), this.ratings.douban, '豆瓣');
+                      this.RatingChip($r('app.media.ic_rate_douban'), this.ratings.douban, '豆瓣', 19);
                     }
                     if (this.ratings.imdb.length > 0) {
-                      this.RatingChip($r('app.media.ic_rate_imdb'), this.ratings.imdb, 'IMDb');
+                      this.RatingChip($r('app.media.ic_rate_imdb'), this.ratings.imdb, 'IMDb', 40);
                     }
                     if (this.ratings.trakt.length > 0) {
-                      this.RatingChip($r('app.media.ic_rate_trakt'), this.ratings.trakt, 'Trakt');
+                      this.RatingChip($r('app.media.ic_rate_trakt'), this.ratings.trakt, 'Trakt', 18);
                     }
                     if (this.ratings.rtCritics.length > 0) {
-                      this.RatingChip($r('app.media.ic_rate_tomato'), this.ratings.rtCritics, '烂番茄影评人');
+                      this.RatingChip($r('app.media.ic_rate_tomato'), this.ratings.rtCritics, '烂番茄影评人', 20);
                     }
                     if (this.ratings.rtAudience.length > 0) {
-                      this.RatingChip($r('app.media.ic_rate_popcorn'), this.ratings.rtAudience, '烂番茄观众');
+                      this.RatingChip($r('app.media.ic_rate_popcorn'), this.ratings.rtAudience, '烂番茄观众', 15);
                     }
                   }
                   .width('100%')
