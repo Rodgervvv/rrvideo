@@ -122,6 +122,38 @@ export class QualityProbe {
     return out;
   }
 
+  /**
+   * 播放时回填（2026-11-13 用户要求"必须知道实际清晰度"）：
+   * 大量源（光速/新浪等）的 m3u8 是单码率媒体列表，文件里没有 RESOLUTION ——
+   * 元数据层面永远读不到。这类源只有在真正解码后才知道分辨率，
+   * 由播放器 videoSizeChange 回填，下次开换源就能看到宽高。
+   * 已有分辨率的缓存不覆盖（避免把 1080×608 的准确值改成某种转码尺寸）。
+   */
+  static remember(siteKey: string, vodId: string, w: number, h: number): void {
+    if (w <= 0 || h <= 0 || siteKey.length === 0 || vodId.length === 0) {
+      return;
+    }
+    const key = `${PREFIX}${siteKey}|${vodId}`;
+    if (QualityProbe.mem.get(key) === true) {
+      return; // 本次运行已回填过，别每集都读一遍 prefs
+    }
+    const old = QualityProbe.read(key);
+    if (old !== null && old.width > 0) {
+      QualityProbe.mem.set(key, true);
+      return; // 已有实测值，不被播放期尺寸覆盖
+    }
+    const info = new QualityInfo();
+    info.width = w;
+    info.height = h;
+    info.quality = QualityProbe.labelOf(w);
+    info.epCount = old !== null ? old.epCount : 0;
+    QualityProbe.write(key, info);
+    QualityProbe.mem.set(key, true);
+    Logger.info(TAG, `played-size ${key}: ${w}×${h}`);
+  }
+
+  private static mem: Map<string, boolean> = new Map<string, boolean>();
+
   /** 硬超时包装：Promise 不 resolve 也不会堵住探测队列（readTimeout 偶发失效的兜底） */
   private static withDeadline(fn: () => Promise<QualityInfo>, fallback: QualityInfo): Promise<QualityInfo> {
     return new Promise<QualityInfo>((resolve: (v: QualityInfo) => void) => {

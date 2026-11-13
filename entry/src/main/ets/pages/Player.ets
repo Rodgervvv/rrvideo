@@ -13,6 +13,7 @@ import { AppState } from '../model/AppState';
 import { JsSpider } from '../spider/JsSpider';
 import { Theme } from '../common/Theme';
 import { Logger } from '../common/Logger';
+import { QualityProbe } from '../common/QualityProbe';
 import { Safe } from '../common/Safe';
 import { Http, HttpReply } from '../api/Http';
 import { WindowBar } from '../common/WindowBar';
@@ -1166,6 +1167,8 @@ export struct Player {
         Logger.info(TAG, `probe:size cur=${Math.round(this.curMs / 1000)}s ${w}x${h} r=${(w / h).toFixed(3)}`);
         this.videoW = w;
         this.videoH = h;
+        // 回填换源分辨率：单码率 m3u8 没有 RESOLUTION，只有真解码后才知道宽高
+        QualityProbe.remember(this.pSiteKey, this.pVodId, w, h);
         // 竖屏全屏中比例变为横屏（换集/换源残留）：自动退出竖屏全屏
         if (this.portraitFull && w > 0 && h > 0 && w / h >= 0.95) {
           this.portraitFull = false;
