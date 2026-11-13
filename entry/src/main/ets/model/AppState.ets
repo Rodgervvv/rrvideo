@@ -864,7 +864,8 @@ export class AppState {
       'cms_v1|',           // CmsCache：CMS 接口响应
       'imgbox_v1|',        // 图片实测尺寸 LRU
       'covern_tvmaze_v1|', // TvmazeApi：封面否定缓存
-      'title_meta_v1|'     // TitleMeta：片名→IMDb ID/外文名 学习缓存（清理后重新学习）
+      'title_meta_v1|',    // TitleMeta：片名→IMDb ID/外文名 学习缓存（清理后重新学习）
+      'qos_v1|'            // QualityProbe：换源清晰度/集数探测结果
     ];
     // 源健康状态（失败/降权）：下次请求自动重建，清掉可解除误判
     const exactKeys: string[] = ['site_fail_v1', 'site_demoted_v1'];
