@@ -50,7 +50,10 @@ class SourceHit {
   epUpdated: number = 0;   // 备注里的「更新至 N 集」（搜索命中即可得）
   done: boolean = false;   // 备注含「已完结/完结」
   epCount: number = 0;     // 直链组实际集数（QualityProbe 回填）
-  quality: string = '';    // m3u8 master 实测清晰度（'' = 未知）
+  width: number = 0;       // m3u8 master 实测宽度（0 = 未知）
+  height: number = 0;      // 与宽度同一档的高度
+  playFrom: string = '';   // 搜索返回的 vod_play_from（仅供探测，不上屏）
+  playUrl: string = '';    // 搜索返回的 vod_play_url（仅供探测，不上屏）
 }
 
 @Component
@@ -801,8 +804,10 @@ export struct Detail {
   }
 
   async searchSourceOne(site: Site, name: string, seq: number): Promise<void> {
+    const t0 = Date.now();
     try {
       const vp = await CmsApi.search(site, name, 1);
+      const cost = Date.now() - t0; // 搜索往返即源真实响应耗时，无需再单独 probe 一轮
       if (seq !== this.srcSeq) {
         return;
       }
@@ -814,11 +819,16 @@ export struct Detail {
           hit.vodId = m.vodId;
           hit.name = m.name;
           hit.remarks = m.remarks;
-          // 集数信息第一手：备注（搜索阶段就能拿到；detail 探测后用真实集数校正）
+          hit.probeMs = cost; // 延迟第一手：搜索实际耗时
+          // 集数信息第一手：备注（搜索阶段就能拿到；探测后用真实集数校正）
           hit.epUpdated = MovieMeta.epUpdatedFromRemark(m.remarks);
           hit.done = /已完结|完结/.test(m.remarks);
+          // ★搜索接口(videolist&wd=)本身就返回播放地址（实测含全集直链）：
+          //   直接交给探测，省掉一次大 detail 请求（剧集 detail 可达数百 KB）
+          hit.playFrom = m.playFrom;
+          hit.playUrl = m.playUrl;
           this.srcHits = this.srcHits.concat([hit]);
-          this.enqueueHitProbe(hit); // 异步探测源延迟 + 清晰度（不阻塞搜索）
+          this.enqueueHitProbe(hit); // 只测清晰度（~2KB m3u8 头），不阻塞搜索
           break; // 每源只取第一条命中
         }
       }
@@ -831,7 +841,7 @@ export struct Detail {
     }
   }
 
-  // ===== 换源命中：源延迟 + 清晰度/集数探测（并发上限 4，不阻塞搜索） =====
+  // ===== 换源命中：清晰度/集数探测（并发上限 6，硬超时 8s，不阻塞搜索） =====
 
   private enqueueHitProbe(h: SourceHit): void {
     this.hitProbeQueue.push(h);
@@ -839,29 +849,24 @@ export struct Detail {
   }
 
   private pumpHitProbes(): void {
-    while (this.hitProbeActive < 4 && this.hitProbeQueue.length > 0) {
+    while (this.hitProbeActive < 6 && this.hitProbeQueue.length > 0) {
       const h = this.hitProbeQueue.shift();
       if (h === undefined) {
         return;
       }
       this.hitProbeActive++;
-      // 先测延迟（快），再测清晰度/集数（稍慢，detail + m3u8 头）；两者都不阻塞列表
-      CmsApi.probe(h.site)
-        .then((ms: number) => {
-          h.probeMs = ms;
-          this.srcHits = this.srcHits.slice(); // 延迟先上屏
-          return QualityProbe.probe(h.site, h.vodId);
-        })
+      // 只做一件事：用搜索已带回的播放地址读 m3u8 头（~2KB）。
+      // 不再前置 CmsApi.probe（那会重发一次列表请求、把每个源拖慢一个超时档），
+      // 也不再发 detail（播放地址搜索阶段就有）。
+      QualityProbe.probePlay(h.site.key, h.vodId, h.playFrom, h.playUrl)
         .then((qi: QualityInfo) => {
-          h.quality = qi.quality;
+          h.width = qi.width;
+          h.height = qi.height;
           h.epCount = qi.epCount;
-          this.srcHits = this.srcHits.slice();
+          this.srcHits = this.srcHits.slice(); // 逐行回填上屏
         })
         .catch(() => {
-          if (h.probeMs === -2) {
-            h.probeMs = -1;
-          }
-          this.srcHits = this.srcHits.slice();
+          // 探测失败不影响该行（集数用备注兜底、清晰度留空）
         })
         .then(() => {
           this.hitProbeActive--;
@@ -880,23 +885,6 @@ export struct Detail {
       return '已完结';
     }
     return ''; // 电影/单集：没有"更新到第几集"的概念
-  }
-
-  /** 清晰度徽标颜色：4K 金 / 2K 紫 / 1080P 绿 / 720P 蓝 / 低清灰 */
-  private qualityColor(q: string): ResourceStr {
-    if (q === '4K') {
-      return '#E6A23C';
-    }
-    if (q === '2K') {
-      return '#B37FEB';
-    }
-    if (q === '1080P') {
-      return '#3E9B4F';
-    }
-    if (q === '720P') {
-      return '#4C8DFF';
-    }
-    return '#8A8A8E';
   }
 
   private hitLatencyText(h: SourceHit): string {
@@ -1368,12 +1356,11 @@ export struct Detail {
                 .alignItems(HorizontalAlign.Start)
                 .layoutWeight(1)
 
-                // 实测清晰度（m3u8 master 的 RESOLUTION；未知则不显示，绝不按备注猜）
-                if (h.quality.length > 0) {
-                  Text(h.quality)
+                // 实测分辨率（m3u8 master 的 RESOLUTION，宽×高原样显示；未知则不显示，绝不按备注猜）
+                if (h.width > 0 && h.height > 0) {
+                  Text(`${h.width}×${h.height}`)
                     .fontSize(10)
-                    .fontWeight(FontWeight.Medium)
-                    .fontColor(this.qualityColor(h.quality))
+                    .fontColor($r('app.color.tv_text_sub'))
                     .maxLines(1)
                 }
 
@@ -1398,7 +1385,7 @@ export struct Detail {
                 this.switchSource(h);
               })
             }
-          }, (h: SourceHit) => `${h.site.key}_${h.vodId}_${h.probeMs}_${h.quality}_${h.epCount}`)
+          }, (h: SourceHit) => `${h.site.key}_${h.vodId}_${h.probeMs}_${h.width}x${h.height}_${h.epCount}`)
         }
         .layoutWeight(1)
         .scrollBar(BarState.Auto)
