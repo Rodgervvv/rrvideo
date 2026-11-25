@@ -132,7 +132,9 @@ final class JSSpider: @unchecked Sendable {
             let id = raw.string("type_id")
             let name = raw.string("type_name")
             guard !id.isEmpty, !name.isEmpty else { return nil }
-            return TypeClass(typeId: id, typeName: name, typePid: raw.string("type_pid", "0"))
+            // ★缺省用空串而不是 "0"：ClassTree 靠「空串 = 源没给 pid」来启用扁平表恢复。
+            //   写成 "0" 会被当成「明确的顶级」，两级结构恢复直接失效（首页会堆几十个平级分类）。
+            return TypeClass(typeId: id, typeName: name, typePid: raw.string("type_pid", ""))
         }
     }
 
