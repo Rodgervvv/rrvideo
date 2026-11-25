@@ -5,7 +5,6 @@ import SwiftUI
 @MainActor
 final class HomeFeedModel: ObservableObject {
     @Published private(set) var classes: [TypeClass] = []
-    @Published private(set) var filters: [FilterGroup] = []
     @Published private(set) var movies: [Movie] = []
     /// 聚合模式下的**系列卡**（同一部剧的各季并成一张）。
     /// 单源模式恒为空 —— 单源的每一季本来就是独立条目，合并会少掉入口。
@@ -19,8 +18,6 @@ final class HomeFeedModel: ObservableObject {
     @Published private(set) var didLoadOnce = false
     @Published private(set) var aggregate = false
     @Published private(set) var aggregateSiteCount = 0
-    @Published var selectedTypeID = ""
-    @Published var selectedFilters: [String: String] = [:]
 
     private let service = SourceService()
     private var sites: [Site] = []
@@ -29,10 +26,6 @@ final class HomeFeedModel: ObservableObject {
     private var feedKey = ""
 
     var hasMore: Bool { page < pageCount }
-    var hasActiveFilter: Bool { !selectedFilters.isEmpty }
-    var selectedTypeName: String {
-        classes.first { $0.typeId == selectedTypeID }?.typeName ?? "影视"
-    }
 
     func start(site: Site, allSites: [Site], aggregate requested: Bool) async {
         let useAggregate = requested && allSites.count > 1
@@ -52,9 +45,6 @@ final class HomeFeedModel: ObservableObject {
         seriesGroups = []
         heroMovies = []
         classes = []
-        filters = []
-        selectedTypeID = ""
-        selectedFilters = [:]
 
         await loadClasses(token: token)
         guard token == generation else { return }
@@ -84,39 +74,6 @@ final class HomeFeedModel: ObservableObject {
         }
         isLoading = false
         didLoadOnce = true
-    }
-
-    func selectType(_ typeID: String) async {
-        guard typeID != selectedTypeID || movies.isEmpty else { return }
-        generation += 1
-        let token = generation
-        selectedTypeID = typeID
-        selectedFilters = [:]
-        isLoading = true
-        errorText = nil
-        movies = []
-        seriesGroups = []
-        let result = await fetchPages(page: 1, fresh: false)
-        guard token == generation else { return }
-        apply(movies: result.movies, page: 1, pageCount: result.pageCount, append: false)
-        if result.movies.isEmpty { errorText = "该分类暂无内容，换一个分类试试" }
-        isLoading = false
-        if !aggregate, let site = sites.first {
-            await loadFilters(typeID: typeID, token: token, site: site)
-        }
-    }
-
-    func applyFilters(_ values: [String: String], site: Site) async {
-        selectedFilters = values
-        generation += 1
-        let token = generation
-        isLoading = true
-        errorText = nil
-        let result = await fetchPages(page: 1, fresh: true)
-        guard token == generation else { return }
-        apply(movies: result.movies, page: 1, pageCount: result.pageCount, append: false)
-        if result.movies.isEmpty { errorText = "筛选结果为空" }
-        isLoading = false
     }
 
     func loadMore() async {
@@ -162,13 +119,6 @@ final class HomeFeedModel: ObservableObject {
         }
     }
 
-    private func loadFilters(typeID: String, token: Int, site: Site? = nil) async {
-        guard let target = site ?? sites.first else { return }
-        let groups = await service.filters(site: target, typeID: typeID)
-        guard token == generation else { return }
-        filters = groups
-    }
-
     // MARK: - 列表
 
     private struct FetchResult {
@@ -180,16 +130,14 @@ final class HomeFeedModel: ObservableObject {
         let targetPage = max(1, page)
         var collected: [(Int, [Movie])] = []
         var maxPages = 1
-        let selection = selectedTypeID
-        let filterValues = selectedFilters
 
+        // 首页恒为「推荐流」：不带 t、不带筛选。按类型浏览走 CategoryView（独立二级页）。
         await withTaskGroup(of: (Int, [Movie], Int).self) { group in
             for site in sites {
-                guard let typeID = resolveTypeID(for: site, selection: selection) else { continue }
                 group.addTask { [service] in
                     do {
-                        let result = try await service.list(site: site, typeID: typeID, page: targetPage,
-                                                           filters: filterValues, fresh: fresh)
+                        let result = try await service.list(site: site, typeID: "", page: targetPage,
+                                                           filters: [:], fresh: fresh)
                         return (targetPage, result.list, result.pageCount)
                     } catch {
                         return (targetPage, [], 1)
@@ -213,15 +161,6 @@ final class HomeFeedModel: ObservableObject {
             merged = merged.filter { seen.insert($0.id).inserted }
         }
         return FetchResult(movies: merged, pageCount: max(1, maxPages))
-    }
-
-    private func resolveTypeID(for site: Site, selection: String) -> String? {
-        if selection.isEmpty { return "" }
-        if selection.hasPrefix("name:") {
-            let name = String(selection.dropFirst(5))
-            return classMap[site.key]?.first(where: { $0.typeName == name })?.typeId
-        }
-        return selection
     }
 
     private func dedupeByTitle(_ list: [Movie]) -> [Movie] {
@@ -259,16 +198,10 @@ final class HomeFeedModel: ObservableObject {
             movies = merged
         } else {
             movies = list
-            // Hero 是编辑推荐位，只在「全部」时更新；切到某个类型时保留原来那几张，
-            // 否则点一下「电影」整个首屏大图都换掉，人会以为选错了源。
-            // 例外：原来就空（冷启动直接点类型）时，用当前列表补上，否则首屏会留一大块"暂无推荐内容"。
-            if selectedTypeID.isEmpty {
-                heroMovies = Array(list.filter { !$0.pic.isEmpty }.prefix(8))
-                if heroMovies.isEmpty { heroMovies = Array(list.prefix(5)) }
-            } else if heroMovies.isEmpty {
-                heroMovies = Array(list.filter { !$0.pic.isEmpty }.prefix(8))
-                if heroMovies.isEmpty { heroMovies = Array(list.prefix(5)) }
-            }
+            // Hero 是编辑推荐位，取推荐流第一页里带海报的条目。
+            // 刷新/翻页不重置 Hero（`append == true` 走上面的分支），避免划到底部时首屏大图被换掉。
+            heroMovies = Array(list.filter { !$0.pic.isEmpty }.prefix(8))
+            if heroMovies.isEmpty { heroMovies = Array(list.prefix(5)) }
         }
         page = newPage
         self.pageCount = max(1, pageCount)

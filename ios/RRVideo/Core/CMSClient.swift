@@ -19,7 +19,15 @@ final class CMSClient: @unchecked Sendable {
         let url = Self.join(site.api, "ac=list")
         do {
             let text = try await getText(url: url, site: site, ttl: CacheTTL.list, fresh: fresh)
-            return try parseClasses(text)
+            let parsed = try parseClasses(text)
+            if !parsed.isEmpty { return parsed }
+            // 有的源 `ac=list` 只回列表不带 class：退回 videolist 响应里的 class 表，
+            // 否则首页「媒体类型」整块不显示（分类表为空时我们不再退回写死清单）。
+            if let page = try? await getPage(url: Self.join(site.api, "ac=videolist&pg=1"),
+                                            site: site, fresh: fresh), !page.classes.isEmpty {
+                return page.classes
+            }
+            return []
         } catch {
             return []
         }

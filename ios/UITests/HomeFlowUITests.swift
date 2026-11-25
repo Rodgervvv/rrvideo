@@ -24,30 +24,32 @@ final class HomeFlowUITests: XCTestCase {
         wait(2)
         shoot("01b-hero-swiped")
 
-        // 媒体类型：电影（趁键盘没弹出、Tab 栏没被挡时先做内容链路）
-        let movieKind = app.buttons["kind-movie"]
-        guard movieKind.waitForExistence(timeout: 8) else {
-            print("[ui] kind-movie 没暴露出来，跳过类型页")
+        // 媒体类型 = 源分类表的一级分类（2026-11-26 起不再有写死的 kind-movie，
+        // 标识改成源自己的 typeId）。优先点「电影」，没有就点第一颗。
+        let movieKind = app.buttons.matching(NSPredicate(format: "label == '电影' OR label == '电影片'")).firstMatch
+        let anyKind = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'kind-'")).firstMatch
+        guard anyKind.waitForExistence(timeout: 12) else {
+            print("[ui] 媒体类型圆钮没暴露出来，跳过二级页")
             return
         }
-        movieKind.tap()
+        let kind = movieKind.exists ? movieKind : anyKind
+        print("[ui] 点开的媒体类型：id=\(kind.identifier) label=\(kind.label)")
+        kind.tap()
         wait(3)
-        shoot("02-kind-movie")
+        shoot("02-category")
 
-        // 分类选择器：列出所有项，优先点有内容的「动作片」，拿不到就退回第一项
-        print("[ui] 分类选择器按钮：")
-        for b in app.buttons.allElementsBoundByIndex.prefix(40) {
-            print("[ui]   id=\(b.identifier) label=\(b.label)")
+        // 二级筛选器：点「类型」行里第一个具体子类型（不能按 label 找 —— 海报的无障碍
+        // 标签里也含「动作片」，firstMatch 会先命中海报并跳详情）
+        let subtype = app.buttons.matching(NSPredicate(
+            format: "identifier BEGINSWITH 'filter-t-' AND identifier != 'filter-t-all'")).firstMatch
+        if subtype.waitForExistence(timeout: 4) {
+            print("[ui] 点筛选子类型：id=\(subtype.identifier) label=\(subtype.label)")
+            subtype.tap()
+            wait(3)
+            shoot("03-category-filtered")
+        } else {
+            print("[ui] 没有可点的子类型筛选项")
         }
-        let action = app.buttons.matching(NSPredicate(format: "label CONTAINS '动作片'")).firstMatch
-        let firstOption = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'type-'")).firstMatch
-        if action.waitForExistence(timeout: 3) {
-            action.tap()
-        } else if firstOption.waitForExistence(timeout: 3) {
-            firstOption.tap()
-        }
-        wait(4)
-        shoot("03-kind-picked")
 
         // 进详情。
         // ★优先挑「奥德赛2026」：它是目前唯一能同时命中 IMDb(8.4) 与烂番茄(94%/96%) 的样本

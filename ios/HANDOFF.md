@@ -78,18 +78,21 @@ xcodebuild -project RRVideo.xcodeproj -scheme RRVideo \
 `project.yml` 已保存个人 Team、iPhone-only 与 Mac 端证书配置，重新生成工程不会丢签名。
 `BuiltinSources.json` 是本地私有文件，已被 gitignore；不要把它或其中的源地址公开。
 
-### 1.4 跑四个回归脚本（不需要模拟器、不需要真机）
+### 1.4 跑回归脚本（不需要模拟器、不需要真机）
 
 ```bash
 cd ios
-bash scripts/adfilter-probe/run.sh    # 广告规则：8 组断言
-bash scripts/jse-probe/run.sh         # QuickJS：异步结果 / 动态模块 / 超时
-bash scripts/spider-config-probe/run.sh       # type3 配置解析与向后兼容
-bash scripts/jsspider-probe/run.sh            # type3 全入口 + HTTP 驱动与相对模块
+bash scripts/adfilter-probe/run.sh      # 广告规则：8 组断言
+bash scripts/jse-probe/run.sh           # QuickJS：异步结果 / 动态模块 / 超时
+bash scripts/spider-config-probe/run.sh # type3 配置解析与向后兼容
+bash scripts/jsspider-probe/run.sh      # type3 全入口 + HTTP 驱动与相对模块
+bash scripts/series-probe/run.sh        # 多季合并：季号归一 / 基名 / 保守闸门
+bash scripts/classtree-probe/run.sh     # 两级分类恢复 + 分类页筛选器装配
 ```
 
-四个都必须全绿再动代码。它们直接在 macOS 上编译同一份源码运行，
-**是这套工程唯一能自动化验证的部分** —— 改动广告、配置解析、`JSSpider.swift` 或 `rr_qjs.c` 后务必重跑。
+全部必须全绿再动代码。它们直接在 macOS 上编译同一份源码运行，
+**是这套工程唯一能自动化验证的部分** —— 改动广告、配置解析、`JSSpider.swift`、`rr_qjs.c`、
+`TitleKey`、`ClassTree` 或 `CategoryFilters` 后务必重跑。
 
 ### 1.5 真机跑起来
 
@@ -160,6 +163,8 @@ type3 已在 `SourceService` 的 5 个 `switch` 分支内完成接线，UI 不�
 | `Site` | Core/Models.swift | 一个源的全部描述（含 type3 的 `driver`/`ext`/`runnable`/`unsupported`） | —— |
 | `SourceService` | Core/SourceService.swift | 按 `site.kind` 分发到 CMS/Emby/JS | 不含任何业务逻辑 |
 | `CMSClient` | Core/CMSClient.swift | CMS 协议 4 个接口 + 缓存 TTL + 筛选解析 | 不解析播放串 |
+| `ClassTree` | Core/ClassTree.swift | **纯函数**：扁平 class 表恢复两级结构、取一级分类/子分类、剔除推荐别名 | 不联网、不碰 UI（`scripts/classtree-probe` 直接编） |
+| `CategoryFilters` | Core/CategoryFilters.swift | **纯函数**：分类页二级筛选器的装配（源 filters 优先，缺失才补排序/年份/地区） | 不联网、不碰 UI |
 | `EmbyService` | Core/EmbyService.swift | 登录、分类、列表、详情、搜索；稳定 DeviceId、400ms 串行闸门 | —— |
 | `PlaybackResolver` | Core/SourceService.swift | 把「播放串里的一段 URL」变成真正可播的 `PlaybackSource`（直链判定 / 落地页抽链） | 不选内核 |
 | `PlaybackHost` | Playback/PlaybackHost.swift | 全局唯一播放会话：选内核、加载、进度、续播、连播、播控中心 | 不做 UI |
@@ -209,7 +214,7 @@ AVPlayer 周期回调 / VLC 周期轮询 → AdSkipEngine.observe(position)
 | 文件 | 行 | 职责 | 动它的风险 |
 |---|---:|---|---|
 | `UI/MineView.swift` | 842 | 我的 / 收藏历史 / 设置四页 / 诊断 / 关于 / 备份 | 低（纯 UI，但塞了 6 个页面，改前先搜 struct 名） |
-| `UI/HomeView.swift` | 640 | 沉浸 Hero（信息层居中）+ 继续观看 + 媒体类型圆钮 + 海报网格；片源胶囊在 Hero 左上角 | 中（Hero 定时器、滚动锚点与类型切换耦合） |
+| `UI/HomeView.swift` | 640 | 沉浸 Hero（信息层居中）+ 继续观看 + 媒体类型圆钮（点进分类二级页）+ 海报网格；片源胶囊在 Hero 左上角 | 中（Hero 定时器、滚动手势） |
 | `Playback/PlayerScreen.swift` | 746 | 全屏播放器 UI、手势、选集/倍速/音轨/字幕面板、迷你条 | **高**（手势与控件显隐互相干扰） |
 | `UI/DetailView.swift` | 709 | 详情页、线路/选集、续播标记、换源、相似推荐 | 中 |
 | `Playback/PlaybackHost.swift` | 646 | 播放会话总控 + type3 `play` 接入 | **最高**（全局唯一，改错全站不能播） |
@@ -311,34 +316,47 @@ XcodeGen 里 `type: folder`。若被当成普通文件组，`js/lib/*.js` 会被
 界面表现是「还没有片源」——看着像没打包资源，其实是解析器在吃自己。
 ✅ 一律 `Array(text.unicodeScalars)` + `Unicode.Scalar` 比较；空白判断用 `scalar.properties.isWhitespace`。
 
-### 5.11 媒体类型归并的关键词
+### 5.11 媒体类型 = 源分类表的一级分类（2026-11-26 重写）
 
-⚠️ **2026-11-25 已整体重写**：圆钮不再写死 8 类，改成**按源站 `classes` 动态生成**（见 5.12）。
-下面的关键词规则仍然有效，只是从「决定显示哪 8 类」变成「决定某个源分类归到哪个类」。
+⚠️ 这一版**推翻了 5.11/5.12 的旧设计**（旧版把源分类按关键词归并成「电影/电视剧/综艺…」几个固定桶）。
+用户 2026-11-26 的原话：「媒体类型的解析方式是不是不对啊？按理说应该根据每个源本身的数据动态变化。」
 
-`MediaKind.kind(for:)` 按 priority 从小到大认领源分类，**谁先匹配到归谁**，所以关键词的顺序是语义。
-- 「电影」必须带 **`片`**：CMS 源把电影拆成「动作片 / 喜剧片 / 科幻片 / 悬疑片 / 伦理片……十几类」，
-  只写「电影」会全部漏掉（实测无尽源 41 个分类里 12 个属于电影，改前只认领到 3 个）。
-- 「动漫(priority 3)」抢在「电影(6)」前面，所以 `动画片` 不会被「片」吸走。
-- 「预告 / 花絮 / 资讯 / 公告 / 头条」在 `kind(for:)` 里**直接返回 nil**，否则「预告片」会被「片」吸进电影。
-- 同名大类（例如 `电影` / `连续剧` / `动漫`）在很多源里是**空壳父分类**（实测 total=0），
-  内容都在子分类。点进去为空是源的问题，不是 App 的；空态文案已写明「该分类暂无内容，换一个分类试试」。
+现在的唯一入口是 `MediaTypeEntry.build(from:)`：
+1. `ClassTree.normalized(classes)` 先恢复两级结构（纯函数，见下）；
+2. 取**一级分类**（`typePid == "0"/空`；整表没有层级才平铺全给）；
+3. 剔除「推荐/精选/首页/热门推荐…」这类与 App 自身「推荐」流重复的别名；
+4. 剔除 Emby 的 `latest`（它是首页 Feed，不是媒体类型）。
 
-### 5.12 媒体类型圆钮 = 源站真实分类，不是写死清单
+- 圆钮名字**原样用源类名**，不做任何改名/归并。源叫「连续剧」就显示连续剧，源有「邵氏电影」就显示邵氏电影。
+- `MediaKind` 已降级为**纯视觉皮肤**（配色/图标）：`MediaKind.visual(for:)` 只按名字挑一套颜色，
+  **不参与归并、不决定显示什么**。认不出语义的分类给一套按名字稳定取色的备用配色。
+- 分类表为空时**整块不渲染**（加载中显示骨架圆钮），❌ 不要再退回写死清单：
+  那会给出当前源根本没有的分类，点进去必然是空页。
+- 聚合模式（多源）不显示这一排：各源 typeId 不同，只按名字对齐必然混内容。
 
-`MediaTypeEntry.build(from: model.classes)` 是唯一入口（`UI/MediaTypeCatalog.swift`）：
-1. 丢弃 `typeName` 为空或全空白的分类；
-2. 每个分类交给 `MediaKind.kind(for:)` 认领，认不出的全部塞进 `more`（「更多」）；
-3. 按 `MediaKind.displayOrder` 排序（顺序里不含 `more`，它固定排最后）；
-4. 一个都没有才退回 8 类固定清单（首屏骨架期用）。
+### 5.12 两级结构恢复（ClassTree）与分类页
 
-- 圆钮**显示名优先用源站自己的类名**：如果源站顶层就有「连续剧」，圆钮就写「连续剧」而不是「电视剧」。
-  `displayName` 的顺序是：完全同名的 alias → 包含该 alias 的第一个类名 → 内部兜底名。
-- 点一个圆钮：内部只对应 1 个源分类 → 直接切；对应多个 → 弹 `MediaTypePickerSheet`（步骤 2 才选具体子分类）。
-- `MediaTypePickerSheet` 的标题是 `var title: String`（动态名），不要改回按 kind 取死名字。
-- `activeKindKey` 由当前 `selectedTypeID` **反查**得出，不要再维护 `classesByKind` 这类冗余映射。
-- 无尽源实测会出现「影视解说(3605)」「两性课堂」这种分类 → 分别落到 `talk` / `more` 两个圆钮，
-  这是**正确行为**，不要为了"看起来整齐"把它们过滤掉。
+**为什么需要**：部分 Apple CMS 源的 `ac=list` 只回扁平 class 数组（没有 `type_pid`）。
+不恢复层级，首页会堆几十个平级分类；按关键词硬归并又会把源的结构揉碎。
+策略与鸿蒙 `common/ClassTree.ets` **完全一致**（两边不要各自演化）：
+
+1. 只在「表里确实缺 pid（≥2 条为空）」时启用，源给了明确父级的分支一律不动；
+2. 一级大类名只在**开头连续块**里精确匹配（电影/连续剧/综艺/动漫/…），块 <2 就放弃；
+3. 子项按名字关键词归属（动作片→电影、国产剧→连续剧、国产动漫→动漫）；
+4. 名字以独立标记开头（体育/赛事/预告/演唱会/4K/两性…）的条目提升为一级；
+5. 关键词不命中 → 沿用上一个已归属条目的父级。
+
+**分类页（`UI/CategoryView.swift`）**：点圆钮一律进二级页（不再弹 sheet 选子分类、不再替换首页 Feed）。
+- 上方是**常驻的二级筛选器**：每个维度一行（标签 + 横向胶囊，「全部」恒在首位）。
+- 维度装配见 `CategoryFilters.build`：`t`（源分类表的子分类，≥2 个才出）→ `by`（源给了用源的，否则合成）
+  → 源提供的其它维度（年代/地区/语言/字母…，键名映射 `class→t`、`order→by`）
+  → 源没给才补 `year`/`area`（Emby 补 `dir`/`watched`，**不给年份**：这台 Emby 实测忽略年份过滤）。
+- `t` 不放进请求参数，它替换当前 `typeId`（与鸿蒙 `curTid` 同义）；`CMSClient.list` 也会跳过 `t`。
+- **必须先把 class 表拿到再取列表**：父类「薄」时要用 children 判断走子类聚合。
+  实测漏了这一步，点「电影」只显示 3 部（父类返回 3 条），子分类里的 15 部全丢。
+- 父类第一页 <4 条 → 并发聚合子分类（≤10 个）并轮转交错合并（≤60 条），
+  与鸿蒙 `listViaChildren` 同策略；结论按 `siteKey#typeId` 记住，翻页不再重复试探。
+- Emby 的 `latest` 不参与媒体类型，但分类页本身仍可接收任意 viewId。
 
 ### 5.13 首屏两段式渐变（别改回单段）
 
@@ -651,8 +669,10 @@ globalThis.__lastResult = out;
 | `scripts/spider-config-probe/run.sh` | type3 `spider` 基准 / 驱动与 `ext` 路径 / XBPQ 标记 / `parses` / 旧配置兼容 | 改配置解析或模型后 |
 | `scripts/jsspider-probe/run.sh` | 真实 `JSSpider` + 本地 HTTP 驱动：五个入口 / `ext` 对象 / 相对模块 / 请求头 / 播放结果 | 改 `JSSpider.swift`、`JSEngine` 或模块加载后 |
 | `scripts/ratings-probe/run.sh` | 片名清洗 / 类型护栏 / 烂番茄正则（含"年份字段后跟 `-`"这条）/ IMDb JSONP 剥壳 / 评分 TTL 三档 / Trakt 空凭据不发请求 / TVmaze 打分。加 `--live` 额外打真实 IMDb+烂番茄，跑三个样本：`Madden`（英文名）/ `奥德赛2026`（中文名+年份护栏）/ `马登`（**必须全空** fail-open） | 改 `RatingsApi.swift` / `TvmazeApi.swift` / `TitleMeta.swift` / `MetaService.swift` 后 |
+| `scripts/series-probe/run.sh` | 季号归一（中文数字 / 第N部·辑 / S02 / 括号季）/ 基名剥离 / 保守闸门 / 同源去重 / 代表条优先当前源 | 改 `TitleKey.swift` / `SeriesMerge.swift` 后 |
+| `scripts/classtree-probe/run.sh` | 扁平 class 表恢复两级（无限源形态 / 不误伤真平铺 / 尊重已有 pid / 部分缺 pid）/ 推荐别名剔除 / 筛选器装配（类型→排序→源维度→兜底年份地区，Emby 不给年份）/ 键名归一 | 改 `ClassTree.swift` / `CategoryFilters.swift` / `MediaTypeCatalog.swift` 后 |
 
-五个都是 **macOS 本地编译源码直跑**，不需要模拟器。加断言比加 UI 测试划算得多。
+七个都是 **macOS 本地编译源码直跑**，不需要模拟器。加断言比加 UI 测试划算得多。
 
 ★ `ratings-probe` 直接拿 `Core/*.swift` 编，所以**这四个文件不能 import SwiftUI/UIKit**
 （`TitleCleaner.kindHint` 就是为此把类型判定从 `MediaKind` 挪出来的）。
@@ -727,6 +747,10 @@ xcrun simctl spawn <UDID> log show --last 10m --info \
 
 `04-detail` 这张是评分链路的**视觉验收基准**：四个渠道必须同时出现。
 只剩「百科 已匹配」说明该片确实匹配不上（先看 §8.1.1 的日志），不是布局问题。
+
+⚠️ **2026-11-26 分类改版后旧基线已过期**：媒体类型改为源一级分类、点进去是带筛选器的二级页，
+`02-media-kind-picker` / `03-kind-action` 两张已不存在。重刷时用 `scripts/rrmock`（本地假 CMS 源：
+扁平 class 表 + 自定 filters）跑，别用真实源 —— 公开物不能带上第三方源的内容。
 
 注意 `05-player` 的黑屏是**模拟器渲染限制**（见 §7.6），不是缺陷，别照着重构播放器。
 

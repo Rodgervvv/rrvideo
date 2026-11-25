@@ -17,11 +17,8 @@ struct HomeView: View {
     @State private var heroIndex = 0
     @State private var heroTimer: Timer?
     @State private var heroMeta: MetaBundle?
-    @State private var showFilterSheet = false
     @State private var resolvingHistoryID: String?
-    @State private var pickerEntry: MediaTypeEntry?
     @State private var showSourceSheet = false
-    @State private var scrollToFeedAfterPick = false
     /// Hero 升清后的高清封面（按影片 id 记住，划回来还在）
     @State private var heroCoverURL = ""
     @State private var heroCoverMovieID = ""
@@ -34,39 +31,29 @@ struct HomeView: View {
             ZStack {
                 AppTheme.background.ignoresSafeArea()
 
-                ScrollViewReader { proxy in
-                    ScrollView(showsIndicators: false) {
-                        VStack(spacing: 0) {
-                            heroSection(width: geo.size.width, topInset: geo.safeAreaInsets.top)
-                            // ★顺序必须是「Hero → 过渡带 → 指示器 → 继续观看 → 媒体类型」：
-                            //   过渡带是纯黑单调衰减到透明，它自己占一段固定高度，
-                            //   放在继续观看**之后**会把那一整段黑色压到卡片下方，看起来像一条黑带。
-                            heroFadeBand
-                            // ★指示器必须放在过渡带**之后**、媒体类型**之前**（2026-11-26 用户反馈
-                            //   「定位条与媒体类型之间有很大间隙」）。它原来在 Hero 图内部、距图底 22pt，
-                            //   而图上还压着 88pt 的纯占位渐变带 → dots 到「媒体类型」实打实隔了 112pt 空白。
-                            //   Hero 从 560 收到 482 后这段露进首屏，就成了一条肉眼可见的空档。
-                            heroDotsRow
-                            continueWatching
-                            mediaTypeSection
-                            contentSection.id("feed")
-                        }
-                    }
-                    .refreshable {
-                        if let site {
-                            await model.refresh(site: site, allSites: store.playableSites)
-                        }
-                    }
-                    .ignoresSafeArea(edges: .top)
-                    // 选类型（圆钮或子分类面板）后统一滚到网格，别让人自己往下找。
-                    .onChange(of: model.selectedTypeID) { _, _ in
-                        guard scrollToFeedAfterPick else { return }
-                        scrollToFeedAfterPick = false
-                        withAnimation(.easeInOut(duration: 0.3)) {
-                            proxy.scrollTo("feed", anchor: .top)
-                        }
+                ScrollView(showsIndicators: false) {
+                    VStack(spacing: 0) {
+                        heroSection(width: geo.size.width, topInset: geo.safeAreaInsets.top)
+                        // ★顺序必须是「Hero → 过渡带 → 指示器 → 继续观看 → 媒体类型」：
+                        //   过渡带是纯黑单调衰减到透明，它自己占一段固定高度，
+                        //   放在继续观看**之后**会把那一整段黑色压到卡片下方，看起来像一条黑带。
+                        heroFadeBand
+                        // ★指示器必须放在过渡带**之后**、媒体类型**之前**（2026-11-26 用户反馈
+                        //   「定位条与媒体类型之间有很大间隙」）。它原来在 Hero 图内部、距图底 22pt，
+                        //   而图上还压着 88pt 的纯占位渐变带 → dots 到「媒体类型」实打实隔了 112pt 空白。
+                        //   Hero 从 560 收到 482 后这段露进首屏，就成了一条肉眼可见的空档。
+                        heroDotsRow
+                        continueWatching
+                        mediaTypeSection
+                        contentSection
                     }
                 }
+                .refreshable {
+                    if let site {
+                        await model.refresh(site: site, allSites: store.playableSites)
+                    }
+                }
+                .ignoresSafeArea(edges: .top)
             }
             .onAppear(perform: startHeroTimer)
             .onDisappear { heroTimer?.invalidate(); heroTimer = nil }
@@ -95,17 +82,6 @@ struct HomeView: View {
             }
         }
         .background(AppTheme.background)
-        .sheet(isPresented: $showFilterSheet) {
-            FilterSheet(groups: model.filters, selected: model.selectedFilters) { values in
-                guard let site else { return }
-                Task { await model.applyFilters(values, site: site) }
-            }
-        }
-        .sheet(item: $pickerEntry) { entry in
-            MediaTypePickerSheet(title: entry.name, kind: entry.kind, classes: entry.classes) { item in
-                Task { await model.selectType(item.typeId) }
-            }
-        }
         .sheet(isPresented: $showSourceSheet) {
             SourcePickerSheet()
         }
@@ -625,113 +601,92 @@ struct HomeView: View {
         .padding(.top, -1)
         .allowsHitTesting(false)
     }
-    /// 首页这一排圆钮 = **源站真实解析出来的类型**（见 MediaTypeEntry.build）。
-    /// 分类表还没回来时退回固定清单，避免首屏空一块。
+    /// 首页这一排圆钮 = **源分类表里的一级分类**（见 `MediaTypeEntry.build`）。
+    ///
+    /// ★不再按关键词归并成「电影/电视剧/综艺…」固定几类：那是拿我们的猜测去覆盖源的结构，
+    ///   会把「电影解说」混进电影、「两性课堂」塞进更多，点进去标题和内容对不上。
+    ///   聚合模式（多源）不显示这一块：各源分类 id 不同，只按名字对齐必然混内容。
     private var typeEntries: [MediaTypeEntry] {
-        MediaTypeEntry.build(from: model.classes)
+        guard !model.aggregate else { return [] }
+        return MediaTypeEntry.build(from: model.classes)
     }
 
-    private var activeKindKey: String? {
-        guard !model.selectedTypeID.isEmpty else { return nil }
-        return typeEntries.first { entry in
-            entry.classes.contains { $0.typeId == model.selectedTypeID }
-        }?.kind.key
-    }
-
+    @ViewBuilder
     private var mediaTypeSection: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(alignment: .firstTextBaseline) {
+        if !typeEntries.isEmpty {
+            VStack(alignment: .leading, spacing: 12) {
                 Text("媒体类型")
                     .font(.system(size: AppTheme.fsTitle, weight: .bold))
                     .foregroundStyle(AppTheme.text)
-                Spacer()
-                if !model.selectedTypeID.isEmpty {
-                    Button {
-                        select("")
-                    } label: {
-                        HStack(spacing: 2) {
-                            Text("全部")
-                            Image(systemName: "arrow.counterclockwise")
-                                .font(.system(size: 9, weight: .semibold))
+                    .padding(.horizontal, 16)
+
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 14) {
+                        ForEach(typeEntries) { entry in
+                            mediaTypeButton(entry)
                         }
-                        .font(.system(size: AppTheme.fsLabel, weight: .medium))
-                        .foregroundStyle(AppTheme.accent)
                     }
-                    .buttonStyle(.plain)
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 2)
                 }
+                .scrollBounceBehavior(.basedOnSize)
             }
-            .padding(.horizontal, 16)
+            // 指示器已经挪到过渡带收尾处（`heroDotsRow`），这里只留它到标题的呼吸距离。
+            // 指示器那行 8pt + 这里 4pt = 12pt，与「继续观看」那侧（8 + 4）完全一致。
+            .padding(.top, 4)
+            .padding(.bottom, 20)
+        } else if model.isLoading && !model.aggregate && model.classes.isEmpty {
+            mediaTypeSkeleton
+        }
+    }
+
+    /// 分类表还没回来时的占位：保持区块高度，避免内容到达时整页往下跳
+    private var mediaTypeSkeleton: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("媒体类型")
+                .font(.system(size: AppTheme.fsTitle, weight: .bold))
+                .foregroundStyle(AppTheme.text)
+                .padding(.horizontal, 16)
 
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 14) {
-                    ForEach(typeEntries) { entry in
-                        mediaTypeButton(entry)
+                    ForEach(0..<5, id: \.self) { _ in
+                        VStack(spacing: 8) {
+                            Circle().fill(AppTheme.surfaceRaised).frame(width: 74, height: 74)
+                            Capsule().fill(AppTheme.surfaceRaised).frame(width: 34, height: 9)
+                        }
+                        .frame(width: 76)
                     }
                 }
                 .padding(.horizontal, 16)
-                .padding(.vertical, 2)
             }
-            .scrollBounceBehavior(.basedOnSize)
+            .scrollDisabled(true)
         }
-        // 指示器已经挪到过渡带收尾处（`heroDotsRow`），这里只留它到标题的呼吸距离。
-        // 指示器那行 8pt + 这里 4pt = 12pt，与「继续观看」那侧（8 + 4）完全一致。
         .padding(.top, 4)
         .padding(.bottom, 20)
     }
 
     private func mediaTypeButton(_ entry: MediaTypeEntry) -> some View {
-        let active = activeKindKey == entry.kind.key
-        let matches = entry.classes
-
-        return Button {
-            tapKind(entry)
+        Button {
+            guard let site else { return }
+            // 一律进二级页：类型下的全部节目 + 该类型的二级筛选器（类型/年代/地区/排序…）
+            router.push(.category(CategoryRoute(siteKey: site.key,
+                                                typeId: entry.typeId,
+                                                title: entry.name)))
         } label: {
             VStack(spacing: 8) {
-                MediaTypeCover(kind: entry.kind,
-                               posterURL: poster(for: entry),
-                               isActive: active)
-                    .opacity(matches.isEmpty ? 0.5 : 1)
+                MediaTypeCover(kind: entry.kind, posterURL: entry.poster(in: model.movies))
                 Text(entry.name)
-                    .font(.system(size: AppTheme.fsLabel, weight: active ? .semibold : .regular))
-                    .foregroundStyle(active ? AppTheme.accent : AppTheme.secondary)
+                    .font(.system(size: AppTheme.fsLabel))
+                    .foregroundStyle(AppTheme.secondary)
+                    .lineLimit(1)
             }
             .frame(width: 76)
             .contentShape(Rectangle())
         }
         .buttonStyle(PressScaleButtonStyle(scale: 0.94))
-        .accessibilityIdentifier("kind-\(entry.kind.key)")
+        .accessibilityIdentifier("kind-\(entry.typeId)")
         .accessibilityLabel(entry.name)
-    }
-
-    /// 封面取该类型在当前 Feed 里的第一张海报 —— 换源、换内容，圆钮封面跟着变。
-    /// 优先按 typeId 精确匹配（源站分类有时名字很怪，例如「邵氏电影」），
-    /// 再退回按类名归并匹配；都没有就只显示类型色渐变（不留空框）。
-    private func poster(for entry: MediaTypeEntry) -> String? {
-        let ids = Set(entry.classes.map(\.typeId))
-        return model.movies.first { movie in
-            guard !movie.pic.isEmpty else { return false }
-            if !movie.typeId.isEmpty, ids.contains(movie.typeId) { return true }
-            return MediaKind.kind(for: movie.typeName)?.key == entry.kind.key
-        }?.pic
-    }
-
-    private func tapKind(_ entry: MediaTypeEntry) {
-        let matches = entry.classes
-        guard !matches.isEmpty else {
-            dialogs.showToast("当前片源没有「\(entry.name)」分类")
-            return
-        }
-        if matches.count == 1 {
-            select(matches[0].typeId)
-        } else {
-            pickerEntry = entry
-        }
-    }
-
-    private func select(_ typeID: String) {
-        guard typeID != model.selectedTypeID else { return }
-        scrollToFeedAfterPick = true
-        Task { await model.selectType(typeID) }
     }
 
     // MARK: 内容
@@ -760,12 +715,8 @@ struct HomeView: View {
         } else {
             VStack(spacing: 16) {
                 HStack(spacing: 10) {
-                    SectionTitle(title: model.selectedTypeID.isEmpty ? "最新影视" : model.selectedTypeName,
-                                 subtitle: "已加载 \(model.movies.count) 部")
+                    SectionTitle(title: "最新影视", subtitle: "已加载 \(model.movies.count) 部")
                     Spacer()
-                    if !model.aggregate && !model.filters.isEmpty {
-                        filterButton
-                    }
                 }
                 .padding(.horizontal, 16)
 
@@ -817,25 +768,6 @@ struct HomeView: View {
         }
     }
 
-    private var filterButton: some View {
-        Button {
-            showFilterSheet = true
-        } label: {
-            ZStack(alignment: .topTrailing) {
-                Image(systemName: "line.3.horizontal.decrease")
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(model.hasActiveFilter ? Color.white : AppTheme.secondary)
-                    .frame(width: 32, height: 32)
-                    .background(Circle().fill(model.hasActiveFilter ? AppTheme.accent : AppTheme.surfaceRaised))
-                if model.hasActiveFilter {
-                    Circle().fill(AppTheme.red).frame(width: 7, height: 7).offset(x: -1, y: 1)
-                }
-            }
-        }
-        .pressable(0.9)
-        .padding(.trailing, 16)
-    }
-
     private var gridColumns: [GridItem] {
         [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)]
     }
@@ -878,7 +810,11 @@ struct HomeView: View {
     }
 }
 
-// MARK: - 筛选面板
+// MARK: - 筛选面板（弹层版）
+
+/// 通用「单选维度 → 弹层」筛选面板。
+/// ⚠️ 当前没有调用点：分类页（`CategoryView`）用的是**常驻内联**筛选行（用户 2026-11-26 定稿），
+/// 首页也不再按类型过滤。保留它只为「某个页面需要全屏筛选」时能直接复用，别再挂回首页。
 
 struct FilterSheet: View {
     var groups: [FilterGroup]
