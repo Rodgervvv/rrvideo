@@ -55,6 +55,15 @@ struct PosterImage: View {
         return ratio < 0.62
     }
 
+    /// 竖版海报顶部对齐：`fill` 之后图比容器高，居中裁是上下各切一半，
+    /// 这里把图整体下移「溢出高度的一半」，让图的**上边缘**贴住容器上边缘。
+    /// 返回值只用于 `.offset(y:)`，不参与布局（不会把外层 ZStack 撑大）。
+    private func topAlignedOffset(_ img: UIImage, drawn: CGSize) -> CGFloat {
+        guard img.size.width > 1, img.size.height > 1, drawn.width > 1, drawn.height > 1 else { return 0 }
+        let filledHeight = drawn.width * (img.size.height / img.size.width)
+        return max(0, (filledHeight - drawn.height) / 2)
+    }
+
     var body: some View {
         GeometryReader { geo in
             ZStack {
@@ -74,6 +83,19 @@ struct PosterImage: View {
                             .resizable()
                             .aspectRatio(contentMode: .fit)
                             .frame(width: geo.size.width, height: geo.size.height)
+                    } else if heroMode {
+                        // ★竖版海报进 Hero：**顶部对齐**裁切，不再居中裁（2026-11-26 用户反馈
+                        //   「海报要整体往下挪，高度上尽量显示完整」）。
+                        //   fill 默认居中 → 上下各切约 84pt（440pt 宽容器放 2:3 竖图要 660pt），
+                        //   人物头部经常被切掉一截，看起来像整张图往上跑了。
+                        //   顶部对齐后裁切全部集中在底部，而底部正好被 Hero 那段压黑渐变盖住
+                        //   （38% 起压黑、88% 已接近全黑）→ 可见区域等于完整海报。
+                        //   offset 必须自己算：`.frame(alignment: .top)` 在子视图超出 frame 时不生效。
+                        Image(uiImage: image)
+                            .resizable()
+                            .aspectRatio(contentMode: .fill)
+                            .frame(width: geo.size.width, height: geo.size.height)
+                            .offset(y: topAlignedOffset(image, drawn: geo.size))
                     } else {
                         Image(uiImage: image)
                             .resizable()

@@ -38,10 +38,15 @@ struct HomeView: View {
                     ScrollView(showsIndicators: false) {
                         VStack(spacing: 0) {
                             heroSection(width: geo.size.width, topInset: geo.safeAreaInsets.top)
-                            // ★顺序必须是「Hero → 过渡带 → 继续观看」：
+                            // ★顺序必须是「Hero → 过渡带 → 指示器 → 继续观看 → 媒体类型」：
                             //   过渡带是纯黑单调衰减到透明，它自己占一段固定高度，
-                            //   放在继续观看**之后**会把 130pt 的黑色压到卡片下方，看起来像一条黑带。
+                            //   放在继续观看**之后**会把那一整段黑色压到卡片下方，看起来像一条黑带。
                             heroFadeBand
+                            // ★指示器必须放在过渡带**之后**、媒体类型**之前**（2026-11-26 用户反馈
+                            //   「定位条与媒体类型之间有很大间隙」）。它原来在 Hero 图内部、距图底 22pt，
+                            //   而图上还压着 88pt 的纯占位渐变带 → dots 到「媒体类型」实打实隔了 112pt 空白。
+                            //   Hero 从 560 收到 482 后这段露进首屏，就成了一条肉眼可见的空档。
+                            heroDotsRow
                             continueWatching
                             mediaTypeSection
                             contentSection.id("feed")
@@ -120,12 +125,13 @@ struct HomeView: View {
     }
 
     private func heroSection(width: CGFloat, topInset: CGFloat) -> some View {
-        // ★2026-11-26 收紧（用户反馈「海报墙距离媒体类型空出一大段」）：
-        //   旧值 1.32 倍、上限 560，在 430pt 宽的机器上 Hero 就吃掉 560pt，
-        //   再加下方 130pt 过渡带 → 「媒体类型」被顶到屏幕 76% 处，首屏看不到任何海报。
-        //   现在按 1.12 倍（430 → 482）算，上限 500，仍占屏一半以上，但把首屏内容让出来了。
-        //   不要再往上调：调大一点就会回到「首屏只有一张大图」的老问题。
-        let height = min(500, max(350, width * 1.12))
+        // ★2026-11-26 二次调整（用户反馈「海报要整体往下挪，高度上尽量显示完整」）：
+        //   1.32 倍/560 会把「媒体类型」顶到 76%（用户此前抱怨过），1.12 倍又让竖版海报
+        //   上下各被裁掉一大截。取 1.22 倍、上限 530：430pt 宽的机器上是 525pt，
+        //   配合 PosterImage 的**顶部对齐裁切**（裁切全落在底部压黑区），观感接近完整海报，
+        //   同时「媒体类型」仍留在屏高约 63% 处，首屏能露出海报网格。
+        //   不要再往上加到 1.3+：那就回到「首屏只有一张大图」的老问题。
+        let height = min(530, max(360, width * 1.22))
         // 顶部蒙层要跟主题走：深色主题压黑，浅色主题压白 —— 否则浅色主题下深色状态栏压在暗图上根本看不清。
         let topTint: Color = colorScheme == .dark ? .black : .white
         let topAlpha: Double = colorScheme == .dark ? 0.50 : 0.74
@@ -161,10 +167,14 @@ struct HomeView: View {
                 .init(color: topTint.opacity(topAlpha), location: 0),
                 .init(color: topTint.opacity(topAlpha * 0.42), location: 0.10),
                 .init(color: .clear, location: 0.26),
-                .init(color: .clear, location: 0.44),
-                .init(color: .black.opacity(0.38), location: 0.64),
-                .init(color: .black.opacity(0.86), location: 0.84),
-                .init(color: .black.opacity(0.97), location: 0.94),
+                // ★2026-11-26：压黑起点从 0.44 提前到 0.38（配合图外过渡带收短到 56pt）。
+                //   图内的渐变不占额外高度，把它拉长是"免费"的加长渐变；
+                //   图外那段是纯占位，越长越像一段空档（用户反馈"上移后中间空了一大块"）。
+                .init(color: .clear, location: 0.38),
+                .init(color: .black.opacity(0.30), location: 0.56),
+                .init(color: .black.opacity(0.72), location: 0.76),
+                .init(color: .black.opacity(0.92), location: 0.88),
+                .init(color: .black.opacity(0.985), location: 0.95),
                 .init(color: .black, location: 1)
             ], startPoint: .top, endPoint: .bottom)
             .allowsHitTesting(false)
@@ -254,8 +264,8 @@ struct HomeView: View {
             if heroRating > 0 {
                 doubanBadge(heroRating).padding(.top, 2)
             }
-
-            heroDots.padding(.top, 8)
+            // ★指示器不在这里（2026-11-26 移出）：它现在由 `heroDotsRow` 画在过渡带收尾处。
+            //   留在图内的话，图底 22pt 留白 + 图外 88pt 渐变带 = 112pt 空档，浅色背景上很明显。
         }
         .padding(.horizontal, 30)
         .padding(.bottom, 22)
@@ -370,11 +380,33 @@ struct HomeView: View {
         .frame(height: height)
     }
 
+    /// 轮播指示器那一行。
+    ///
+    /// ★2026-11-26 从 Hero 图内部移到这里：原来它距图底 22pt，图外再压 88pt 纯占位渐变带，
+    ///   dots 到「媒体类型」之间就是 112pt 空白。Hero 收到 482pt 后这段进了首屏，非常显眼。
+    ///   现在它落在过渡带的收尾处（那一档 alpha 0.012~0.04，实际已是页面背景），
+    ///   距离「媒体类型」只剩十几 pt —— 渐变长度一点没减，只是空档里终于有内容了。
+    private var heroDotsRow: some View {
+        Group {
+            // 只有一张海报时不画点：单点指示器没有信息量，露在页面上反而像个脏点。
+            if model.heroMovies.count > 1 {
+                heroDots
+                    // 压进过渡带尾部 6pt，视觉上像"渐变收在指示器上"，不留一条发白的窄缝。
+                    .padding(.top, -6)
+                    // 到下一个区块统一留 8pt：`continueWatching` 自己还有 4pt 上边距，
+                    // `mediaTypeSection` 是 4pt —— 两种情况都是 12pt，不会一边挤一边松。
+                    .padding(.bottom, 8)
+            }
+        }
+    }
+
     private var heroDots: some View {
         HStack(spacing: 4) {
             ForEach(0..<max(1, model.heroMovies.count), id: \.self) { index in
                 Capsule()
-                    .fill(index == heroIndex ? Color.white : Color.white.opacity(0.35))
+                    // 颜色必须跟主题走：它现在画在页面背景上而不是压在海报上，
+                    // 写死白色的话浅色主题下白点落在近白底上等于消失。
+                    .fill(index == heroIndex ? AppTheme.text : AppTheme.text.opacity(0.22))
                     .frame(width: index == heroIndex ? 16 : 5, height: 5)
                     .animation(.easeOut(duration: 0.22), value: heroIndex)
             }
@@ -585,9 +617,11 @@ struct HomeView: View {
             .init(color: .black.opacity(0), location: 1)
         ], startPoint: .top, endPoint: .bottom)
         // 过渡带是**纯占位**：里面没有内容，太长就等于在首屏挖一个黑洞。
-        // 88pt 足够把纯黑化到背景色（最后一档 0.012 已经是视觉上的 0），
-        // 别再为了「渐变看起来更长」把这里调大 —— 要更长就改 Hero 内部那段的起点。
-        .frame(height: 88)
+        // ★2026-11-26 从 88 收到 56（用户反馈「海报区域上移后，指示条与媒体类型之间一大段间隙」）：
+        //   这 88pt 里画面已经全黑，只剩从黑雾化到背景 —— 在浅色主题下就是一块明显的空档。
+        //   收短的同时把 Hero 内部压黑的起点从 44% 提到 38%，渐变总长反而更长了（图内那段不占高度）。
+        //   再往下调要重新验接缝：曲线是单调递减的，任何长度都连续，但太短会显成一道快速褪色的边。
+        .frame(height: 56)
         .padding(.top, -1)
         .allowsHitTesting(false)
     }
@@ -639,7 +673,9 @@ struct HomeView: View {
             }
             .scrollBounceBehavior(.basedOnSize)
         }
-        .padding(.top, 2)
+        // 指示器已经挪到过渡带收尾处（`heroDotsRow`），这里只留它到标题的呼吸距离。
+        // 指示器那行 8pt + 这里 4pt = 12pt，与「继续观看」那侧（8 + 4）完全一致。
+        .padding(.top, 4)
         .padding(.bottom, 20)
     }
 
