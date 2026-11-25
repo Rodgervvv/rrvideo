@@ -121,6 +121,19 @@ struct Episode: Codable, Hashable, Identifiable, Sendable {
     var id: String { "\(name)|\(url)" }
 }
 
+/// 详情页「季切换」的一档。
+///
+/// 首页多季合并后，一张系列卡只带得动一个条目；各季的其它条目要靠它带进详情页，
+/// 否则第 2 季在合并之后反而**不可达**（比合并前更难用）。
+struct SeasonRef: Codable, Hashable, Identifiable, Sendable {
+    var season: Int
+    var movie: Movie
+    /// 多季时才显示「第N季」，单季留空
+    var label: String
+
+    var id: Int { season }
+}
+
 struct PlayGroup: Codable, Hashable, Identifiable, Sendable {
     var from: String
     var episodes: [Episode]
@@ -219,6 +232,8 @@ struct AppSettings: Codable, Hashable, Sendable {
     var showResumeToast: Bool = true
     var autoPlayOnDetail: Bool = false
     var doubleTapSeek: Bool = true
+    /// 左滑返回时的轻微震动。默认开；关掉后手势照常可用，只是不再有触感反馈。
+    var swipeBackHaptic: Bool = true
 
     // 数据
     var hdPoster: Bool = true
@@ -226,6 +241,10 @@ struct AppSettings: Codable, Hashable, Sendable {
     var searchConcurrency: Int = 8
     var preferredAudioLanguage: String = ""
     var preferredSubtitleLanguage: String = ""
+
+    /// 多评分渠道：Trakt 官方 API 的 client_id（选填）。
+    /// 空 = 不请求、不显示 Trakt 分数。其余渠道（豆瓣/IMDb/烂番茄）都是直连公开数据，无需凭据。
+    var traktClientId: String = ""
 
     // 诊断
     var verboseLog: Bool = false
@@ -237,7 +256,7 @@ struct AppSettings: Codable, Hashable, Sendable {
         case seekForward, seekBackward, keepAwake, skipAd, adFilterProxy
         case showResumeToast, autoPlayOnDetail, hdPoster, aggregateEnabled
         case searchConcurrency, preferredAudioLanguage, preferredSubtitleLanguage, verboseLog
-        case doubleTapSeek
+        case doubleTapSeek, traktClientId, swipeBackHaptic
     }
 
     init(from decoder: Decoder) throws {
@@ -260,6 +279,8 @@ struct AppSettings: Codable, Hashable, Sendable {
         preferredAudioLanguage = (try? container.decodeIfPresent(String.self, forKey: .preferredAudioLanguage)) ?? ""
         preferredSubtitleLanguage = (try? container.decodeIfPresent(String.self, forKey: .preferredSubtitleLanguage)) ?? ""
         verboseLog = (try? container.decodeIfPresent(Bool.self, forKey: .verboseLog)) ?? false
+        traktClientId = (try? container.decodeIfPresent(String.self, forKey: .traktClientId)) ?? ""
+        swipeBackHaptic = (try? container.decodeIfPresent(Bool.self, forKey: .swipeBackHaptic)) ?? true
     }
 }
 

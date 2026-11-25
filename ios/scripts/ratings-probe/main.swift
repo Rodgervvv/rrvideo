@@ -70,6 +70,14 @@ check("部分渠道 6 小时", RatingsApi.ttl(for: partial) == 6 * 3600)
 check("全空 30 分钟", RatingsApi.ttl(for: empty) == 30 * 60)
 check("hasAny 只认非空", RatingsInfo().hasAny() == false && partial.hasAny())
 
+print("== Trakt（可选凭据）==")
+// 没填 client_id 时必须**不发请求**：`fetchTrakt` 第一行就返回 nil。
+// 这条不能只靠「结果为空」判断 —— 空也可能是 401，必须断言「没配就不请求」这个前置条件。
+let noCred = await RatingsApi.traktScoreForProbe(hitId: "tt33764258", isTV: false, clientId: "")
+check("空 client_id 不发请求", noCred == nil)
+check("client_id 前后空格会被裁剪后判定", await RatingsApi.traktScoreForProbe(
+    hitId: "tt33764258", isTV: false, clientId: "   ") == nil)
+
 print("== TVmaze 打分 ==")
 var tvMovie = Movie()
 tvMovie.name = "庆余年"

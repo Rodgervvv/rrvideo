@@ -3,19 +3,32 @@ import Combine
 
 enum Route: Hashable {
     case category(CategoryRoute)
+    /// 普通进入详情（不带系列上下文）
     case detail(Movie)
+    /// 从系列卡进入：带上各季条目，详情页可直接切季（快路径，无需再跨源搜索）
+    case seriesDetail(SeriesRoute)
     case search
     case mine
     case favorites
     case history
     case settings
     case configs
+    /// 某个配置下的片源清单（可改名 / 改接口 / 删除 / 恢复内置源）
+    case sources(UUID)
     case appearance
     case playbackSettings
     case dataSettings
     case diagnostics
     case about
     case sourceManage
+}
+
+/// 详情页入口参数：一个代表条目 + 同系列的其它季。
+struct SeriesRoute: Hashable {
+    var movie: Movie
+    var seasons: [SeasonRef]
+    /// 打开时默认选中哪一季（0 = 不代表具体季，按代表条自身季号决定）
+    var season: Int = 0
 }
 
 struct CategoryRoute: Hashable {

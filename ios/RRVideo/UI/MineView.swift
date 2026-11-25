@@ -290,6 +290,7 @@ struct MyListView: View {
 struct SettingsView: View {
     @EnvironmentObject private var store: AppStore
     @EnvironmentObject private var router: AppRouter
+    @EnvironmentObject private var dialogs: DialogCenter
 
     var body: some View {
         ZStack {
@@ -311,6 +312,18 @@ struct SettingsView: View {
                         SettingRow(icon: "square.stack.3d.up", title: "聚合首页",
                                    subtitle: "合并所有可用片源的首页内容",
                                    accessory: .toggle($store.settings.aggregateEnabled))
+                    }
+                    // 豆瓣 / IMDb / 烂番茄都是直连公开数据，无需凭据；
+                    // 只有 Trakt 官方 API 要 client_id，属选填 —— 填了才在详情页多一颗 chip。
+                    SettingsGroup(title: "评分来源",
+                                  footer: "豆瓣、IMDb、烂番茄无需设置。Trakt 需要到 trakt.tv 申请一个 Client ID（API 应用即可），填在这里。") {
+                        SettingRow(icon: "chart.bar.fill", title: "Trakt Client ID",
+                                   subtitle: store.settings.traktClientId.isEmpty
+                                    ? "未设置，详情页不显示 Trakt 评分"
+                                    : "已设置，仅用于读取公开评分",
+                                   accessory: .value(store.settings.traktClientId.isEmpty ? "未设置" : "已启用")) {
+                            editTrakt()
+                        }
                     }
                     SettingsGroup(title: "通用") {
                         SettingRow(icon: "circle.lefthalf.filled", title: "外观", accessory: .value(store.settings.theme.title)) {
@@ -337,6 +350,24 @@ struct SettingsView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbarBackground(AppTheme.background, for: .navigationBar)
         .onChange(of: store.settings) { _, _ in store.saveSettings() }
+    }
+
+    /// 选填凭据：留空 = 清除。
+    /// 存进 `AppSettings` 快照（跟其它设置一起备份/恢复），不写 `MetaCache`——
+    /// 那是可重建的元数据缓存，清缓存会把凭据一起清掉。
+    private func editTrakt() {
+        dialogs.showPrompt(
+            title: "Trakt Client ID",
+            message: "在 trakt.tv 的 API 应用页注册一个应用即可拿到 Client ID。留空表示不使用 Trakt 评分。",
+            placeholder: "例如 0123abc…",
+            initial: store.settings.traktClientId,
+            confirmTitle: "保存"
+        ) { value in
+            store.settings.traktClientId = value
+            store.saveSettings()
+            dialogs.showToast(value.isEmpty ? "已清除 Trakt 凭据" : "Trakt 评分已启用",
+                              icon: value.isEmpty ? nil : "checkmark")
+        }
     }
 }
 
@@ -435,16 +466,19 @@ struct PlaybackSettingsView: View {
                         RowDivider()
                         SettingRow(icon: "hand.tap", title: "双击快进/快退", subtitle: "左侧快退，右侧快进",
                                    accessory: .toggle($store.settings.doubleTapSeek))
+                        RowDivider()
+                        // 只有二级页才有左滑返回；一级 tab 根页不挂这个手势（见 EdgeSwipeBack 注释）。
+                        SettingRow(icon: "hand.draw", title: "左滑返回震动",
+                                   subtitle: "从屏幕左边缘右滑返回时轻震一下",
+                                   accessory: .toggle($store.settings.swipeBackHaptic))
                     }
 
+                    // ★2026-11-26 用户要求：改成 iPhone 原生的多选项选择器（点开弹菜单），
+                    //   不再用「六个平铺行 + 已选择」这种纯页面展示。
                     SettingsGroup(title: "默认倍速") {
-                        ForEach(rateOptions, id: \.self) { rate in
-                            SettingRow(title: rateLabel(rate),
-                                       accessory: store.settings.preferredRate == rate ? .value("已选择") : .none) {
-                                store.settings.preferredRate = rate
-                                store.saveSettings()
-                            }
-                        }
+                        SettingRow(icon: "speedometer", title: "播放速度",
+                                   subtitle: "新开播放时使用的初始倍速",
+                                   accessory: .custom(AnyView(ratePicker)))
                     }
 
                     SettingsGroup(title: "画面与声音") {
@@ -465,7 +499,21 @@ struct PlaybackSettingsView: View {
     }
 
     private func rateLabel(_ rate: Float) -> String {
-        rate == 1.0 ? "1.0×（正常）" : String(format: "%.2g×", rate)
+        // ★格式必须用 %g（6 位有效数字）。原来写的是 %.2g，1.25 会被截成「1.2×」——
+        //   菜单里明明选的是 1.25 倍，显示却像 1.2 倍（2026-11-26 截图核对时发现）。
+        rate == 1.0 ? "1.0×（正常）" : String(format: "%g×", rate)
+    }
+
+    /// 行尾的菜单式 Picker：点一下从底部弹出选项，选完自动收起 —— iOS 设置页的标准形态。
+    private var ratePicker: some View {
+        Picker("播放速度", selection: $store.settings.preferredRate) {
+            ForEach(rateOptions, id: \.self) { rate in
+                Text(rateLabel(rate)).tag(rate)
+            }
+        }
+        .pickerStyle(.menu)
+        .labelsHidden()
+        .tint(AppTheme.secondary)
     }
 
     private func cycleBackward() {

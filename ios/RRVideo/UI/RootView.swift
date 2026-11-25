@@ -73,6 +73,8 @@ struct RootView: View {
             CategoryView(route: info)
         case .detail(let movie):
             DetailView(movie: movie)
+        case .seriesDetail(let route):
+            DetailView(movie: route.movie, seasons: route.seasons)
         case .search:
             SearchView()
         case .mine:
@@ -85,6 +87,8 @@ struct RootView: View {
             SettingsView()
         case .configs, .sourceManage:
             ConfigListView()
+        case .sources(let configID):
+            SourceManageView(configID: configID)
         case .appearance:
             AppearanceView()
         case .playbackSettings:

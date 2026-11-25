@@ -349,7 +349,7 @@ struct PlayerScreen: View {
     }
 
     private var rateTitle: String {
-        host.rate == 1.0 ? "倍速" : String(format: "%.2g×", host.rate)
+        host.rate == 1.0 ? "倍速" : String(format: "%g×", host.rate)
     }
 
     private var scrubBar: some View {
@@ -557,7 +557,7 @@ struct PlayerSettingsSheet: View {
                                     store.settings.preferredRate = rate
                                     store.saveSettings()
                                 } label: {
-                                    Text(rate == 1.0 ? "1×" : String(format: "%.2g×", rate))
+                                    Text(rate == 1.0 ? "1×" : String(format: "%g×", rate))
                                         .font(.system(size: AppTheme.fsLabel, weight: host.rate == rate ? .semibold : .regular))
                                         .foregroundStyle(host.rate == rate ? .white : AppTheme.secondary)
                                         .padding(.horizontal, 12)

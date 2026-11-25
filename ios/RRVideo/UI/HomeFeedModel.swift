@@ -7,6 +7,9 @@ final class HomeFeedModel: ObservableObject {
     @Published private(set) var classes: [TypeClass] = []
     @Published private(set) var filters: [FilterGroup] = []
     @Published private(set) var movies: [Movie] = []
+    /// 聚合模式下的**系列卡**（同一部剧的各季并成一张）。
+    /// 单源模式恒为空 —— 单源的每一季本来就是独立条目，合并会少掉入口。
+    @Published private(set) var seriesGroups: [SeriesGroup] = []
     @Published private(set) var heroMovies: [Movie] = []
     @Published private(set) var isLoading = false
     @Published private(set) var isLoadingMore = false
@@ -46,6 +49,7 @@ final class HomeFeedModel: ObservableObject {
         isLoading = true
         errorText = nil
         movies = []
+        seriesGroups = []
         heroMovies = []
         classes = []
         filters = []
@@ -91,6 +95,7 @@ final class HomeFeedModel: ObservableObject {
         isLoading = true
         errorText = nil
         movies = []
+        seriesGroups = []
         let result = await fetchPages(page: 1, fresh: false)
         guard token == generation else { return }
         apply(movies: result.movies, page: 1, pageCount: result.pageCount, append: false)
@@ -267,5 +272,17 @@ final class HomeFeedModel: ObservableObject {
         }
         page = newPage
         self.pageCount = max(1, pageCount)
+        rebuildSeries()
+    }
+
+    /// 聚合模式下重建系列卡。单源模式清空。
+    /// ★必须放在 apply 的末尾统一调用：`movies` 有 4 个赋值点（首屏/刷新/切类型/翻页），
+    ///   漏任何一处都会出现「切了类型还留着上个类型的系列卡」。
+    private func rebuildSeries() {
+        guard aggregate else {
+            seriesGroups = []
+            return
+        }
+        seriesGroups = SeriesMerge.merge(movies, currentSiteKey: nil)
     }
 }

@@ -230,6 +230,73 @@ final class AppStore: ObservableObject {
         persist()
     }
 
+    // MARK: - 单个片源（内置源也要能改、能删）
+
+    /// 改名称 / 接口地址 / 是否参与搜索。
+    /// `key` 一律不动：收藏、历史、续播点、Keychain 凭据全用它做关联，改 key 等于把旧数据全变成孤儿。
+    func updateSite(configID: UUID, siteKey: String, name: String, api: String, searchable: Bool) {
+        guard let ci = configs.firstIndex(where: { $0.id == configID }),
+              let si = configs[ci].sites.firstIndex(where: { $0.key == siteKey }) else { return }
+        let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedAPI = api.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmedName.isEmpty { configs[ci].sites[si].name = trimmedName }
+        // Emby 的 api 是登录后生成的服务器地址，手改必然失效，直接忽略。
+        if !configs[ci].sites[si].isEmby, !trimmedAPI.isEmpty {
+            configs[ci].sites[si].api = trimmedAPI
+        }
+        configs[ci].sites[si].searchable = searchable
+        persist()
+    }
+
+    func removeSite(configID: UUID, siteKey: String) {
+        guard let ci = configs.firstIndex(where: { $0.id == configID }),
+              configs[ci].sites.contains(where: { $0.key == siteKey }) else { return }
+        configs[ci].sites.removeAll { $0.key == siteKey }
+        KeychainStore.delete(key: KeychainStore.tokenKey(siteKey))
+        KeychainStore.delete(key: KeychainStore.passwordKey(siteKey))
+        if activeSiteKey == siteKey {
+            activeSiteKey = configs[ci].playableSites.first?.key ?? configs[ci].sites.first?.key
+        }
+        // ★即使删空了也**保留这个空配置**：一旦整体消失，下次启动 `bootstrapIfNeeded`
+        //   看到 configs 为空又会把内置源整套灌回来，用户会以为删除没生效。
+        persist()
+    }
+
+    /// 从随包的 BuiltinSources.json 重新灌一遍内置源（用户主动点「恢复内置源」时才调用）。
+    /// - Returns: 恢复出来的片源数量；0 表示包里没有内置源。
+    @discardableResult
+    func restoreBuiltinSources() -> Int {
+        for name in ["BuiltinSources", "sources.local"] {
+            guard let url = Bundle.main.url(forResource: name, withExtension: "json"),
+                  let text = try? String(contentsOf: url, encoding: .utf8),
+                  let parsed = try? ConfigParser.parse(text, configName: "内置片源", baseURL: "") else {
+                bootLog("restore: \(name).json missing or unparsable")
+                continue
+            }
+            let unique = deduplicateSites(parsed.sites)
+            guard !unique.isEmpty else { continue }
+            let marker = "builtin://\(name).json"
+            if let index = configs.firstIndex(where: { config in
+                config.sourceURL.lowercased().hasPrefix("builtin://")
+                    || (config.sourceURL.isEmpty && (config.name == "内置源" || config.name == "内置片源"))
+            }) {
+                configs[index].name = parsed.configName
+                configs[index].sourceURL = marker
+                configs[index].sites = unique
+                configs[index].parseRules = parsed.parseRules
+                if activeConfigID == configs[index].id {
+                    activeSiteKey = unique.first(where: \.isPlayableSource)?.key
+                }
+                persist()
+            } else {
+                addConfig(ConfigEntry(name: parsed.configName, kind: .tvbox, sourceURL: marker,
+                                      sites: unique, parseRules: parsed.parseRules))
+            }
+            return unique.count
+        }
+        return 0
+    }
+
     func deleteAllLocalData() {
         for config in configs {
             for site in config.sites {
@@ -416,26 +483,26 @@ final class AppStore: ObservableObject {
                 )
             }
             if let existingIndex {
+                // ★2026-11-26：配置已存在就**一律不覆盖 sites**。
+                //   用户可以在「片源列表」里改名、删源、换接口；启动时再按 bundle 重写一遍
+                //   会把这些修改全部冲掉（旧实现就是这样，表现为「删掉的内置源下次启动又回来了」）。
+                //   要重新同步内置源，走 `restoreBuiltinSources()`，那是一次明确的用户动作。
                 var entry = configs[existingIndex]
-                let wasLegacy = entry.name == "内置源" || !entry.sourceURL.lowercased().hasPrefix("builtin://")
-                let changed = entry.name != parsed.configName
-                    || entry.sourceURL != marker
-                    || entry.sites != unique
-                    || (entry.parseRules ?? []) != parsed.parseRules
-                if changed {
+                var touched = false
+                // 旧版本写的是「内置源」配置：只补标记与标准名，不动 sites。
+                if entry.name == "内置源" || !entry.sourceURL.lowercased().hasPrefix("builtin://") {
                     entry.name = parsed.configName
                     entry.sourceURL = marker
-                    entry.sites = unique
-                    entry.parseRules = parsed.parseRules
                     configs[existingIndex] = entry
-                    persist()
+                    touched = true
                 }
                 if activeConfigID == entry.id,
-                   wasLegacy || activeSiteKey == nil
-                    || !unique.contains(where: { $0.key == activeSiteKey && $0.isPlayableSource }) {
-                    activeSiteKey = unique.first(where: \.isPlayableSource)?.key
-                    if !changed { persist() }
+                   activeSiteKey == nil
+                    || !entry.sites.contains(where: { $0.key == activeSiteKey && $0.isPlayableSource }) {
+                    activeSiteKey = entry.playableSites.first?.key
+                    touched = true
                 }
+                if touched { persist() }
             } else if configs.isEmpty {
                 addConfig(ConfigEntry(name: parsed.configName, kind: .tvbox, sourceURL: marker,
                                       sites: unique, parseRules: parsed.parseRules))

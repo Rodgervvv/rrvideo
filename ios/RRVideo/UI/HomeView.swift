@@ -120,8 +120,12 @@ struct HomeView: View {
     }
 
     private func heroSection(width: CGFloat, topInset: CGFloat) -> some View {
-        // 全屏高约 62%，与参考图一致；上限 560 防止大屏上被拉成一张糊图。
-        let height = min(560, max(380, width * 1.32))
+        // ★2026-11-26 收紧（用户反馈「海报墙距离媒体类型空出一大段」）：
+        //   旧值 1.32 倍、上限 560，在 430pt 宽的机器上 Hero 就吃掉 560pt，
+        //   再加下方 130pt 过渡带 → 「媒体类型」被顶到屏幕 76% 处，首屏看不到任何海报。
+        //   现在按 1.12 倍（430 → 482）算，上限 500，仍占屏一半以上，但把首屏内容让出来了。
+        //   不要再往上调：调大一点就会回到「首屏只有一张大图」的老问题。
+        let height = min(500, max(350, width * 1.12))
         // 顶部蒙层要跟主题走：深色主题压黑，浅色主题压白 —— 否则浅色主题下深色状态栏压在暗图上根本看不清。
         let topTint: Color = colorScheme == .dark ? .black : .white
         let topAlpha: Double = colorScheme == .dark ? 0.50 : 0.74
@@ -217,6 +221,8 @@ struct HomeView: View {
                 .lineLimit(2)
                 .minimumScaleFactor(0.78)
                 .shadow(color: .black.opacity(0.45), radius: 12, y: 2)
+                // 供 UI 测试核对「横滑真的换了一部片」（见 HomeFlowUITests.testHeroSwipe）
+                .accessibilityIdentifier("hero-title")
 
             if !heroMetaItems(movie).isEmpty || heroRating > 0 {
                 HStack(spacing: 6) {
@@ -255,10 +261,11 @@ struct HomeView: View {
         .padding(.bottom, 22)
         .frame(maxWidth: .infinity)
         .frame(height: height, alignment: .bottom)
-        .contentShape(Rectangle())
-        .onTapGesture {
-            if let movie = heroMovie { router.push(.detail(movie)) }
-        }
+        // ★这一层必须**不参与命中测试**（2026-11-26 用户反馈「整个海报墙无法滑动」）。
+        //   它虽然只是底部一段文字，但 `.frame(height: height)` + `contentShape` 会把整块 Hero
+        //   都变成可点击区域，压在 TabView 上面 → 横滑手势被这层截走，轮播再也划不动。
+        //   点击进详情由 `heroPage` 自己的 onTapGesture 负责，这里不需要再挂一次。
+        .allowsHitTesting(false)
     }
 
     private func doubanBadge(_ rating: Double) -> some View {
@@ -577,7 +584,10 @@ struct HomeView: View {
             .init(color: .black.opacity(0.012), location: 0.95),
             .init(color: .black.opacity(0), location: 1)
         ], startPoint: .top, endPoint: .bottom)
-        .frame(height: 130)
+        // 过渡带是**纯占位**：里面没有内容，太长就等于在首屏挖一个黑洞。
+        // 88pt 足够把纯黑化到背景色（最后一档 0.012 已经是视觉上的 0），
+        // 别再为了「渐变看起来更长」把这里调大 —— 要更长就改 Hero 内部那段的起点。
+        .frame(height: 88)
         .padding(.top, -1)
         .allowsHitTesting(false)
     }
@@ -724,16 +734,34 @@ struct HomeView: View {
                 .padding(.horizontal, 16)
 
                 LazyVGrid(columns: gridColumns, spacing: 16) {
-                    ForEach(model.movies) { movie in
-                        PosterCard(movie: movie,
-                                   showSource: model.aggregate,
-                                   sourceName: store.site(for: movie.siteKey)?.name,
-                                   width: 112) {
-                            router.push(.detail(movie))
+                    if model.aggregate {
+                        // 聚合模式：同一部剧的各季并成一张系列卡（共N季 / N个源 角标）。
+                        // 单源模式仍走 PosterCard —— 单源每一季本来就是独立条目，合并会少掉入口。
+                        ForEach(model.seriesGroups) { group in
+                            SeriesCard(group: group, width: 112, altPics: altPics(of: group)) {
+                                // 带各季进详情：合并后一张卡只带一个条目，若不带 seasons
+                                // 第 2 季反而不可达（比合并前更难用）。
+                                router.push(.seriesDetail(SeriesRoute(movie: group.pick,
+                                                                      seasons: seasonRefs(of: group))))
+                            }
+                            .onAppear {
+                                if group.id == model.seriesGroups.last?.id {
+                                    Task { await model.loadMore() }
+                                }
+                            }
                         }
-                        .onAppear {
-                            if movie.id == model.movies.last?.id {
-                                Task { await model.loadMore() }
+                    } else {
+                        ForEach(model.movies) { movie in
+                            PosterCard(movie: movie,
+                                       showSource: model.aggregate,
+                                       sourceName: store.site(for: movie.siteKey)?.name,
+                                       width: 112) {
+                                router.push(.detail(movie))
+                            }
+                            .onAppear {
+                                if movie.id == model.movies.last?.id {
+                                    Task { await model.loadMore() }
+                                }
                             }
                         }
                     }
@@ -774,6 +802,31 @@ struct HomeView: View {
 
     private var gridColumns: [GridItem] {
         [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)]
+    }
+
+    /// 把系列卡的各季转成 `SeasonRef`：每季取代表条目（优先当前片源）。
+    /// 与鸿蒙 `NewHomeView.seasonRefsOf` 等价。
+    private func seasonRefs(of group: SeriesGroup) -> [SeasonRef] {
+        let current = site?.key
+        return group.seasons.map { season in
+            let pick = season.movies.first { $0.siteKey == current } ?? season.movies[0]
+            return SeasonRef(season: season.season,
+                             movie: pick,
+                             label: season.label(total: group.seasonCount))
+        }
+    }
+
+    /// 系列卡的备选海报：同一部剧在其它源的海报地址（最多 3 个）。
+    /// 某个源图床不可达时（实测有站会「连接被重置」），换另一个源的图，避免整张卡空着。
+    private func altPics(of group: SeriesGroup) -> [String] {
+        var out: [String] = []
+        for season in group.seasons {
+            for movie in season.movies where out.count < 3 {
+                let pic = movie.pic
+                if !pic.isEmpty, pic != group.pic, !out.contains(pic) { out.append(pic) }
+            }
+        }
+        return out
     }
 
     // MARK: 定时轮播

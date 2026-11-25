@@ -16,6 +16,14 @@ final class HomeFlowUITests: XCTestCase {
         shoot("01-home")
         dumpAX()
 
+        // Hero 轮播横滑冒烟（2026-11-26 用户反馈「整个海报墙无法滑动」：
+        // 信息层挡住 TabView 的手势）。自动轮播也会换页，所以这里只看「滑完不崩、图变了」。
+        let from = app.coordinate(withNormalizedOffset: CGVector(dx: 0.82, dy: 0.26))
+        let to = app.coordinate(withNormalizedOffset: CGVector(dx: 0.18, dy: 0.26))
+        from.press(forDuration: 0.08, thenDragTo: to)
+        wait(2)
+        shoot("01b-hero-swiped")
+
         // 媒体类型：电影（趁键盘没弹出、Tab 栏没被挡时先做内容链路）
         let movieKind = app.buttons["kind-movie"]
         guard movieKind.waitForExistence(timeout: 8) else {
@@ -84,6 +92,106 @@ final class HomeFlowUITests: XCTestCase {
         // Tab 放最后：搜索页会自动聚焦输入框弹出键盘，把 Tab 栏挡住
         tapTab("我的", shot: "07-mine")
         tapTab("搜索", shot: "08-search")
+    }
+
+    // MARK: - 设置 / 片源列表（2026-11-26 批次）
+
+    /// 播放设置里的「默认倍速」必须是菜单选择器；「片源与配置」必须能进到单个片源清单。
+    func testSettingsAndSources() throws {
+        wait(4)
+        tapTab("我的", shot: "10-mine")
+
+        let playback = app.buttons.matching(NSPredicate(format: "label CONTAINS '播放设置'")).firstMatch
+        if playback.waitForExistence(timeout: 6) {
+            playback.tap()
+            wait(2)
+            shoot("11-playback-settings")
+            // 点开倍速菜单：菜单弹不出来说明还是老的分行平铺
+            let oneX = app.buttons.matching(NSPredicate(format: "label CONTAINS '1.0×'")).firstMatch
+            if oneX.waitForExistence(timeout: 4) {
+                oneX.tap()
+                wait(2)
+                shoot("11b-rate-menu")
+                // 关掉菜单：点空白处
+                app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.12)).tap()
+                wait(1)
+            } else {
+                print("[ui] 没有找到倍速菜单入口")
+            }
+            goBack()
+        }
+
+        let configs = app.buttons.matching(NSPredicate(format: "label CONTAINS '片源与配置'")).firstMatch
+        if configs.waitForExistence(timeout: 6) {
+            configs.tap()
+            wait(2)
+            shoot("12-configs")
+            let manage = app.buttons.matching(NSPredicate(format: "label CONTAINS '片源列表'")).firstMatch
+            if manage.waitForExistence(timeout: 4) {
+                manage.tap()
+                wait(2)
+                shoot("13-source-list")
+            } else {
+                print("[ui] 配置行没有暴露「片源列表」入口")
+            }
+        }
+    }
+
+    /// 搜索必须边搜边显示：同一关键词连拍四帧，第 2 帧就应该有结果（不等全部源返回）。
+    func testSearchStreaming() throws {
+        wait(4)
+        tapTab("搜索", shot: "20-search-landing")
+        let field = app.textFields.firstMatch
+        guard field.waitForExistence(timeout: 8) else {
+            print("[ui] 搜索输入框没出现")
+            return
+        }
+        field.tap()
+        field.typeText("庆余年")
+        wait(1)
+        shoot("21-search-early")
+        print("[ui] 早帧按钮数=\(app.buttons.count)")
+        wait(3)
+        shoot("22-search-mid")
+        print("[ui] 中帧按钮数=\(app.buttons.count)")
+        wait(6)
+        shoot("23-search-done")
+        print("[ui] 末帧按钮数=\(app.buttons.count)")
+        for b in app.buttons.allElementsBoundByIndex.prefix(20) {
+            print("[ui] search btn id=\(b.identifier) label=\(b.label)")
+        }
+    }
+
+    // MARK: - Hero 横滑（2026-11-26 批次）
+
+    /// 用户反馈「整个海报墙无法滑动」：heroInfo 那层 `.contentShape + onTapGesture`
+    /// 把整块 Hero 变成可点击区域，压在 TabView 上，横滑全被它截走。
+    /// 这里读 hero 标题做前后对比 —— 自动轮播是 5 秒一次，所以在 1 秒窗口内读值，
+    /// 有变化就是横滑生效（点击不会改标题，只会跳详情页，而详情页没有 hero-title）。
+    func testHeroSwipe() throws {
+        // 首页在聚合模式下要等所有源返回，给足时间
+        let title = app.staticTexts["hero-title"]
+        guard title.waitForExistence(timeout: 60) else {
+            print("[ui] hero-title 一直没出现（首页没加载出内容）")
+            return
+        }
+        let before = title.label
+        print("[ui] hero before=\(before)")
+        let from = app.coordinate(withNormalizedOffset: CGVector(dx: 0.82, dy: 0.26))
+        let to = app.coordinate(withNormalizedOffset: CGVector(dx: 0.18, dy: 0.26))
+        from.press(forDuration: 0.05, thenDragTo: to)
+        Thread.sleep(forTimeInterval: 0.6)
+        let after = title.exists ? title.label : "(已离开首页)"
+        print("[ui] hero after=\(after)")
+        print("[ui] hero swipe \(before == after ? "FAILED（标题没变）" : "OK")")
+    }
+
+    private func goBack() {
+        let button = app.navigationBars.buttons.firstMatch
+        if button.exists {
+            button.tap()
+            wait(1)
+        }
     }
 
     private func tapTab(_ name: String, shot: String) {

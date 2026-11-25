@@ -76,7 +76,10 @@ struct ConfigListView: View {
     }
 
     private var configSection: some View {
-        SettingsGroup(title: "已添加（\(store.configs.count)）") {
+        // footer 明确告诉人「右侧箭头能进单个片源」——
+        // 内置源要能改名/删除这件事，不给提示基本发现不了（用户 2026-11-26 提的正是这个）。
+        SettingsGroup(title: "已添加（\(store.configs.count)）",
+                      footer: "点右侧箭头查看该配置下的每个片源：可改名、改接口、关闭搜索、删除，内置源也一样。") {
             ForEach(Array(store.configs.enumerated()), id: \.element.id) { index, config in
                 configRow(config)
                 if index < store.configs.count - 1 { RowDivider() }
@@ -86,39 +89,60 @@ struct ConfigListView: View {
 
     private func configRow(_ config: ConfigEntry) -> some View {
         let active = config.id == store.activeConfigID
-        return Button {
-            store.selectConfig(config)
-            dialogs.showToast("已切换到 \(config.name)", icon: "checkmark.circle")
-        } label: {
-            HStack(spacing: 12) {
-                Image(systemName: icon(for: config))
-                    .font(.system(size: 16, weight: .medium))
-                    .foregroundStyle(active ? AppTheme.accent : AppTheme.secondary)
-                    .frame(width: 34, height: 34)
-                    .background(Circle().fill(active ? AppTheme.accentSoft : AppTheme.surfaceRaised))
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(config.name)
-                        .font(.system(size: AppTheme.fsSubtitle, weight: .medium))
-                        .foregroundStyle(AppTheme.text)
-                        .lineLimit(1)
-                    Text(subtitle(for: config))
-                        .font(.system(size: AppTheme.fsCaption))
-                        .foregroundStyle(AppTheme.tertiary)
-                        .lineLimit(1)
+        return HStack(spacing: 8) {
+            // 点主体 = 切换到这个配置；点右侧箭头 = 进片源清单（改名/删源/恢复内置源）。
+            // 两件事都要常用，所以拆成并排两个按钮，而不是让其中一个藏进长按菜单。
+            Button {
+                store.selectConfig(config)
+                dialogs.showToast("已切换到 \(config.name)", icon: "checkmark.circle")
+            } label: {
+                HStack(spacing: 12) {
+                    Image(systemName: icon(for: config))
+                        .font(.system(size: 16, weight: .medium))
+                        .foregroundStyle(active ? AppTheme.accent : AppTheme.secondary)
+                        .frame(width: 34, height: 34)
+                        .background(Circle().fill(active ? AppTheme.accentSoft : AppTheme.surfaceRaised))
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(config.name)
+                            .font(.system(size: AppTheme.fsSubtitle, weight: .medium))
+                            .foregroundStyle(AppTheme.text)
+                            .lineLimit(1)
+                        Text(subtitle(for: config))
+                            .font(.system(size: AppTheme.fsCaption))
+                            .foregroundStyle(AppTheme.tertiary)
+                            .lineLimit(1)
+                    }
+                    Spacer(minLength: 4)
+                    if active {
+                        Image(systemName: "checkmark.circle.fill")
+                            .font(.system(size: 18))
+                            .foregroundStyle(AppTheme.accent)
+                    }
                 }
-                Spacer(minLength: 8)
-                if active {
-                    Image(systemName: "checkmark.circle.fill")
-                        .font(.system(size: 18))
-                        .foregroundStyle(AppTheme.accent)
-                }
+                .contentShape(Rectangle())
             }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 12)
-            .contentShape(Rectangle())
+            .buttonStyle(.plain)
+
+            Button {
+                router.push(.sources(config.id))
+            } label: {
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(AppTheme.tertiary)
+                    .frame(width: 30, height: 40)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("查看 \(config.name) 的片源列表")
         }
-        .buttonStyle(.plain)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 12)
         .contextMenu {
+            Button {
+                router.push(.sources(config.id))
+            } label: {
+                Label("查看片源列表", systemImage: "list.bullet")
+            }
             Button(role: .destructive) {
                 dialogs.confirm(title: "删除配置",
                                 message: "将删除「\(config.name)」及其 \(config.sites.count) 个片源，收藏与历史不受影响。",

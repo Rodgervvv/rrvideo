@@ -86,8 +86,14 @@ final class SearchModel: ObservableObject {
     }
 
     private func fetch(keyword: String, sites: [Site], pageToLoad: Int, append: Bool) async {
-        var merged = append ? siteResults : [:]
-        var errors: [String: String] = [:]
+        // ★流式上屏（用户 2026-11-26：「搜多少动态显示多少」）：
+        //   旧实现把所有片源的返回都攒进局部 `merged`，等 withTaskGroup 全部结束才一次性赋值 ——
+        //   18 个源里有 1 个慢，整页就得干等它。现在每拿到一个源就直接写 `siteResults[key]`，
+        //   @Published 会把增量推给 UI。千万别改回「先攒后赋值」。
+        if !append {
+            siteResults = [:]
+            siteErrors = [:]
+        }
         var maxPage = append ? pageCount : 1
 
         await withTaskGroup(of: (String, Result<VideoPage, Error>).self) { group in
@@ -106,25 +112,23 @@ final class SearchModel: ObservableObject {
                 case .success(let pageResult):
                     let incoming = pageResult.list.filter { !$0.name.isEmpty }
                     if append {
-                        var existing = merged[key] ?? []
+                        var existing = siteResults[key] ?? []
                         let ids = Set(existing.map(\.id))
                         existing.append(contentsOf: incoming.filter { !ids.contains($0.id) })
-                        merged[key] = existing
+                        siteResults[key] = existing
                     } else {
-                        merged[key] = incoming
+                        siteResults[key] = incoming
                     }
                     if pageResult.pageCount > maxPage { maxPage = pageResult.pageCount }
                 case .failure(let error):
-                    errors[key] = error.localizedDescription
+                    siteErrors[key] = error.localizedDescription
                 }
             }
         }
 
-        siteResults = merged
-        siteErrors = errors
         page = pageToLoad
         pageCount = max(1, maxPage)
-        if !append { cache[keyword] = merged }
+        if !append { cache[keyword] = siteResults }
     }
 
     private func refreshInBackground(keyword: String, sites: [Site], token: Int) async {
@@ -192,14 +196,14 @@ struct SearchView: View {
     }
 
     var body: some View {
-        VStack(spacing: 0) {
-            searchBar
-            resultsHeader
-            content
+        Group {
+            if isRoot {
+                // ★一级 tab 的搜索页没有「上一页」：不挂左滑返回，否则边缘一划就误触发反馈。
+                page
+            } else {
+                page.edgeSwipeBack(haptic: store.settings.swipeBackHaptic) { dismiss() }
+            }
         }
-        .background(AppTheme.background.ignoresSafeArea())
-        .toolbar(.hidden, for: .navigationBar)
-        .edgeSwipeBack { dismiss() }
         .task(id: query) {
             let keyword = query.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !keyword.isEmpty else {
@@ -213,6 +217,16 @@ struct SearchView: View {
         .onAppear {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { focused = true }
         }
+    }
+
+    private var page: some View {
+        VStack(spacing: 0) {
+            searchBar
+            resultsHeader
+            content
+        }
+        .background(AppTheme.background.ignoresSafeArea())
+        .toolbar(.hidden, for: .navigationBar)
     }
 
     private var searchBar: some View {
@@ -265,50 +279,54 @@ struct SearchView: View {
     @ViewBuilder
     private var resultsHeader: some View {
         if model.didSearch {
-            HStack(spacing: 10) {
+            HStack(spacing: 8) {
                 if model.isSearching {
                     ProgressView().controlSize(.small).tint(AppTheme.tertiary)
-                    Text("正在搜索 \(store.searchableSites.count) 个片源…")
-                        .font(.system(size: AppTheme.fsLabel))
-                        .foregroundStyle(AppTheme.tertiary)
-                } else {
-                    Text("\(model.totalCount) 个结果 · \(model.groups(sort: sort).count) 部影片")
-                        .font(.system(size: AppTheme.fsLabel))
-                        .foregroundStyle(AppTheme.tertiary)
                 }
-                Spacer()
-                Menu {
-                    Picker("排序", selection: $sort) {
-                        ForEach(SearchSort.allCases, id: \.self) { item in
-                            Text(item.rawValue).tag(item)
-                        }
-                    }
-                    Picker("展示", selection: $mode) {
-                        ForEach(Mode.allCases, id: \.self) { item in
-                            Text(item.rawValue).tag(item)
-                        }
-                    }
-                } label: {
-                    HStack(spacing: 4) {
-                        Text(sort.rawValue)
-                        Image(systemName: "arrow.up.arrow.down")
-                    }
-                    .font(.system(size: AppTheme.fsLabel, weight: .medium))
-                    .foregroundStyle(AppTheme.secondary)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 5)
-                    .background(Capsule().fill(AppTheme.surfaceRaised))
-                }
-            }
-            .padding(.horizontal, 16)
-            .padding(.bottom, 8)
+                // 搜索中也要显示已经回来的条数 —— 否则「边搜边显示」看起来像没生效。
+                Text(model.isSearching
+                     ? "\(model.totalCount) 个结果 · 搜索中…"
+                     : "\(model.totalCount) 个结果 · \(model.groups(sort: sort).count) 部影片")
+                    .font(.system(size: AppTheme.fsLabel))
+                    .foregroundStyle(AppTheme.tertiary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.85)
 
-            Picker("", selection: $mode) {
-                ForEach(Mode.allCases, id: \.self) { item in Text(item.rawValue).tag(item) }
+                Spacer(minLength: 4)
+
+                // ★「按片/按源」与「排序」并排、同款胶囊菜单（用户 2026-11-26 要求）。
+                //   原来它是一条独立的 segmented 控件，占一整行，还把结果区往下推。
+                chipMenu(title: mode.rawValue, icon: "rectangle.split.2x1") {
+                    Picker("展示", selection: $mode) {
+                        ForEach(Mode.allCases, id: \.self) { item in Text(item.rawValue).tag(item) }
+                    }
+                }
+                chipMenu(title: sort.rawValue, icon: "arrow.up.arrow.down") {
+                    Picker("排序", selection: $sort) {
+                        ForEach(SearchSort.allCases, id: \.self) { item in Text(item.rawValue).tag(item) }
+                    }
+                }
             }
-            .pickerStyle(.segmented)
             .padding(.horizontal, 16)
             .padding(.bottom, 10)
+        }
+    }
+
+    /// 结果区右上角的筛选胶囊：点开是系统菜单，展开后是带勾选的选项列表。
+    private func chipMenu<Content: View>(title: String, icon: String,
+                                         @ViewBuilder items: () -> Content) -> some View {
+        Menu {
+            items()
+        } label: {
+            HStack(spacing: 4) {
+                Text(title)
+                Image(systemName: icon)
+            }
+            .font(.system(size: AppTheme.fsLabel, weight: .medium))
+            .foregroundStyle(AppTheme.secondary)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 5)
+            .background(Capsule().fill(AppTheme.surfaceRaised))
         }
     }
 

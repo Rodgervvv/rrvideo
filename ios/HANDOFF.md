@@ -348,17 +348,26 @@ XcodeGen 里 `type: folder`。若被当成普通文件组，`js/lib/*.js` 会被
 |---|---|---|
 | v1 | 单段压到 96.5% 再跳到 `background` | 过渡全挤在最后 3%（约 17pt），浅色主题下是一道**硬边** |
 | v2 | 84pt 黑→background 色带 | 末尾 12pt 仍有台阶（alpha 在 0.55→0.88→1 之间跳） |
-| **v3（定稿）** | Hero 内部压到**纯黑**；出图后接一段 **130pt「纯黑单调递减到 alpha 0」**的过渡带 | ✅ |
+| v3 | Hero 内部压到**纯黑**；出图后接一段 **130pt「纯黑单调递减到 alpha 0」**的过渡带 | 渐变本身对了，但首屏被吃掉太多 |
+| **v4（定稿，2026-11-26）** | Hero 高 `min(500, max(350, width*1.12))`；过渡带 **88pt** | ✅ 见下 |
 
-三条不能改的细节：
+v4 的由来：用户 2026-11-26 反馈「上方的海报墙距离下方的媒体类型空出了一大段」。
+实测 430pt 宽的机器上 v3 是 `560(hero) + 130(带) = 690pt`，「媒体类型」被顶到屏幕 76% 处，
+首屏一张海报都看不到。v4 是 `482 + 88 = 570pt`（约 61%），网格能露出一排。
+**别再往上调**：hero 恢复到 1.32 倍就会回到「首屏只有一张大图」。
+
+四条不能改的细节：
 - **过渡带必须是纯黑 + 单调递减**，不能写成「黑 → background 色」：后者的 alpha 跳变一定留硬边，
   而纯黑 alpha 一路衰减到 0 落到页面上就是背景色本身，任何高度都连续。
 - **过渡带首点的 alpha 必须是 1.0（`.black`），不能写 0.98**：Hero 内部最后一点是 alpha 1 的黑，
   0.98 叠在浅色背景上算出来是 RGB≈5、Hero 底部是 RGB 0，大块平面上 5 级差肉眼就是一条缝
   （已用截图逐行采样验证：1575→1593 行出现 +7 的跳变，改后全程 Δ≤3）。
-- **过渡带高度写死 130pt，不写百分比**：Hero 高度随屏宽变，百分比会让它在大屏上被拉长、小屏上挤成线。
+- **过渡带高度写死点数，不写百分比**：Hero 高度随屏宽变，百分比会让它在大屏上被拉长、小屏上挤成线。
 - **DOM 顺序必须是 `heroSection → heroFadeBand → continueWatching → mediaTypeSection`**：
   过渡带是纯黑落地，放到「继续观看」之后会把卡片压黑一块（改前就是这样）。
+- ★**`heroInfo` 这一层必须 `.allowsHitTesting(false)`**（2026-11-26）：它虽然只是底部一段文字，
+  但 `.frame(height: height)` + `contentShape(Rectangle())` 会把**整块 Hero 变成可点击区域**压在
+  TabView 上，横滑手势全被它截走 —— 表现就是「轮播怎么也划不动」。点击进详情由 `heroPage` 自己负责。
 
 ### 5.14 海报 `PosterImage`（从 `Theme.swift` 拆出，坑最多）
 
@@ -409,7 +418,11 @@ XcodeGen 里 `type: folder`。若被当成普通文件组，`js/lib/*.js` 会被
 - **烂番茄**：搜索页收集 ≤12 条 `/(m|tv)/xxx` 链接，类型匹配排前，逐个页面年份护栏，
   最多试 3 页。年份字段有两种：`"dateCreated":"2026-02-06"`（后面紧跟 `-`，正则**不能**写成
   `([0-9]{4})"`，那样永远匹配不到、护栏形同虚设）与 `"releaseYear":"2010"`。
-- **Trakt 需要 client_id，iOS 侧暂无设置项 → 不请求、不显示**（字段保留，加设置项后即可开启）。
+- **Trakt 是唯一需要凭据的渠道**：`GET https://api.trakt.tv/{movies|shows}/{tt…}/ratings`，
+  头要 `trakt-api-key: <client_id>` + `trakt-api-version: 2`。**没填 client_id 就根本不发请求**
+  （不是发了拿 401）——凭据在设置页「评分来源 → Trakt Client ID」填，存进 `AppSettings.traktClientId`。
+  ★缓存键里**不含 client_id**（它是可后填的选填项）：所以命中缓存时若发现「有凭据 + 有 tt ID +
+  缓存里 trakt 为空」，会单独补一枪 Trakt 再返回，否则后填凭据的瞬间永远看不到分。
 - **TTL 三层**：全渠道 7 天 / 部分 6 小时 / **全空 30 分钟**。全空存 6 小时 = 「被限流一次 → 这部片一整天没分」。
 - `inout` **不能**跨 `async let` 并发写：三条渠道一律「返回 Optional + 统一回填」。
 
@@ -423,6 +436,48 @@ XcodeGen 里 `type: folder`。若被当成普通文件组，`js/lib/*.js` 会被
   豆瓣 `l_ratio` 有概率 403/404，拼出 URL 不等于能看。
 - **先落盘再换 URL**：换上去是命中的本地文件，解码快、不闪网络等待。
 - 首屏大图 `promoteHero` 一个影片只跑一轮，全链失败就清标记（下次进首页还能再试）。
+
+### 5.18 左滑返回只在二级页挂；震动是设置项
+
+- `EdgeSwipeBack` 是一个贴在左边缘 26pt 的 `Color.clear + DragGesture`（原生导航栏被 `.toolbar(.hidden)` 藏了，
+  系统手势一并失效，所以要自己补）。
+- **一级 tab 的根页不能挂**：没有上一页，`dismiss()` 是空操作，但震动照发 —— 边缘一划就白震一下。
+  `SearchView` 因此按 `isRoot` 分支挂载；`HomeView` / `MineView` 从来就不挂。
+- **震动可关**：`AppSettings.swipeBackHaptic`（默认 `true`），设置页「播放设置 → 进度与手势 → 左滑返回震动」。
+  修饰器签名 `edgeSwipeBack(haptic:_:)`，调用点从 `store.settings` 取，别在修饰器里读 UserDefaults
+  （设置是快照 JSON 的一部分，不走 `@AppStorage`）。
+
+### 5.19 设置项形态：多选项一律用菜单 Picker
+
+- 「默认倍速」2026-11-26 改成**单行** `SettingRow` + `Picker(.menu)`，不再是六行平铺 + "已选择"。
+  用户原话："采用 iPhone 的多选项选择器来选择，不要采用这种纯页面展示的形式。"
+- `SettingRow.Accessory` 为此加了 `.custom(AnyView)`；SettingRow 有几十处调用，**不要改成泛型参数**。
+- ★倍速文案用 `%g`，**不是 `%.2g`**：`%.2g` 只保留 2 位有效数字，1.25 会被显示成「1.2×」。
+  三处（设置页、播放器标题、播放器倍速条）都已改，新增显示点别再用 `%.2g`。
+
+### 5.20 搜索：两个胶囊并排 + 结果流式上屏
+
+- 「按片 / 按源」不再是独立的一整行 segmented，而是与「默认排序」并排的**同款胶囊菜单**
+  （`chipMenu(title:icon:items:)` → `Menu { Picker }`），右侧一行放两个。
+- ★`SearchModel.fetch` 必须**每拿到一个源就写 `siteResults[key]`**。旧实现先攒进局部 `merged`、
+  等 `withTaskGroup` 全结束才赋值 —— 18 个源里有一个慢，整页就得等它。
+  头部在 `isSearching` 时显示「N 个结果 · 搜索中…」，让增量可见。
+- 结果按 `TitleMeta.normalized` 聚合成「部」，`siteCount > 1` 显示「N 个片源」。
+
+### 5.21 片源列表：内置源可改名 / 可删 / 可恢复
+
+- 入口：`片源与配置` 每行右侧的 `chevron` → `Route.sources(configID)` → `SourceManageView`。
+  行主体仍是「切换配置」，箭头才是「管理单个片源」——两件事都常用，不做成互斥。
+- `AppStore` 新增：
+  - `updateSite(configID:siteKey:name:api:searchable:)` —— **`key` 一律不动**：收藏、历史、续播点、
+    Keychain 凭据全按 key 关联，改 key 等于把这些数据全变孤儿。
+  - `removeSite(configID:siteKey:)` —— 同时清 Keychain；当前源被删就顺位选下一个。
+  - `restoreBuiltinSources()` —— 只有用户点「恢复内置源」才调用。
+- ★★`bootstrapIfNeeded()` **不再覆盖已存在配置的 `sites`**（旧实现每次启动按 bundle 重写，
+  用户删掉的源下次启动又回来）。现在只给旧版本配置补 `builtin://` 标记，`sites` 一律不动。
+- ★删空一个配置时**保留空配置**：一旦 `configs` 变空，下次启动又会把内置源整套灌回来，
+  用户会以为删除没生效。
+- Emby 源的 `api` 是登录结果生成的，**不提供编辑**（改了必然失效）；只允许改名与「参与搜索」。
 
 ---
 
@@ -529,8 +584,8 @@ globalThis.__lastResult = out;
 | 项 | 现状 | 落点 |
 |---|---|---|
 | 拼音搜索 | 未做 | `SearchView` 的匹配函数（原工程在 `common/` 有拼音表） |
-| 多季合并 | 部分（按片名归一去重，但同剧不同季未合并展示） | `HomeFeedModel.dedupeByTitle` + `TitleMeta` |
-| Trakt 评分 | **接口已实现但默认关闭**（缺 `client_id` 设置项，鸿蒙版在 `Settings.ets` 里有一栏选填输入） | 加一个设置项 + `AppSettings` 字段，`RatingsApi` 里接上即可 |
+| 多季合并 | **已做**（2026-11-26）：`Core/TitleKey` 归一 + `Core/SeriesMerge` 聚合，首页出「共N季」系列卡；点进详情带各季，可切季。回归脚本 `scripts/series-probe/run.sh` | 同一部剧在不同源命名差异过大（如「庆余年 第二季」vs「庆余年2」）仍可能分家，靠 `TitleKey` 的季标记表兜 |
+| Trakt 评分 | **已接完**（2026-11-25）：设置页「评分来源 → Trakt Client ID」填入即生效，留空则该 chip 不显示 | 若要改成 OAuth 登录式（而非手填 client_id），再动 `RatingsApi.fetchTrakt` |
 | 无障碍走查 | 未做 | 全站 `accessibilityLabel`；重点 Hero、播放器控件、海报网格 |
 | 外挂字幕 | 未做（系统内核不支持，VLC 路径支持轨选择） | 若要做，走 VLC 侧 + 字幕文件下载 |
 | 弹幕 | 未做（原工程也没有） | —— |
@@ -575,7 +630,7 @@ globalThis.__lastResult = out;
 | `scripts/jse-probe/run.sh` | host.js / 原语 / 定时器泵 / 异步 `__lastResult` / 动态模块 / 异步错误 / 死循环中断 | 改 `rr_qjs.c` 或 `host.js` 后 |
 | `scripts/spider-config-probe/run.sh` | type3 `spider` 基准 / 驱动与 `ext` 路径 / XBPQ 标记 / `parses` / 旧配置兼容 | 改配置解析或模型后 |
 | `scripts/jsspider-probe/run.sh` | 真实 `JSSpider` + 本地 HTTP 驱动：五个入口 / `ext` 对象 / 相对模块 / 请求头 / 播放结果 | 改 `JSSpider.swift`、`JSEngine` 或模块加载后 |
-| `scripts/ratings-probe/run.sh` | 片名清洗 / 类型护栏 / 烂番茄正则（含"年份字段后跟 `-`"这条）/ IMDb JSONP 剥壳 / 评分 TTL 三档 / TVmaze 打分。加 `--live` 额外打真实 IMDb+烂番茄，跑三个样本：`Madden`（英文名）/ `奥德赛2026`（中文名+年份护栏）/ `马登`（**必须全空** fail-open） | 改 `RatingsApi.swift` / `TvmazeApi.swift` / `TitleMeta.swift` / `MetaService.swift` 后 |
+| `scripts/ratings-probe/run.sh` | 片名清洗 / 类型护栏 / 烂番茄正则（含"年份字段后跟 `-`"这条）/ IMDb JSONP 剥壳 / 评分 TTL 三档 / Trakt 空凭据不发请求 / TVmaze 打分。加 `--live` 额外打真实 IMDb+烂番茄，跑三个样本：`Madden`（英文名）/ `奥德赛2026`（中文名+年份护栏）/ `马登`（**必须全空** fail-open） | 改 `RatingsApi.swift` / `TvmazeApi.swift` / `TitleMeta.swift` / `MetaService.swift` 后 |
 
 五个都是 **macOS 本地编译源码直跑**，不需要模拟器。加断言比加 UI 测试划算得多。
 

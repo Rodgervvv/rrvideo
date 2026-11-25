@@ -105,7 +105,9 @@ final class DetailModel: ObservableObject {
         }
 
         // 多平台评分放在最后：豆瓣/简介已经上屏，IMDb/烂番茄慢慢补，慢也不挡内容。
-        let resolved = await RatingsApi.lookup(movie, douban: bundle.douban)
+        // Trakt 是可选凭据：设置页没填 client_id 就传空串，链路直接不请求、不显示该 chip。
+        let resolved = await RatingsApi.lookup(movie, douban: bundle.douban,
+                                               traktClientId: store.settings.traktClientId)
         guard token == loadToken else { return }
         ratings = resolved
     }
@@ -158,6 +160,9 @@ final class DetailModel: ObservableObject {
 
 struct DetailView: View {
     var movie: Movie
+    /// 同系列其它季（从首页系列卡进来时才有；普通入口为空）
+    var seasons: [SeasonRef]
+
     @EnvironmentObject private var store: AppStore
     @EnvironmentObject private var router: AppRouter
     @EnvironmentObject private var playback: PlaybackHost
@@ -170,8 +175,9 @@ struct DetailView: View {
     @State private var showSources = false
     @State private var backdropLoaded = false
 
-    init(movie: Movie) {
+    init(movie: Movie, seasons: [SeasonRef] = []) {
         self.movie = movie
+        self.seasons = seasons
         _model = StateObject(wrappedValue: DetailModel(movie: movie))
     }
 
@@ -191,6 +197,8 @@ struct DetailView: View {
                             Task { await model.load(store: store) }
                         }
                     } else {
+                        // 系列卡进来的带上各季：先给季切换条，再选具体集
+                        if seasons.count > 1 { seasonSelector }
                         if model.groups.count > 1 { groupSelector }
                         if let group = model.currentGroup { episodeGrid(group) }
                         summaryBlock
@@ -204,7 +212,7 @@ struct DetailView: View {
             navBar
         }
         .toolbar(.hidden, for: .navigationBar)
-        .edgeSwipeBack { dismiss() }
+        .edgeSwipeBack(haptic: store.settings.swipeBackHaptic) { dismiss() }
         .task {
             model.configure(site: store.site(for: movie.siteKey) ?? store.activeSite)
             if !model.didAutoPlay {
@@ -487,6 +495,36 @@ struct DetailView: View {
     }
 
     // MARK: 线路 / 选集
+
+    /// 季切换（只有从系列卡进来、且确实多季时才出现）。
+    ///
+    /// 换了季等于换了一部片：走 `model.replace` 重新拉详情，
+    /// 不能只改 UI 上的高亮 —— 各季的 vodId 完全不同，只改高亮会播到上一季的地址。
+    private var seasonSelector: some View {
+        VStack(alignment: .leading, spacing: 9) {
+            Text("季")
+                .font(.system(size: AppTheme.fsBody, weight: .semibold))
+                .foregroundStyle(AppTheme.secondary)
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    ForEach(seasons) { ref in
+                        ChipView(title: ref.label, isSelected: ref.season == currentSeason) {
+                            guard ref.season != currentSeason else { return }
+                            model.replace(movie: ref.movie,
+                                          site: store.site(for: ref.movie.siteKey) ?? store.activeSite)
+                            Task { await model.load(store: store) }
+                        }
+                    }
+                }
+                .padding(.horizontal, 16)
+            }
+        }
+        .padding(.top, 2)
+    }
+
+    private var currentSeason: Int {
+        max(1, TitleKey.seasonOf(model.movie.name, fallback: TitleKey.seasonOf(movie.name)))
+    }
 
     private var groupSelector: some View {
         VStack(alignment: .leading, spacing: 9) {

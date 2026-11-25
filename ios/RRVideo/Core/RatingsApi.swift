@@ -8,7 +8,7 @@ import Foundation
 ///              再用站内 GraphQL 取 `ratingsSummary.aggregateRating`。
 ///   · 烂番茄 —— 用上一步拿到的英文片名搜站内搜索页 → 影片页内嵌 JSON 里的
 ///              criticsScore / audienceScore（影评人 / 观众两项）。
-///   · Trakt  —— 需要 client_id，属可选凭据；iOS 侧暂无该设置项，不请求。
+///   · Trakt  —— 官方 API 需要 client_id（可选凭据）。设置页填了才请求，没填则该渠道不显示。
 ///
 /// 设计准则（与 CoverApi 一致）：
 ///   1. 任一渠道失败/超时/无条目 → 该项留空，UI 自动不渲染，绝不显示占位或猜测值；
@@ -47,6 +47,7 @@ enum RatingsApi {
     private static let suggestURL = "https://v3.sg.media-imdb.com/suggests/{p}/{q}.json"
     private static let imdbGQL = "https://api.graphql.imdb.com/"
     private static let rtSearch = "https://www.rottentomatoes.com/search?search={q}"
+    private static let traktRatings = "https://api.trakt.tv/{kind}/{id}/ratings"
 
     private static let desktopUA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
         + "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
@@ -66,12 +67,26 @@ enum RatingsApi {
 
     // MARK: - 入口
 
-    static func lookup(_ movie: Movie, douban: DoubanInfo?) async -> RatingsInfo {
+    /// - Parameter traktClientId: 空字符串 = 不请求 Trakt（该渠道不显示）。
+    ///   从 `AppSettings.traktClientId` 传进来，Core 层不依赖 AppStore。
+    static func lookup(_ movie: Movie, douban: DoubanInfo?,
+                       traktClientId: String = "") async -> RatingsInfo {
         let key = "\(cachePrefix)\(movie.siteKey)|\(movie.vodId)"
         if var hit = MetaCache.value(key, as: RatingsInfo.self),
            Date().timeIntervalSince1970 - hit.storedAt < ttl(for: hit) {
             // 豆瓣由既有链路提供，取最新值覆盖
             hit.douban = doubanText(douban)
+            // ★缓存键里不含 client_id（它是可选凭据，随时可能后填）。
+            //   后填之后若这次命中缓存就永远拿不到 Trakt 分，所以这里补一枪：
+            //   有 client_id、有 tt ID、但缓存里 trakt 为空 → 只补 Trakt，其余沿用缓存。
+            if !traktClientId.isEmpty, hit.trakt.isEmpty, !hit.imdbId.isEmpty {
+                let imdbHit = ImdbHit(id: hit.imdbId, title: hit.enTitle, year: 0, isTV: hit.isTV)
+                if let value = await fetchTrakt(imdbHit, clientId: traktClientId) {
+                    hit.trakt = value
+                    hit.storedAt = Date().timeIntervalSince1970
+                    MetaCache.store(key, hit)
+                }
+            }
             return hit
         }
 
@@ -101,14 +116,16 @@ enum RatingsApi {
             out.enTitle = hit.title
             out.isTV = hit.isTV
             learn(movie, hit)
-            // 三条链路互不依赖（RT 只用英文名），并发发出；返回值再统一落回结构体
+            // 三条链路互不依赖（RT 只用英文名、Trakt 只用 tt ID），并发发出；返回值再统一落回结构体
             // （不能用 inout 跨 await 并发写同一个变量）。
             async let imdbScore = fetchImdb(hit)
             async let rotten = fetchRotten(hit, movie)
-            let (imdbValue, rottenValue) = await (imdbScore, rotten)
+            async let traktScore = fetchTrakt(hit, clientId: traktClientId)
+            let (imdbValue, rottenValue, traktValue) = await (imdbScore, rotten, traktScore)
             out.imdb = imdbValue ?? ""
             out.rtCritics = rottenValue.0 ?? ""
             out.rtAudience = rottenValue.1 ?? ""
+            out.trakt = traktValue ?? ""
         }
 
         out.storedAt = Date().timeIntervalSince1970
@@ -276,6 +293,37 @@ enum RatingsApi {
             return (critics.map { $0 + "%" }, audience.map { $0 + "%" })
         }
         return (nil, nil)
+    }
+
+    // MARK: - ④ Trakt（可选凭据）
+
+    /// 官方 API `GET /{movies|shows}/{tt…}/ratings`，需要 `trakt-api-key` 头。
+    /// 没配 client_id 直接返回 nil（**不请求**，避免无意义的 401）。
+    private static func fetchTrakt(_ hit: ImdbHit, clientId: String) async -> String? {
+        let cid = clientId.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cid.isEmpty else { return nil }
+        let kind = hit.isTV ? "shows" : "movies"
+        let urlString = traktRatings
+            .replacingOccurrences(of: "{kind}", with: kind)
+            .replacingOccurrences(of: "{id}", with: hit.id)
+        guard let url = URL(string: urlString) else { return nil }
+        var request = URLRequest(url: url)
+        request.setValue(cid, forHTTPHeaderField: "trakt-api-key")
+        request.setValue("2", forHTTPHeaderField: "trakt-api-version")
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue(desktopUA, forHTTPHeaderField: "User-Agent")
+        guard let text = await fetchText(request),
+              let data = text.data(using: .utf8),
+              let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let value = root["rating"] as? Double, value > 0 else { return nil }
+        return String(format: "%.1f", value)
+    }
+
+    /// 回归脚本用的探针入口：直接暴露「有没有 client_id」这一层的可断言行为。
+    /// 真正需要断的是**没配凭据就绝不发请求**（否则会白吃 401，还可能被 Trakt 记风控）。
+    static func traktScoreForProbe(hitId: String, isTV: Bool, clientId: String) async -> String? {
+        let hit = ImdbHit(id: hitId, title: "", year: 0, isTV: isTV)
+        return await fetchTrakt(hit, clientId: clientId)
     }
 
     // MARK: - 网络

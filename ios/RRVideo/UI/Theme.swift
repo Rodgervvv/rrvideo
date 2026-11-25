@@ -251,6 +251,88 @@ struct PosterCard: View {
     }
 }
 
+// MARK: - 系列卡（多季合并后的一张卡）
+
+/// 对应鸿蒙 `components/SeriesCard.ets`。
+///
+/// 与 `PosterCard` 的差别：
+///   · 数据源是 `SeriesGroup`（跨源 + 跨季合并结果），不是单个 `Movie`；
+///   · 左上「共N季」（多季时）、右上「N个源」（多源时）；
+///   · 副标题**不用豆瓣分**：iOS 的评分是异步链路，聚合发生时还拿不到，
+///     硬塞空分会让这一行时有时无。统一用代表条的 `metaLine`，高度稳定。
+struct SeriesCard: View {
+    var group: SeriesGroup
+    var width: CGFloat = 110
+    /// 同一系列在其它源的海报（某个图床不可达时换另一张，避免整卡空白）
+    var altPics: [String] = []
+    var action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            VStack(alignment: .leading, spacing: 6) {
+                PosterImage(urlString: group.pic, alts: altPics)
+                    .frame(width: width, height: width * 1.42)
+                    .overlay(alignment: .topLeading) {
+                        if group.seasonCount > 1 {
+                            Text("共\(group.seasonCount)季")
+                                .font(.system(size: AppTheme.fsBadge, weight: .bold))
+                                .foregroundStyle(.white)
+                                .padding(.horizontal, 5)
+                                .padding(.vertical, 2)
+                                .background(Capsule().fill(AppTheme.blue.opacity(0.86)))
+                                .padding(5)
+                        }
+                    }
+                    .overlay(alignment: .topTrailing) {
+                        if group.sourceCount > 1 {
+                            Text("\(group.sourceCount)个源")
+                                .font(.system(size: AppTheme.fsBadge, weight: .bold))
+                                .foregroundStyle(.white)
+                                .padding(.horizontal, 5)
+                                .padding(.vertical, 2)
+                                .background(Capsule().fill(AppTheme.accent.opacity(0.86)))
+                                .padding(5)
+                        }
+                    }
+                    .overlay(alignment: .bottomTrailing) {
+                        if !group.remarks.isEmpty {
+                            Text(group.remarks)
+                                .font(.system(size: AppTheme.fsBadge, weight: .semibold))
+                                .foregroundStyle(.white)
+                                .lineLimit(1)
+                                .padding(.horizontal, 5)
+                                .padding(.vertical, 2)
+                                .background(Capsule().fill(Color.black.opacity(0.55)))
+                                .padding(5)
+                        }
+                    }
+                Text(group.name)
+                    .font(.system(size: AppTheme.fsBody, weight: .medium))
+                    .foregroundStyle(AppTheme.text)
+                    .lineLimit(1)
+                Text(group.pick.metaLine.isEmpty ? (group.seasonCount > 1 ? "共 \(group.seasonCount) 季" : " ")
+                     : group.pick.metaLine)
+                    .font(.system(size: AppTheme.fsCaption))
+                    .foregroundStyle(AppTheme.tertiary)
+                    .lineLimit(1)
+            }
+            .frame(width: width, alignment: .leading)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(PressScaleButtonStyle(scale: 0.96))
+        .accessibilityIdentifier("series-\(group.key)")
+        // 读屏：片名 + 季数 + 源数（与鸿蒙版一致的朗读书奏）
+        .accessibilityLabel(accessibilityText)
+    }
+
+    private var accessibilityText: String {
+        var text = group.name
+        if group.seasonCount > 1 { text += "，共\(group.seasonCount)季" }
+        if group.sourceCount > 1 { text += "，\(group.sourceCount)个源" }
+        return text
+    }
+}
+
 // MARK: - 空/错态
 
 struct ErrorStateView: View {
@@ -420,6 +502,9 @@ struct SettingRow: View {
         case chevron
         case toggle(Binding<Bool>)
         case value(String)
+        /// 行尾自定义控件（目前用于「默认倍速」的菜单选择器）。
+        /// 用 AnyView 而不是再加一个泛型参数：SettingRow 有几十处调用，泛型会污染所有调用点。
+        case custom(AnyView)
         case none
     }
 
@@ -476,6 +561,8 @@ struct SettingRow: View {
                     .font(.system(size: AppTheme.fsBody))
                     .foregroundStyle(AppTheme.secondary)
                     .lineLimit(1)
+            case .custom(let view):
+                view
             case .none:
                 EmptyView()
             }
