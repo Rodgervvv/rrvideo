@@ -74,6 +74,8 @@ final class CategoryModel: ObservableObject {
     }
 
     func pick(_ key: String, value: String, site: Site, typeID: String) async {
+        let current = selected[key] ?? ""
+        guard current != value else { return }   // 重复点同一个胶囊不再发请求
         if value.isEmpty {
             selected.removeValue(forKey: key)
         } else {
