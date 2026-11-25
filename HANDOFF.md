@@ -1,5 +1,9 @@
 # RR影视（原 TVBoxHarmony）· 项目交接文档（单一权威版）
 
+> **iOS 移植（2026-11-23 起）**：iOS 侧是独立工程 `ios/`，**交接请看 [`ios/HANDOFF.md`](ios/HANDOFF.md)**
+> （含构建踩坑、文件地图、关键不变量、type3 落点、真机待验清单）。**本文档只覆盖鸿蒙侧**，
+> 其中的 ArkUI / hvigor 结论不要套用到 iOS 代码上。
+
 > **2026-11-02 改名**：项目对外名 `TV Box` → **`RR影视`**；`bundleName` `com.scovis.tvbox` → **`com.rodger.rrvideo`**；工程目录 `TVBoxHarmony` → **`RRVideo`**（★不能叫中文名：hvigor 直接报 00306003「Invalid project path」，项目路径只允许字母/数字/`-_.()`/空格/`@`）。改 bundleName 等于全新应用，**需在 DevEco 重新自动签名**（旧 `.p7b` 里 bundle-name 仍是旧值，签名报 00303074），旧安装的数据不继承；改后 DevEco 自动签名于 **2026-11-02 晚重新配置完成**（`signingConfigs` 恢复启用，材料在 `~/.ohos/config/`，产物 `entry-default-signed.hap` 约 7.3MB；★该 `build-profile.json5` 改动**有意不入库**（截至 2026-11-08 仍只在本机，详见 §0.4 / §9）。代码内部标识（`tvbox_prefs`、`TvBoxConfig`、Emby 设备 ID 兜底值 `tvboxharmony`、协议名「TVBox 标准配置」）**保持不变** —— 尤其 Emby 设备 ID 不能动（改了服务端会判新设备、403 设备超限）。
 
 > **版本 v3（2026-10-16 合并整理）** —— 本文档是项目**唯一权威交接文档**。

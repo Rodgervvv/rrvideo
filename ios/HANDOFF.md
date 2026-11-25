@@ -519,10 +519,13 @@ xcrun xcresulttool export attachments --path /tmp/rr.xcresult --output-path /tmp
 - **设置**：主题三态、四项播放设置、数据清理、备份导出/导入、诊断页各项读数。
 - **异常**：无网、源失效、URL 404、播放中途断流、权限拒绝。
 
-### 8.3 建议的截图基线
+### 8.3 截图基线（已建）
 
-`docs/screenshots/ios/`（尚未建）按「首页 / 分类 / 搜索 / 详情 / 播放器横竖 / 我的 / 设置 / 配置」各存一张，
-用于后续比对视觉回归。
+`docs/screenshots/ios/`，2026-11-25 在 iPhone 15 Pro Max / iOS 27.2 模拟器上跑 XCUITest 时截的，
+七张：`01-home` / `02-media-kind-picker` / `03-kind-action` / `04-detail` / `05-player` / `06-mine` / `07-search`。
+改首页或列表布局后重跑 §8.1.1，把新图覆盖进去即可对比。
+
+注意 `05-player` 的黑屏是**模拟器渲染限制**（见 §7.6），不是缺陷，别照着重构播放器。
 
 ---
 
