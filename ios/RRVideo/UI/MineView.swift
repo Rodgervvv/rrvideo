@@ -94,10 +94,6 @@ struct MineView: View {
                 router.push(.playbackSettings)
             }
             RowDivider()
-            SettingRow(icon: "circle.lefthalf.filled", title: "外观", subtitle: store.settings.theme.title) {
-                router.push(.appearance)
-            }
-            RowDivider()
             SettingRow(icon: "antenna.radiowaves.left.and.right", title: "片源与配置",
                        subtitle: "\(store.configs.count) 个配置 · \(store.playableSites.count) 个可用源") {
                 router.push(.configs)
@@ -326,10 +322,6 @@ struct SettingsView: View {
                         }
                     }
                     SettingsGroup(title: "通用") {
-                        SettingRow(icon: "circle.lefthalf.filled", title: "外观", accessory: .value(store.settings.theme.title)) {
-                            router.push(.appearance)
-                        }
-                        RowDivider()
                         SettingRow(icon: "externaldrive", title: "数据管理") {
                             router.push(.dataSettings)
                         }
@@ -367,58 +359,6 @@ struct SettingsView: View {
             store.saveSettings()
             dialogs.showToast(value.isEmpty ? "已清除 Trakt 凭据" : "Trakt 评分已启用",
                               icon: value.isEmpty ? nil : "checkmark")
-        }
-    }
-}
-
-struct AppearanceView: View {
-    @EnvironmentObject private var store: AppStore
-
-    var body: some View {
-        ZStack {
-            AppTheme.background.ignoresSafeArea()
-            VStack(spacing: 18) {
-                SettingsGroup(title: "外观模式") {
-                    ForEach(Array(ThemeMode.allCases.enumerated()), id: \.element) { index, mode in
-                        SettingRow(icon: icon(mode), title: mode.title,
-                                   subtitle: subtitle(mode),
-                                   accessory: store.settings.theme == mode
-                                    ? .value("已选择") : .none) {
-                            withAnimation(.easeOut(duration: 0.2)) {
-                                store.settings.theme = mode
-                                store.saveSettings()
-                            }
-                        }
-                        .opacity(store.settings.theme == mode ? 1 : 0.75)
-                        if index < ThemeMode.allCases.count - 1 { RowDivider() }
-                    }
-                }
-                Text("夜间模式使用纯黑背景；跟随系统会随控制中心的外观切换实时变化。")
-                    .font(.system(size: AppTheme.fsCaption))
-                    .foregroundStyle(AppTheme.tertiary)
-                    .padding(.horizontal, 28)
-                Spacer()
-            }
-            .padding(.top, 16)
-        }
-        .navigationTitle("外观")
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbarBackground(AppTheme.background, for: .navigationBar)
-    }
-
-    private func icon(_ mode: ThemeMode) -> String {
-        switch mode {
-        case .system: return "circle.lefthalf.filled"
-        case .dark: return "moon.fill"
-        case .light: return "sun.max.fill"
-        }
-    }
-
-    private func subtitle(_ mode: ThemeMode) -> String {
-        switch mode {
-        case .system: return "跟随 iOS 外观设置"
-        case .dark: return "纯黑背景，适合夜间观看"
-        case .light: return "浅色背景，白天更清晰"
         }
     }
 }

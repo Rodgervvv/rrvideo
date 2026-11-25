@@ -15,7 +15,6 @@ enum Route: Hashable {
     case configs
     /// 某个配置下的片源清单（可改名 / 改接口 / 删除 / 恢复内置源）
     case sources(UUID)
-    case appearance
     case playbackSettings
     case dataSettings
     case diagnostics

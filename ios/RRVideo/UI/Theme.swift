@@ -1,17 +1,11 @@
 import SwiftUI
 import UIKit
 
-extension ThemeMode {
-    var colorScheme: ColorScheme? {
-        switch self {
-        case .system: return nil
-        case .dark: return .dark
-        case .light: return .light
-        }
-    }
-}
-
-// MARK: - Design tokens// 颜色取自原工程 resources/base|dark/element/color.json，日夜双套，跟随 preferredColorScheme。
+// MARK: - Design tokens
+// 颜色取自原工程 resources/dark/element/color.json。
+// ★**统一夜间模式**（2026-11-26 用户定稿）：不再保留日间色板，也没有「跟随系统」。
+//   色值直接写死夜间值，App 级 `.preferredColorScheme(.dark)` + Info.plist
+//   `UIUserInterfaceStyle = Dark` 双保险（后者管系统 sheet / 键盘 / 分享面板）。
 
 enum AppTheme {
     static func hex(_ value: UInt32, alpha: Double = 1) -> Color {
@@ -22,44 +16,33 @@ enum AppTheme {
               opacity: alpha)
     }
 
-    static func adaptive(light: UInt32, dark: UInt32, lightAlpha: Double = 1, darkAlpha: Double = 1) -> Color {
-        Color(UIColor { trait in
-            let isDark = trait.userInterfaceStyle == .dark
-            let value = isDark ? dark : light
-            return UIColor(red: CGFloat((value >> 16) & 0xFF) / 255,
-                           green: CGFloat((value >> 8) & 0xFF) / 255,
-                           blue: CGFloat(value & 0xFF) / 255,
-                           alpha: CGFloat(isDark ? darkAlpha : lightAlpha))
-        })
-    }
-
     // 背景 / 表面
-    static let background = adaptive(light: 0xF6F6FA, dark: 0x000000)
-    static let surface = adaptive(light: 0xFFFFFF, dark: 0x1A1A22)
-    static let surfaceRaised = adaptive(light: 0xEDEDF4, dark: 0x24242E)
+    static let background = hex(0x000000)
+    static let surface = hex(0x1A1A22)
+    static let surfaceRaised = hex(0x24242E)
 
     // 文字
-    static let text = adaptive(light: 0x1B1B22, dark: 0xEDEDF2)
-    static let secondary = adaptive(light: 0x66666F, dark: 0x9A9AA5)
-    static let tertiary = adaptive(light: 0xA0A0AA, dark: 0x63636E)
+    static let text = hex(0xEDEDF2)
+    static let secondary = hex(0x9A9AA5)
+    static let tertiary = hex(0x63636E)
 
     // 品牌
     static let accent = hex(0xFF6A00)
     static var accentSoft: Color { accent.opacity(0.16) }
     static let gold = hex(0xFFB400)
-    static let red = adaptive(light: 0xD93036, dark: 0xE5484D)
-    static let yellow = adaptive(light: 0xB8860B, dark: 0xD9B44A)
-    static let blue = adaptive(light: 0x2D6CDF, dark: 0x6E9BEA)
-    static let green = adaptive(light: 0x1E8E3E, dark: 0x46A758)
+    static let red = hex(0xE5484D)
+    static let yellow = hex(0xD9B44A)
+    static let blue = hex(0x6E9BEA)
+    static let green = hex(0x46A758)
 
-    static let divider = adaptive(light: 0xE4E4EC, dark: 0x26262E)
-    static let skeleton = adaptive(light: 0xE2E2EC, dark: 0x26262F)
+    static let divider = hex(0x26262E)
+    static let skeleton = hex(0x26262F)
 
     // 玻璃层（首页/详情悬浮按钮）
-    static let glassBackground = adaptive(light: 0xFFFFFF, dark: 0x000000, lightAlpha: 0.62, darkAlpha: 0.26)
-    static let glassThin = adaptive(light: 0xFFFFFF, dark: 0x000000, lightAlpha: 0.30, darkAlpha: 0.14)
-    static let glassLine = adaptive(light: 0xFFFFFF, dark: 0xFFFFFF, lightAlpha: 0.55, darkAlpha: 0.12)
-    static let glassText = adaptive(light: 0x1B1B22, dark: 0xFFFFFF)
+    static let glassBackground = hex(0x000000, alpha: 0.26)
+    static let glassThin = hex(0x000000, alpha: 0.14)
+    static let glassLine = hex(0xFFFFFF, alpha: 0.12)
+    static let glassText = hex(0xFFFFFF)
 
     // 固定覆盖层
     static let overlayDark = Color.black.opacity(0.80)

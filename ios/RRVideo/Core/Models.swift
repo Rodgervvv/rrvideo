@@ -201,27 +201,10 @@ struct ResumeSpot: Codable, Hashable, Sendable {
     var updatedAt: Date = Date()
 }
 
-enum ThemeMode: String, Codable, CaseIterable, Sendable {
-    case system
-    case dark
-    case light
-
-    var title: String {
-        switch self {
-        case .system: return "跟随系统"
-        case .dark: return "夜间"
-        case .light: return "日间"
-        }
-    }
-}
-
 struct AppSettings: Codable, Hashable, Sendable {
     var autoNext: Bool = true
     var autoResume: Bool = true
     var preferredRate: Float = 1.0
-
-    // 外观
-    var theme: ThemeMode = .system
 
     // 播放
     var seekForward: Int = 10
@@ -252,7 +235,7 @@ struct AppSettings: Codable, Hashable, Sendable {
     init() {}
 
     private enum CodingKeys: String, CodingKey {
-        case autoNext, autoResume, preferredRate, theme
+        case autoNext, autoResume, preferredRate
         case seekForward, seekBackward, keepAwake, skipAd, adFilterProxy
         case showResumeToast, autoPlayOnDetail, hdPoster, aggregateEnabled
         case searchConcurrency, preferredAudioLanguage, preferredSubtitleLanguage, verboseLog
@@ -264,7 +247,6 @@ struct AppSettings: Codable, Hashable, Sendable {
         autoNext = (try? container.decodeIfPresent(Bool.self, forKey: .autoNext)) ?? true
         autoResume = (try? container.decodeIfPresent(Bool.self, forKey: .autoResume)) ?? true
         preferredRate = (try? container.decodeIfPresent(Float.self, forKey: .preferredRate)) ?? 1.0
-        theme = (try? container.decodeIfPresent(ThemeMode.self, forKey: .theme)) ?? .system
         seekForward = (try? container.decodeIfPresent(Int.self, forKey: .seekForward)) ?? 10
         seekBackward = (try? container.decodeIfPresent(Int.self, forKey: .seekBackward)) ?? 10
         keepAwake = (try? container.decodeIfPresent(Bool.self, forKey: .keepAwake)) ?? true

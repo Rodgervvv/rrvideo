@@ -15,7 +15,8 @@ struct RRVideoApp: App {
                 .environmentObject(router)
                 .environmentObject(dialogs)
                 .environmentObject(playback)
-                .preferredColorScheme(store.settings.theme.colorScheme)
+                // ★统一夜间模式（2026-11-26 用户定稿）：不再有日间/跟随系统三态。
+                .preferredColorScheme(.dark)
                 .tint(AppTheme.accent)
         }
     }

@@ -89,8 +89,6 @@ struct RootView: View {
             ConfigListView()
         case .sources(let configID):
             SourceManageView(configID: configID)
-        case .appearance:
-            AppearanceView()
         case .playbackSettings:
             PlaybackSettingsView()
         case .dataSettings:

@@ -218,7 +218,7 @@ AVPlayer 周期回调 / VLC 周期轮询 → AdSkipEngine.observe(position)
 | `Playback/PlayerScreen.swift` | 746 | 全屏播放器 UI、手势、选集/倍速/音轨/字幕面板、迷你条 | **高**（手势与控件显隐互相干扰） |
 | `UI/DetailView.swift` | 709 | 详情页、线路/选集、续播标记、换源、相似推荐 | 中 |
 | `Playback/PlaybackHost.swift` | 646 | 播放会话总控 + type3 `play` 接入 | **最高**（全局唯一，改错全站不能播） |
-| `UI/Theme.swift` | 572 | 日夜色板、字号、通用组件（PosterCard/SettingRow/ChipView/玻璃层） | 中（改色板影响全站） |
+| `UI/Theme.swift` | 560 | **夜间色板（唯一外观）**、字号、通用组件（PosterCard/SettingRow/ChipView/玻璃层） | 中（改色板影响全站） |
 | `UI/SearchView.swift` | 534 | 并发搜索、按片聚合、按源视图、排序、分页 | 中 |
 | `Core/AdFilter.swift` | 521 | 广告规则引擎（**有回归脚本**） | 低（有脚本兜底），但改常量要同步跑脚本 |
 | `App/AppStore.swift` | 461 | 全局状态 + 快照 + 备份包 | **高**（快照不兼容 = 老用户数据全丢） |
@@ -370,6 +370,9 @@ XcodeGen 里 `type: folder`。若被当成普通文件组，`js/lib/*.js` 会被
 | v4（2026-11-26 上午） | Hero 高 `min(500, max(350, width*1.12))`；过渡带 **88pt** | 海报被裁掉一大截、指示器离媒体类型太远 |
 | **v5（定稿，2026-11-26 晚）** | Hero 高 `min(530, max(360, width*1.22))`；过渡带 **56pt**；**指示器移出 Hero**，画在过渡带收尾处；`PosterImage` 竖图**顶部对齐裁切** | ✅ 见下 |
 
+> 注：表里提到「浅色主题」的是当时的判断背景。2026-11-26 起已**统一夜间模式**（见 §5.22），
+> 现在整条链路只走黑色分支。
+
 v4 的由来：用户 2026-11-26 反馈「上方的海报墙距离下方的媒体类型空出了一大段」。
 实测 430pt 宽的机器上 v3 是 `560(hero) + 130(带) = 690pt`，「媒体类型」被顶到屏幕 76% 处，
 首屏一张海报都看不到。v4 是 `482 + 88 = 570pt`（约 61%），网格能露出一排。
@@ -401,7 +404,8 @@ v5 的三处对应改法：指示器挪到过渡带收尾（`heroDotsRow`）；�
   过渡带是纯黑落地，放到「继续观看」之后会把卡片压黑一块（改前就是这样）。
 - ★**指示器 `heroDots` 不在 `heroInfo` 里**（2026-11-26 移出）：它画在过渡带收尾处，
   距离「媒体类型」约 12pt。留在图内的话，图底 22pt 留白 + 图外 56pt 渐变带 = 78pt 空档。
-  颜色必须走 `AppTheme.text`（不再写死白色）—— 它现在落在页面背景上，浅色主题下白点等于消失。
+  颜色必须走 `AppTheme.text`（不再写死白色）—— 它现在落在页面背景上，写死白色在浅底上会看不见
+  （现在虽已统一夜间，这条仍要遵守：token 化才经得起以后换皮）。
   只有一张海报时不画点（单点没有信息量，露在页面上像个脏点）。
 - ★**`heroInfo` 这一层必须 `.allowsHitTesting(false)`**（2026-11-26）：它虽然只是底部一段文字，
   但 `.frame(height: height)` + `contentShape(Rectangle())` 会把**整块 Hero 变成可点击区域**压在
@@ -516,6 +520,22 @@ v5 的三处对应改法：指示器挪到过渡带收尾（`heroDotsRow`）；�
 - ★删空一个配置时**保留空配置**：一旦 `configs` 变空，下次启动又会把内置源整套灌回来，
   用户会以为删除没生效。
 - Emby 源的 `api` 是登录结果生成的，**不提供编辑**（改了必然失效）；只允许改名与「参与搜索」。
+
+### 5.22 ★统一夜间模式（2026-11-26 用户定稿，别再恢复日夜双套）
+
+- 用户原话：「不需要日间模式，统一采用夜间模式」。日间色板、`ThemeMode` 三态、`AppearanceView`、
+  `Route.appearance`、`AppSettings.theme` **全部删除**，不要以「兼容老用户」为理由加回来。
+- 色值三层同时锁死，缺一层都会漏浅色：
+  1. `UI/Theme.swift`：`AppTheme` 的 token 直接写夜间值（`background = hex(0x000000)` 等），
+     不再有 `adaptive(light:dark:)` —— 它就是过去日夜分叉的唯一源头。
+  2. `App/RRVideoApp.swift`：根视图 `.preferredColorScheme(.dark)`。
+  3. `Resources/Info.plist`：`UIUserInterfaceStyle = Dark`。**这条不能省**：
+     `.preferredColorScheme` 管不到系统级 sheet / 键盘 / 分享面板 / 上下文菜单，只有 plist 能压住。
+- 旧快照里残留的 `"theme": "light"` 会被 `JSONDecoder` 当未知键忽略，**不需要迁移代码**；
+  但 `CodingKeys` 里也不能再留 `theme`，否则 `init(from:)` 少写一行会编译不过。
+- `HomeView` 里原先按 `colorScheme` 分叉的顶部蒙层/柔光已固定为黑色；`@Environment(\.colorScheme)` 已删。
+- 验收方式：模拟器 `xcrun simctl ui booted appearance light` 把系统设成浅色，
+  再跑 `testHomeFlow` + `testSettingsAndSources`，截图里必须**全黑**、且「我的」页没有「外观」行。
 
 ---
 
@@ -735,7 +755,7 @@ xcrun simctl spawn <UDID> log show --last 10m --info \
 - **播放**：起播速度、暂停/续播、±10s、进度条拖动、倍速、画幅、选集切换、上下集、自动连播、
   睡眠定时、锁屏播控、迷你条、断点续播、AVPlayer→VLC 回退、VLC 音轨/字幕。
 - **广告**：片头 / 中插 / 片尾三种位置；跳过胶囊与撤销；代理失败的自动回退。
-- **设置**：主题三态、四项播放设置、数据清理、备份导出/导入、诊断页各项读数。
+- **设置**：统一夜间模式（无日间/跟随系统）、四项播放设置、数据清理、备份导出/导入、诊断页各项读数。
 - **异常**：无网、源失效、URL 404、播放中途断流、权限拒绝。
 
 ### 8.3 截图基线（已建）

@@ -11,7 +11,6 @@ struct HomeView: View {
     @EnvironmentObject private var router: AppRouter
     @EnvironmentObject private var dialogs: DialogCenter
     @EnvironmentObject private var playback: PlaybackHost
-    @Environment(\.colorScheme) private var colorScheme
     @StateObject private var model = HomeFeedModel()
 
     @State private var heroIndex = 0
@@ -108,9 +107,9 @@ struct HomeView: View {
         //   同时「媒体类型」仍留在屏高约 63% 处，首屏能露出海报网格。
         //   不要再往上加到 1.3+：那就回到「首屏只有一张大图」的老问题。
         let height = min(530, max(360, width * 1.22))
-        // 顶部蒙层要跟主题走：深色主题压黑，浅色主题压白 —— 否则浅色主题下深色状态栏压在暗图上根本看不清。
-        let topTint: Color = colorScheme == .dark ? .black : .white
-        let topAlpha: Double = colorScheme == .dark ? 0.50 : 0.74
+        // ★统一夜间模式（2026-11-26）：顶部蒙层固定压黑，不再按 colorScheme 切白蒙层。
+        let topTint: Color = .black
+        let topAlpha: Double = 0.50
 
         return ZStack(alignment: .bottom) {
             if model.heroMovies.isEmpty {
@@ -126,19 +125,11 @@ struct HomeView: View {
                 .frame(width: width, height: height)
             }
 
-            // 海报 → 页面背景的过渡。
-            //
-            // ★2026-11-25 重做（用户反馈「渐变特别矮，只有一小部分」）：
-            //   旧版把「压黑」一直压到 96.5%，最后 3.5%（约 17pt）才跳到背景色 ——
-            //   浅色主题下就是一道硬边，而且整段渐变都挤在海报最底部。
-            //   现在把过渡拉到**整段高度的下半部分**：50% 处开始起雾，80% 之后开始向
-            //   `background` 收，最后 10% 才完全落到背景色。深色主题下与旧观感一致（都是黑），
-            //   浅色主题下会看到海报自然化进灰白底，不再切一刀。
-            // 海报 → 页面背景的过渡分两段：
+            // 海报 → 页面背景的过渡，分两段：
             //   ① 这一段只把海报底部压到**纯黑**（给信息层白字垫底，也把源站水印压掉）；
-            //   ② 出图之后的 `heroFadeBand` 再从纯黑化进页面背景，过渡带有 80pt 高。
+            //   ② 出图之后的 `heroFadeBand` 再从纯黑化进页面背景（背景也是纯黑），共 56pt。
             // 为什么不在一段渐变里收成背景色：那样过渡只能挤在最后几个百分点里，
-            // 浅色主题下就是一道硬边（用户反馈「渐变特别矮、很丑」）。
+            //   看起来就是一道硬边（2026-11-25 用户反馈「渐变特别矮、很丑」）。
             LinearGradient(stops: [
                 .init(color: topTint.opacity(topAlpha), location: 0),
                 .init(color: topTint.opacity(topAlpha * 0.42), location: 0.10),
@@ -155,12 +146,11 @@ struct HomeView: View {
             ], startPoint: .top, endPoint: .bottom)
             .allowsHitTesting(false)
 
-            // 文字背后的柔光：浅色主题下底部已经化到接近背景色，白字直接压上去会糊。
-            // 用一层大半径、强模糊的椭圆把信息区托暗，边缘完全虚化，不会在页面上留一条黑带。
+            // 文字背后的柔光：把信息区托暗，边缘完全虚化，不会在页面上留一条黑带。
             if heroMovie != nil {
                 Ellipse()
                     .fill(RadialGradient(
-                        colors: [.black.opacity(colorScheme == .dark ? 0.42 : 0.52), .black.opacity(0.18), .clear],
+                        colors: [.black.opacity(0.42), .black.opacity(0.18), .clear],
                         center: .center, startRadius: 8, endRadius: width * 0.72))
                     // ★用 scaleEffect 而不是把 frame 撑到 1.25 倍：ZStack 会按最宽的子视图算宽度，
                     //   一旦这里超宽，信息层的文字会被带着一起超出屏幕、左右各切掉一截。

@@ -29,6 +29,9 @@
 	</dict>
 	<key>UIRequiresFullScreen</key>
 	<false/>
+	<!-- 统一夜间模式：系统级 sheet / 键盘 / 分享面板也走深色，不随系统外观变化 -->
+	<key>UIUserInterfaceStyle</key>
+	<string>Dark</string>
 	<key>UIStatusBarStyle</key>
 	<string>UIStatusBarStyleLightContent</string>
 	<key>UISupportedInterfaceOrientations</key>
