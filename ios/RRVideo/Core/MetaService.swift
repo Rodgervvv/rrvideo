@@ -1,6 +1,6 @@
 import Foundation
 
-struct DoubanInfo: Sendable, Hashable {
+struct DoubanInfo: Sendable, Hashable, Codable {
     var id: String = ""
     var title: String = ""
     var foreignTitle: String = ""
@@ -17,7 +17,7 @@ struct DoubanInfo: Sendable, Hashable {
     var matchLevel: Int = 1
 }
 
-struct BaikeInfo: Sendable, Hashable {
+struct BaikeInfo: Sendable, Hashable, Codable {
     var title: String = ""
     var desc: String = ""
     var abstract: String = ""
@@ -26,7 +26,7 @@ struct BaikeInfo: Sendable, Hashable {
     var confidence: Int = 1
 }
 
-struct MetaBundle: Sendable {
+struct MetaBundle: Sendable, Codable {
     var douban: DoubanInfo?
     var baike: BaikeInfo?
 
@@ -41,10 +41,66 @@ struct MetaBundle: Sendable {
 actor MetaService {
     static let shared = MetaService()
 
+    /// 一次豆瓣查询的可信度。**这个区分是必须的**：
+    /// 豆瓣软限流时返回 `200 + []`，与「确认没有这部片」的响应一模一样（见下方金丝雀注释），
+    /// 把两者混在一起就会出现「首页轮播把匿名配额打满 → 详情页豆瓣分一律消失」。
+    private enum DoubanLookup {
+        case hit(DoubanInfo)
+        /// 确实搜过、确实没有 → 可以去查百科、可以写缓存
+        case miss
+        /// 限流或网络失败 → 结果不可信，**不写缓存**，下次还要重试
+        case unavailable
+    }
+
     private var cache: [String: (bundle: MetaBundle, at: Date)] = [:]
-    private var lastRequestAt = Date.distantPast
     private var limitedUntil = Date.distantPast
     private let minimumGap: TimeInterval = 0.38
+
+    // MARK: - 串行闸门
+    //
+    // ★豆瓣匿名配额是按 IP 算的，**并发**才是打爆它的主因：界面一次刷新会有
+    //   首屏大图 + 详情页 + 海报升清同时来，几个请求同时睡完 0.38s 后一起发出去，
+    //   比串行 5 次更容易触发。这里让所有豆瓣/百科请求排队，任意时刻只有 1 个在飞。
+    private var gateLocked = false
+    private var gateWaiters: [CheckedContinuation<Void, Never>] = []
+
+    private func acquireGate() async {
+        if !gateLocked {
+            gateLocked = true
+            return
+        }
+        await withCheckedContinuation { continuation in
+            gateWaiters.append(continuation)
+        }
+    }
+
+    private func releaseGate() {
+        if gateWaiters.isEmpty {
+            gateLocked = false
+        } else {
+            // 直接把锁交给队首，locked 保持 true
+            gateWaiters.removeFirst().resume()
+        }
+    }
+
+    private var lastRequestAt = Date.distantPast
+
+    /// 只读缓存（不联网）。首页轮播用它：轮播每 5 秒换一张，如果每张都去查豆瓣，
+    /// 十几张就把匿名配额打满，详情页的分就全没了（鸿蒙版同样处理：
+    /// `HomeView` 只用 `cachedOnly`，只有详情页才做真正的匹配）。
+    func cached(_ movie: Movie) -> MetaBundle? {
+        let key = movie.identity
+        if let entry = cache[key], Date().timeIntervalSince(entry.at) < 6 * 3600 {
+            return entry.bundle
+        }
+        guard let stored = MetaCache.value("\(diskPrefix)\(key)", as: StoredBundle.self),
+              Date().timeIntervalSince1970 - stored.at < stored.ttl else { return nil }
+        cache[key] = (stored.bundle, Date(timeIntervalSince1970: stored.at))
+        return stored.bundle
+    }
+
+    /// 当前是否处于豆瓣静默期（到达时间点自动恢复）。
+    var isThrottled: Bool { Date() < limitedUntil }
 
     private let mobileUA = "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1"
 
@@ -58,33 +114,91 @@ actor MetaService {
 
     func enrich(_ movie: Movie) async -> MetaBundle {
         let key = movie.identity
+        // 进程内内存缓存 → 落盘缓存（跨启动也要命中）。
+        // ★落盘这一层是必须的：豆瓣匿名配额只有十几次，App 冷启一次就会把首页轮播
+        //   那一屏重新问一遍；宿主机上实测连打 6 次就返回 `[]`（软限流），
+        //   结果是「详情页豆瓣分时有时无」。命中过的身份必须跨进程复用。
         if let entry = cache[key], Date().timeIntervalSince(entry.at) < 6 * 3600 {
             return entry.bundle
         }
+        if let stored = MetaCache.value("\(diskPrefix)\(key)", as: StoredBundle.self),
+           Date().timeIntervalSince1970 - stored.at < stored.ttl {
+            cache[key] = (stored.bundle, Date(timeIntervalSince1970: stored.at))
+            return stored.bundle
+        }
         var bundle = MetaBundle()
-        bundle.douban = await lookupDouban(movie)
-        if bundle.douban == nil {
+        var clean = true
+        switch await lookupDouban(movie) {
+        case .hit(let info):
+            bundle.douban = info
+            RLog.meta.info("douban hit \(movie.name, privacy: .public) -> \(info.title, privacy: .public) id=\(info.id, privacy: .public) rating=\(info.rating) lvl=\(info.matchLevel)")
+        case .miss:
+            RLog.meta.info("douban miss \(movie.name, privacy: .public) (clean empty)")
+            bundle.baike = await lookupBaike(movie)
+        case .unavailable:
+            // 豆瓣这次不可信，但百科还能补简介/封面，所以照样查；
+            // 区别只在于**不写缓存** —— 否则一次限流就能把某部片的信息锁 6 小时。
+            clean = false
+            RLog.meta.info("douban unavailable \(movie.name, privacy: .public) (throttled) -> skip cache")
             bundle.baike = await lookupBaike(movie)
         }
-        cache[key] = (bundle, Date())
-        if cache.count > 300 { cache.removeAll() }
+        if clean {
+            cache[key] = (bundle, Date())
+            if cache.count > 300 { cache.removeAll() }
+            storeOnDisk(key: key, bundle: bundle)
+        }
         return bundle
+    }
+
+    private struct StoredBundle: Codable {
+        var bundle: MetaBundle
+        var at: Double
+        /// 命中（或已确认没有）的存 30 天；只有百科的存 6 小时（百科内容会变，且它是兜底）
+        var ttl: Double
+    }
+
+    private let diskPrefix = "meta_v1|"
+
+    private func storeOnDisk(key: String, bundle: MetaBundle) {
+        let ttl: Double = bundle.douban != nil ? 30 * 24 * 3600 : 6 * 3600
+        MetaCache.store("\(diskPrefix)\(key)",
+                        StoredBundle(bundle: bundle, at: Date().timeIntervalSince1970, ttl: ttl))
+        MetaCache.trim(prefix: diskPrefix, keep: 400)
+    }
+
+    /// 只有外文名（评分链路在豆瓣未匹配到、但联想需要英文名时用）
+    func foreignTitle(of movie: Movie) async -> String {
+        let bundle = await enrich(movie)
+        return bundle.douban?.foreignTitle ?? ""
     }
 
     // MARK: - 豆瓣
 
-    private func lookupDouban(_ movie: Movie) async -> DoubanInfo? {
-        guard Date() >= limitedUntil else { return nil }
+    private func lookupDouban(_ movie: Movie) async -> DoubanLookup {
+        guard Date() >= limitedUntil else { return .unavailable }
         let terms = searchNames(movie.name)
         var candidates: [[String: Any]] = []
         for name in terms {
             guard let encoded = queryEncoded(name) else { continue }
             let url = "https://movie.douban.com/j/subject_suggest?q=\(encoded)"
-            guard let array = await fetchJSON(url, referer: "https://movie.douban.com/") as? [[String: Any]] else { return nil }
+            guard let array = await fetchJSON(url, referer: "https://movie.douban.com/") as? [[String: Any]] else {
+                return .unavailable   // 网络/限流：不可信，不能当"没有这部片"
+            }
             candidates = array
             if !array.isEmpty { break }
         }
-        guard !candidates.isEmpty else { return nil }
+        if candidates.isEmpty {
+            // ★金丝雀：豆瓣软限流是 `200 + []`，跟"确实没有这部片"从响应上完全一样。
+            //   直接认定"没有"会写进否定缓存 → 整片信息被锁 6 小时（鸿蒙版 2026-10-16 踩过）。
+            //   探测一个必定存在的长青剧，它也空 → 判定限流，进入静默期，本次结果不可信。
+            let alive = await canaryAlive()
+            if !alive {
+                limitedUntil = Date().addingTimeInterval(3 * 60)
+                RLog.meta.info("douban canary empty \(movie.name, privacy: .public) -> soft throttle, silence 3min")
+                return .unavailable
+            }
+            return .miss
+        }
 
         let sourceYear = TitleMeta.year(movie)
         let target = TitleMeta.normalized(movie.name)
@@ -103,10 +217,10 @@ actor MetaService {
             }
             if score > (best?.score ?? 0) { best = (object, score) }
         }
-        guard let best, best.score >= 3 else { return nil }
+        guard let best, best.score >= 3 else { return .miss }
         let object = best.object
         let id = (object["id"] as? String) ?? ""
-        guard !id.isEmpty else { return nil }
+        guard !id.isEmpty else { return .miss }
 
         var info = DoubanInfo()
         info.id = id
@@ -138,7 +252,18 @@ actor MetaService {
                 info.intro = card
             }
         }
-        return info
+        return .hit(info)
+    }
+
+    /// 金丝雀探测：豆瓣必定存在的长青剧（庆余年）。
+    /// 接口 `200 + []` 时它要是也空，就只能说明是软限流，不是"真的没有这部片"。
+    private func canaryAlive() async -> Bool {
+        guard let encoded = queryEncoded("庆余年") else { return false }
+        let url = "https://movie.douban.com/j/subject_suggest?q=\(encoded)"
+        guard let array = await fetchJSON(url, referer: "https://movie.douban.com/") as? [[String: Any]] else {
+            return false
+        }
+        return !array.isEmpty
     }
 
     private func fetchSubject(id: String, preferTV: Bool) async -> [String: Any]? {
@@ -185,20 +310,43 @@ actor MetaService {
     }
 
     private func largerBaikeCover(_ url: String) -> String {
+        MetaService.largerBaikeCover(url)
+    }
+
+    /// 百科图床升清：加 BCE 图像处理参数拿 1080 宽
+    static func largerBaikeCover(_ url: String) -> String {
         guard url.contains("bcebos.com"), !url.contains("x-bce-process") else { return url }
         return url + "?x-bce-process=image/resize,m_lfit,w_1080/format,f_auto"
     }
 
+    /// 豆瓣图床升清：s_/m_ 比例图换成 l_ratio（1080 宽）。
+    /// 只对 doubanio 域名生效，其它域名原样返回。
+    static func largerDoubanCover(_ url: String) -> String {
+        guard url.contains("doubanio.com") else { return url }
+        return url
+            .replacingOccurrences(of: "/s_ratio_poster/", with: "/l_ratio_poster/")
+            .replacingOccurrences(of: "/m_ratio_poster/", with: "/l_ratio_poster/")
+    }
+
     // MARK: - 网络
 
+    /// 所有豆瓣/百科请求的唯一出口。
+    ///
+    /// 两道保护都来自鸿蒙版的真机故障：
+    ///   ① **串行闸门**：并发是匿名配额被打爆的主因（清缓存后首屏多张卡片同时匹配，
+    ///      几秒内发出十几个请求 → 整站静默 3 分钟）。排队后最坏只是慢一点。
+    ///   ② **最小间隔 0.38s**：串行也要留呼吸，否则队列只是把并发变密集。
     private func fetchJSON(_ urlString: String, referer: String) async -> Any? {
-        guard Date() >= limitedUntil else { return nil }
+        guard Date() >= limitedUntil, let url = URL(string: urlString) else { return nil }
+        await acquireGate()
+        defer { releaseGate() }
+
         let gap = minimumGap - Date().timeIntervalSince(lastRequestAt)
         if gap > 0 {
             try? await Task.sleep(nanoseconds: UInt64(gap * 1_000_000_000))
         }
         lastRequestAt = Date()
-        guard let url = URL(string: urlString) else { return nil }
+
         var request = URLRequest(url: url)
         request.setValue(mobileUA, forHTTPHeaderField: "User-Agent")
         request.setValue(referer, forHTTPHeaderField: "Referer")

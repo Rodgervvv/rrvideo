@@ -19,10 +19,13 @@ struct HomeView: View {
     @State private var heroMeta: MetaBundle?
     @State private var showFilterSheet = false
     @State private var resolvingHistoryID: String?
-    @State private var pickerKind: MediaKind?
-    @State private var pickerClasses: [TypeClass] = []
+    @State private var pickerEntry: MediaTypeEntry?
     @State private var showSourceSheet = false
     @State private var scrollToFeedAfterPick = false
+    /// Hero 升清后的高清封面（按影片 id 记住，划回来还在）
+    @State private var heroCoverURL = ""
+    @State private var heroCoverMovieID = ""
+    @State private var heroCoverTask: Task<Void, Never>?
 
     private var site: Site? { store.activeSite }
 
@@ -35,6 +38,10 @@ struct HomeView: View {
                     ScrollView(showsIndicators: false) {
                         VStack(spacing: 0) {
                             heroSection(width: geo.size.width, topInset: geo.safeAreaInsets.top)
+                            // ★顺序必须是「Hero → 过渡带 → 继续观看」：
+                            //   过渡带是纯黑单调衰减到透明，它自己占一段固定高度，
+                            //   放在继续观看**之后**会把 130pt 的黑色压到卡片下方，看起来像一条黑带。
+                            heroFadeBand
                             continueWatching
                             mediaTypeSection
                             contentSection.id("feed")
@@ -70,8 +77,16 @@ struct HomeView: View {
                     heroMeta = nil
                     return
                 }
-                heroMeta = nil
-                heroMeta = await MetaService.shared.enrich(movie)
+                // ★轮播只用**只读缓存**，不在首页发起豆瓣匹配。
+                //   轮播每 5 秒换一张，十几张全去查 → 匿名配额十几秒内被打满
+                //   （宿主机实测连打 6 次就返回 `[]`），详情页的豆瓣分就跟着一起消失。
+                //   鸿蒙版同样是这个分工：首页 `cachedOnly` / 详情页才真匹配。
+                //   没命中就先空着，等用户点进详情页时再补 —— 那时是一次性的、串行的。
+                if let cached = await MetaService.shared.cached(movie) {
+                    heroMeta = cached
+                } else {
+                    heroMeta = nil
+                }
             }
         }
         .background(AppTheme.background)
@@ -81,8 +96,8 @@ struct HomeView: View {
                 Task { await model.applyFilters(values, site: site) }
             }
         }
-        .sheet(item: $pickerKind) { kind in
-            MediaTypePickerSheet(kind: kind, classes: pickerClasses) { item in
+        .sheet(item: $pickerEntry) { entry in
+            MediaTypePickerSheet(title: entry.name, kind: entry.kind, classes: entry.classes) { item in
                 Task { await model.selectType(item.typeId) }
             }
         }
@@ -125,18 +140,46 @@ struct HomeView: View {
                 .frame(width: width, height: height)
             }
 
-            // 底部压得比原版更实：源站海报底部常带平台水印，不压深会在信息层底下透出来。
+            // 海报 → 页面背景的过渡。
+            //
+            // ★2026-11-25 重做（用户反馈「渐变特别矮，只有一小部分」）：
+            //   旧版把「压黑」一直压到 96.5%，最后 3.5%（约 17pt）才跳到背景色 ——
+            //   浅色主题下就是一道硬边，而且整段渐变都挤在海报最底部。
+            //   现在把过渡拉到**整段高度的下半部分**：50% 处开始起雾，80% 之后开始向
+            //   `background` 收，最后 10% 才完全落到背景色。深色主题下与旧观感一致（都是黑），
+            //   浅色主题下会看到海报自然化进灰白底，不再切一刀。
+            // 海报 → 页面背景的过渡分两段：
+            //   ① 这一段只把海报底部压到**纯黑**（给信息层白字垫底，也把源站水印压掉）；
+            //   ② 出图之后的 `heroFadeBand` 再从纯黑化进页面背景，过渡带有 80pt 高。
+            // 为什么不在一段渐变里收成背景色：那样过渡只能挤在最后几个百分点里，
+            // 浅色主题下就是一道硬边（用户反馈「渐变特别矮、很丑」）。
             LinearGradient(stops: [
                 .init(color: topTint.opacity(topAlpha), location: 0),
                 .init(color: topTint.opacity(topAlpha * 0.42), location: 0.10),
                 .init(color: .clear, location: 0.26),
                 .init(color: .clear, location: 0.44),
                 .init(color: .black.opacity(0.38), location: 0.64),
-                .init(color: .black.opacity(0.84), location: 0.84),
-                .init(color: .black.opacity(0.92), location: 0.965),
-                .init(color: AppTheme.background, location: 1)
+                .init(color: .black.opacity(0.86), location: 0.84),
+                .init(color: .black.opacity(0.97), location: 0.94),
+                .init(color: .black, location: 1)
             ], startPoint: .top, endPoint: .bottom)
             .allowsHitTesting(false)
+
+            // 文字背后的柔光：浅色主题下底部已经化到接近背景色，白字直接压上去会糊。
+            // 用一层大半径、强模糊的椭圆把信息区托暗，边缘完全虚化，不会在页面上留一条黑带。
+            if heroMovie != nil {
+                Ellipse()
+                    .fill(RadialGradient(
+                        colors: [.black.opacity(colorScheme == .dark ? 0.42 : 0.52), .black.opacity(0.18), .clear],
+                        center: .center, startRadius: 8, endRadius: width * 0.72))
+                    // ★用 scaleEffect 而不是把 frame 撑到 1.25 倍：ZStack 会按最宽的子视图算宽度，
+                    //   一旦这里超宽，信息层的文字会被带着一起超出屏幕、左右各切掉一截。
+                    .frame(width: width, height: height * 0.52)
+                    .scaleEffect(x: 1.3, y: 1.0)
+                    .blur(radius: 26)
+                    .offset(y: -height * 0.10)
+                    .allowsHitTesting(false)
+            }
 
             if let movie = heroMovie {
                 heroInfo(movie, height: height)
@@ -240,15 +283,54 @@ struct HomeView: View {
     }
 
     private func heroPage(movie: Movie, width: CGFloat, height: CGFloat) -> some View {
-        ZStack {
-            PosterImage(urlString: movie.pic, cornerRadius: 0, hd: true)
+        let useHD = heroCoverMovieID == movie.id && !heroCoverURL.isEmpty
+        return ZStack {
+            PosterImage(urlString: useHD ? heroCoverURL : movie.pic,
+                        cornerRadius: 0,
+                        hd: true,
+                        heroMode: true,
+                        reportLowRes: true,
+                        onLowRes: { _ in promoteHero(movie) })
                 .frame(width: width, height: height)
-            LinearGradient(colors: [.black.opacity(0.2), .clear, .black.opacity(0.45)],
-                           startPoint: .top, endPoint: .bottom)
+            // 只压顶部（给左上角胶囊和状态栏垫底）。底部交给外层那条长渐变，
+            // 这里再压一次会和它叠成一道黑带。
+            LinearGradient(stops: [
+                .init(color: .black.opacity(0.24), location: 0),
+                .init(color: .clear, location: 0.34)
+            ], startPoint: .top, endPoint: .bottom)
         }
         .frame(width: width, height: height)
+        .clipped()
         .contentShape(Rectangle())
         .onTapGesture { router.push(.detail(movie)) }
+    }
+
+    /// 首屏大图发现源图偏小 → 走封面链补高清，**先落盘再换 URL**（换上去是瞬时的）。
+    /// 一个影片只跑一轮；全链失败就把标记清掉，下次进首页还能再试。
+    private func promoteHero(_ movie: Movie) {
+        guard heroCoverMovieID != movie.id else { return }
+        heroCoverMovieID = movie.id
+        heroCoverTask?.cancel()
+        heroCoverTask = Task {
+            if let hit = CoverApi.cached(siteKey: movie.siteKey, vodId: movie.vodId) {
+                if !Task.isCancelled { heroCoverURL = hit.url }
+                return
+            }
+            var tried = Set<String>()
+            for _ in 0..<5 {
+                guard !Task.isCancelled else { return }
+                guard let candidate = await CoverApi.next(movie, tried: &tried) else { break }
+                let resolved = await CoverApi.materialize(movie, candidate)
+                if !resolved.isEmpty {
+                    if !Task.isCancelled { heroCoverURL = resolved }
+                    return
+                }
+            }
+            if !Task.isCancelled {
+                heroCoverMovieID = ""
+                heroCoverURL = ""
+            }
+        }
     }
 
     private func heroPlaceholder(height: CGFloat) -> some View {
@@ -468,19 +550,48 @@ struct HomeView: View {
 
     // MARK: 媒体类型
 
-    /// 片源分类 → 媒体类型的归属表。一个分类只会归到一个类型（见 MediaKind.kind(for:)）。
-    private var classesByKind: [String: [TypeClass]] {
-        var map: [String: [TypeClass]] = [:]
-        for item in model.classes {
-            guard let kind = MediaKind.kind(for: item.typeName) else { continue }
-            map[kind.key, default: []].append(item)
-        }
-        return map
+    /// Hero 底边 → 页面背景的过渡带。
+    ///
+    /// ★必须是「纯黑 + 单调递减的 alpha」，不要写成「黑 → background 色」：
+    ///   后者的 alpha 在 55%→88%→100% 之间跳，最后 12pt 会留下一道硬边（实测能看到）。
+    ///   纯黑 alpha 一路衰减到 0，落到页面上就是背景色本身，任何高度都是连续的。
+    /// ★高度写死 130pt 而不是百分比：Hero 高度随屏宽变，百分比会让过渡带在大屏上被拉长、
+    ///   在小屏上挤成一道线。
+    private var heroFadeBand: some View {
+        LinearGradient(stops: [
+            // ★首点必须是**完全不透明的纯黑**：Hero 内部那段渐变最后一点也是 `.black`（alpha 1），
+            //   两段在接缝处必须同色同值。曾经写 0.98，叠在浅色背景上算出来是 RGB≈5，
+            //   而 Hero 底部是 RGB 0 —— 大块平面上 5 级亮度差肉眼就能看出一条细缝（已截图实测）。
+            .init(color: .black, location: 0),
+            .init(color: .black.opacity(0.93), location: 0.08),
+            .init(color: .black.opacity(0.86), location: 0.16),
+            .init(color: .black.opacity(0.78), location: 0.24),
+            .init(color: .black.opacity(0.68), location: 0.32),
+            .init(color: .black.opacity(0.57), location: 0.40),
+            .init(color: .black.opacity(0.46), location: 0.48),
+            .init(color: .black.opacity(0.35), location: 0.56),
+            .init(color: .black.opacity(0.25), location: 0.64),
+            .init(color: .black.opacity(0.16), location: 0.72),
+            .init(color: .black.opacity(0.09), location: 0.80),
+            .init(color: .black.opacity(0.04), location: 0.88),
+            .init(color: .black.opacity(0.012), location: 0.95),
+            .init(color: .black.opacity(0), location: 1)
+        ], startPoint: .top, endPoint: .bottom)
+        .frame(height: 130)
+        .padding(.top, -1)
+        .allowsHitTesting(false)
+    }
+    /// 首页这一排圆钮 = **源站真实解析出来的类型**（见 MediaTypeEntry.build）。
+    /// 分类表还没回来时退回固定清单，避免首屏空一块。
+    private var typeEntries: [MediaTypeEntry] {
+        MediaTypeEntry.build(from: model.classes)
     }
 
     private var activeKindKey: String? {
         guard !model.selectedTypeID.isEmpty else { return nil }
-        return classesByKind.first { $0.value.contains { $0.typeId == model.selectedTypeID } }?.key
+        return typeEntries.first { entry in
+            entry.classes.contains { $0.typeId == model.selectedTypeID }
+        }?.kind.key
     }
 
     private var mediaTypeSection: some View {
@@ -509,8 +620,8 @@ struct HomeView: View {
 
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 14) {
-                    ForEach(MediaKind.displayOrder) { kind in
-                        mediaTypeButton(kind)
+                    ForEach(typeEntries) { entry in
+                        mediaTypeButton(entry)
                     }
                 }
                 .padding(.horizontal, 16)
@@ -522,17 +633,19 @@ struct HomeView: View {
         .padding(.bottom, 20)
     }
 
-    private func mediaTypeButton(_ kind: MediaKind) -> some View {
-        let matches = classesByKind[kind.key] ?? []
-        let active = activeKindKey == kind.key
+    private func mediaTypeButton(_ entry: MediaTypeEntry) -> some View {
+        let active = activeKindKey == entry.kind.key
+        let matches = entry.classes
 
         return Button {
-            tapKind(kind, matches: matches)
+            tapKind(entry)
         } label: {
             VStack(spacing: 8) {
-                MediaTypeCover(kind: kind, posterURL: poster(for: kind), isActive: active)
+                MediaTypeCover(kind: entry.kind,
+                               posterURL: poster(for: entry),
+                               isActive: active)
                     .opacity(matches.isEmpty ? 0.5 : 1)
-                Text(kind.name)
+                Text(entry.name)
                     .font(.system(size: AppTheme.fsLabel, weight: active ? .semibold : .regular))
                     .foregroundStyle(active ? AppTheme.accent : AppTheme.secondary)
             }
@@ -540,30 +653,32 @@ struct HomeView: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(PressScaleButtonStyle(scale: 0.94))
-        .accessibilityIdentifier("kind-\(kind.key)")
-        .accessibilityLabel(kind.name)
+        .accessibilityIdentifier("kind-\(entry.kind.key)")
+        .accessibilityLabel(entry.name)
     }
 
     /// 封面取该类型在当前 Feed 里的第一张海报 —— 换源、换内容，圆钮封面跟着变。
-    private func poster(for kind: MediaKind) -> String? {
-        let ids = Set((classesByKind[kind.key] ?? []).map(\.typeId))
+    /// 优先按 typeId 精确匹配（源站分类有时名字很怪，例如「邵氏电影」），
+    /// 再退回按类名归并匹配；都没有就只显示类型色渐变（不留空框）。
+    private func poster(for entry: MediaTypeEntry) -> String? {
+        let ids = Set(entry.classes.map(\.typeId))
         return model.movies.first { movie in
             guard !movie.pic.isEmpty else { return false }
             if !movie.typeId.isEmpty, ids.contains(movie.typeId) { return true }
-            return MediaKind.kind(for: movie.typeName)?.key == kind.key
+            return MediaKind.kind(for: movie.typeName)?.key == entry.kind.key
         }?.pic
     }
 
-    private func tapKind(_ kind: MediaKind, matches: [TypeClass]) {
+    private func tapKind(_ entry: MediaTypeEntry) {
+        let matches = entry.classes
         guard !matches.isEmpty else {
-            dialogs.showToast("当前片源没有「\(kind.name)」分类")
+            dialogs.showToast("当前片源没有「\(entry.name)」分类")
             return
         }
         if matches.count == 1 {
             select(matches[0].typeId)
         } else {
-            pickerClasses = matches
-            pickerKind = kind
+            pickerEntry = entry
         }
     }
 

@@ -300,6 +300,7 @@ XcodeGen 里 `type: folder`。若被当成普通文件组，`js/lib/*.js` 会被
 - `TARGETED_DEVICE_FAMILY=1`，不要再让 Xcode 自动改回 `1,2`（iPad 会触发方向与比例告警）。
 - `PosterImage` 必须用 `GeometryReader` 把图片锁定到调用方 frame 后再 `clipped()`；
   第三方源经常把横图/方图塞进海报位，缺这一层会越出卡片边界（实测《当家爸爸的聚会2》）。
+  组件本身已拆到 `UI/PosterImage.swift`，行为细节见 **5.14**。
 
 ### 5.10 JSON 清洗必须按 Unicode 标量遍历
 
@@ -312,6 +313,9 @@ XcodeGen 里 `type: folder`。若被当成普通文件组，`js/lib/*.js` 会被
 
 ### 5.11 媒体类型归并的关键词
 
+⚠️ **2026-11-25 已整体重写**：圆钮不再写死 8 类，改成**按源站 `classes` 动态生成**（见 5.12）。
+下面的关键词规则仍然有效，只是从「决定显示哪 8 类」变成「决定某个源分类归到哪个类」。
+
 `MediaKind.kind(for:)` 按 priority 从小到大认领源分类，**谁先匹配到归谁**，所以关键词的顺序是语义。
 - 「电影」必须带 **`片`**：CMS 源把电影拆成「动作片 / 喜剧片 / 科幻片 / 悬疑片 / 伦理片……十几类」，
   只写「电影」会全部漏掉（实测无尽源 41 个分类里 12 个属于电影，改前只认领到 3 个）。
@@ -319,6 +323,106 @@ XcodeGen 里 `type: folder`。若被当成普通文件组，`js/lib/*.js` 会被
 - 「预告 / 花絮 / 资讯 / 公告 / 头条」在 `kind(for:)` 里**直接返回 nil**，否则「预告片」会被「片」吸进电影。
 - 同名大类（例如 `电影` / `连续剧` / `动漫`）在很多源里是**空壳父分类**（实测 total=0），
   内容都在子分类。点进去为空是源的问题，不是 App 的；空态文案已写明「该分类暂无内容，换一个分类试试」。
+
+### 5.12 媒体类型圆钮 = 源站真实分类，不是写死清单
+
+`MediaTypeEntry.build(from: model.classes)` 是唯一入口（`UI/MediaTypeCatalog.swift`）：
+1. 丢弃 `typeName` 为空或全空白的分类；
+2. 每个分类交给 `MediaKind.kind(for:)` 认领，认不出的全部塞进 `more`（「更多」）；
+3. 按 `MediaKind.displayOrder` 排序（顺序里不含 `more`，它固定排最后）；
+4. 一个都没有才退回 8 类固定清单（首屏骨架期用）。
+
+- 圆钮**显示名优先用源站自己的类名**：如果源站顶层就有「连续剧」，圆钮就写「连续剧」而不是「电视剧」。
+  `displayName` 的顺序是：完全同名的 alias → 包含该 alias 的第一个类名 → 内部兜底名。
+- 点一个圆钮：内部只对应 1 个源分类 → 直接切；对应多个 → 弹 `MediaTypePickerSheet`（步骤 2 才选具体子分类）。
+- `MediaTypePickerSheet` 的标题是 `var title: String`（动态名），不要改回按 kind 取死名字。
+- `activeKindKey` 由当前 `selectedTypeID` **反查**得出，不要再维护 `classesByKind` 这类冗余映射。
+- 无尽源实测会出现「影视解说(3605)」「两性课堂」这种分类 → 分别落到 `talk` / `more` 两个圆钮，
+  这是**正确行为**，不要为了"看起来整齐"把它们过滤掉。
+
+### 5.13 首屏两段式渐变（别改回单段）
+
+用户 2026-11-25 明确否掉了两版单段渐变（"渐变特别矮，只有一小部分，很丑"）：
+
+| 版本 | 做法 | 失败原因 |
+|---|---|---|
+| v1 | 单段压到 96.5% 再跳到 `background` | 过渡全挤在最后 3%（约 17pt），浅色主题下是一道**硬边** |
+| v2 | 84pt 黑→background 色带 | 末尾 12pt 仍有台阶（alpha 在 0.55→0.88→1 之间跳） |
+| **v3（定稿）** | Hero 内部压到**纯黑**；出图后接一段 **130pt「纯黑单调递减到 alpha 0」**的过渡带 | ✅ |
+
+三条不能改的细节：
+- **过渡带必须是纯黑 + 单调递减**，不能写成「黑 → background 色」：后者的 alpha 跳变一定留硬边，
+  而纯黑 alpha 一路衰减到 0 落到页面上就是背景色本身，任何高度都连续。
+- **过渡带首点的 alpha 必须是 1.0（`.black`），不能写 0.98**：Hero 内部最后一点是 alpha 1 的黑，
+  0.98 叠在浅色背景上算出来是 RGB≈5、Hero 底部是 RGB 0，大块平面上 5 级差肉眼就是一条缝
+  （已用截图逐行采样验证：1575→1593 行出现 +7 的跳变，改后全程 Δ≤3）。
+- **过渡带高度写死 130pt，不写百分比**：Hero 高度随屏宽变，百分比会让它在大屏上被拉长、小屏上挤成线。
+- **DOM 顺序必须是 `heroSection → heroFadeBand → continueWatching → mediaTypeSection`**：
+  过渡带是纯黑落地，放到「继续观看」之后会把卡片压黑一块（改前就是这样）。
+
+### 5.14 海报 `PosterImage`（从 `Theme.swift` 拆出，坑最多）
+
+`UI/PosterImage.swift`，参数：`urlString / cornerRadius / hd / contentMode / heroMode / alts / reportLowRes / onLowRes / onLoadedSize`。
+四个用真机问题换来的行为，**删任何一条都会复发**：
+
+1. **失败退避重试**：`for base in candidates { for attempt in 0...2 }`，首轮原 URL，第 2/3 轮加 `_r=n`。
+   源站会**负缓存**失败的 URL（同一 URL 再请求也是 404），不换 query 就永远失败。
+   退避 500ms / 1000ms。
+2. **`alts` 兜底换源**：调用方把同一部片在其它源的海报塞进 `alts`（最多取前 3 个），主 URL 全失败才用。
+3. **低清上报 + 升清链**：`isLowRes` 阈值 0.62，**必须按 contentMode 分叉**：
+   `.fill` 取 `min(sx, sy)`、`.contain` 取 `max(sx, sy)`（横图铺满竖框时只有一边缩放，取 min 会误判）。
+   低清时回调 `onLowRes`，由 `CoverApi` 决定升不清。
+4. **`heroMode` 特殊化**：占位是 `Color(red:0.08,green:0.08,blue:0.10)`（不用 skeleton 灰），
+   失败**不显示**破图图标，也**不播** 400ms 延迟扫光（首屏大图扫光很出戏）。
+5. 回调里改状态**一律 `setTimeout(…,0)` / `Task { @MainActor }`**，在 `onComplete` 里直接写
+   `@State` 会触发 "Modifying state during view update"。
+
+### 5.15 豆瓣配额：串行闸门 + 金丝雀 + 落盘
+
+豆瓣匿名配额按 IP 算，**只有十几次**（2026-11-25 宿主机 `curl` 实测：连打 5 次正常，第 6 次开始
+返回 `200 + []`，静默约 1–3 分钟恢复）。iOS 版一开始没有防护，症状是「详情页豆瓣分时有时无」。
+
+三条必须保留（`Core/MetaService.swift`）：
+1. **串行闸门**：`acquireGate/releaseGate` 让所有豆瓣/百科请求排队，任意时刻只有 1 个在飞。
+   并发才是打爆配额的主因 —— 首屏大图 + 详情页 + 海报升清同时来，几个请求同时睡完 0.38s 一起发出去。
+2. **金丝雀（`canaryAlive()`）**：`200 + []` 与「确认没有这部片」响应**完全一样**。
+   空结果必须再探一次「庆余年」（必定存在），它也空 → 判软限流、静默 3 分钟、**不写缓存**。
+   少了这一步就会把"限流"记成"豆瓣没有这部片"，锁死 6 小时（鸿蒙版 2026-10-16 踩过）。
+   `lookupDouban` 因此返回三态 `DoubanLookup`（`hit / miss / unavailable`），不要退回 `DoubanInfo?`。
+3. **落盘缓存（`meta_v1|`）**：命中存 30 天，只有百科存 6 小时。App 冷启一次就重问一屏，
+   不落盘等于每次启动都把配额打满。
+4. **首页轮播只读缓存**：`HomeView` 用 `MetaService.shared.cached(movie)`（不联网），
+   `enrich` 只在详情页/封面链调用。鸿蒙版是同一分工（`cachedOnly` vs `matched`）。
+   改回轮播调 `enrich` → 5 秒一张、十几张，配额十几秒内清零。
+
+### 5.16 多平台评分（IMDb / 烂番茄 / Trakt）
+
+`Core/RatingsApi.swift`，三条渠道各自独立、失败只影响自己：
+
+- **身份识别三层兜底**：① 学习缓存（`titlemeta|`，一次识别永久记住）→ ② 源站片名直连 IMDb 联想
+  （中文名也能命中，走 `q` 桶）→ ③ 豆瓣外文名。
+- **两层硬护栏**：类型（`TitleCleaner.kindHint`：电影↔`qid=movie`、剧集↔`tvSeries`）与年份（差 >1 年跳过）。
+  IMDb 联想对"马登""街头霸王2026"这类中文名会返回完全不相关的片（`Street Fighter` 1994 等），
+  没有年份护栏就会显示错分。
+- **IMDb GraphQL 请求体里 `title(id: "tt…")` 的引号必须转义成 `\"`**：写成裸引号 → 非法 JSON → 400，
+  症状是「联想命中但永远没分」。
+- **烂番茄**：搜索页收集 ≤12 条 `/(m|tv)/xxx` 链接，类型匹配排前，逐个页面年份护栏，
+  最多试 3 页。年份字段有两种：`"dateCreated":"2026-02-06"`（后面紧跟 `-`，正则**不能**写成
+  `([0-9]{4})"`，那样永远匹配不到、护栏形同虚设）与 `"releaseYear":"2010"`。
+- **Trakt 需要 client_id，iOS 侧暂无设置项 → 不请求、不显示**（字段保留，加设置项后即可开启）。
+- **TTL 三层**：全渠道 7 天 / 部分 6 小时 / **全空 30 分钟**。全空存 6 小时 = 「被限流一次 → 这部片一整天没分」。
+- `inout` **不能**跨 `async let` 并发写：三条渠道一律「返回 Optional + 统一回填」。
+
+### 5.17 封面升清链 `CoverApi`
+
+顺序（每步都可能提前返回）：① 源站 URL 原地升清（0 网络）→ ② 豆瓣（只认 `matchLevel >= 2`，
+且升清后 URL 必须含 `l_ratio_poster`）→ ③ 百科（`confidence >= 2`）→ ④ TVmaze
+（唯一候选过阈值；多候选并列**全拒**，"宁可低清，不可张冠李戴"）。
+
+- **每个候选都必须下载成功才换 UI**（`materialize()` 里 `PosterStore.shared.image(...)` 非 nil 才 commit）：
+  豆瓣 `l_ratio` 有概率 403/404，拼出 URL 不等于能看。
+- **先落盘再换 URL**：换上去是命中的本地文件，解码快、不闪网络等待。
+- 首屏大图 `promoteHero` 一个影片只跑一轮，全链失败就清标记（下次进首页还能再试）。
 
 ---
 
@@ -426,7 +530,7 @@ globalThis.__lastResult = out;
 |---|---|---|
 | 拼音搜索 | 未做 | `SearchView` 的匹配函数（原工程在 `common/` 有拼音表） |
 | 多季合并 | 部分（按片名归一去重，但同剧不同季未合并展示） | `HomeFeedModel.dedupeByTitle` + `TitleMeta` |
-| IMDb / 烂番茄 / Trakt 多评分 | 未做（只有豆瓣 + 百科） | `MetaService`，注意各自限流 |
+| Trakt 评分 | **接口已实现但默认关闭**（缺 `client_id` 设置项，鸿蒙版在 `Settings.ets` 里有一栏选填输入） | 加一个设置项 + `AppSettings` 字段，`RatingsApi` 里接上即可 |
 | 无障碍走查 | 未做 | 全站 `accessibilityLabel`；重点 Hero、播放器控件、海报网格 |
 | 外挂字幕 | 未做（系统内核不支持，VLC 路径支持轨选择） | 若要做，走 VLC 侧 + 字幕文件下载 |
 | 弹幕 | 未做（原工程也没有） | —— |
@@ -471,8 +575,14 @@ globalThis.__lastResult = out;
 | `scripts/jse-probe/run.sh` | host.js / 原语 / 定时器泵 / 异步 `__lastResult` / 动态模块 / 异步错误 / 死循环中断 | 改 `rr_qjs.c` 或 `host.js` 后 |
 | `scripts/spider-config-probe/run.sh` | type3 `spider` 基准 / 驱动与 `ext` 路径 / XBPQ 标记 / `parses` / 旧配置兼容 | 改配置解析或模型后 |
 | `scripts/jsspider-probe/run.sh` | 真实 `JSSpider` + 本地 HTTP 驱动：五个入口 / `ext` 对象 / 相对模块 / 请求头 / 播放结果 | 改 `JSSpider.swift`、`JSEngine` 或模块加载后 |
+| `scripts/ratings-probe/run.sh` | 片名清洗 / 类型护栏 / 烂番茄正则（含"年份字段后跟 `-`"这条）/ IMDb JSONP 剥壳 / 评分 TTL 三档 / TVmaze 打分。加 `--live` 额外打真实 IMDb+烂番茄，跑三个样本：`Madden`（英文名）/ `奥德赛2026`（中文名+年份护栏）/ `马登`（**必须全空** fail-open） | 改 `RatingsApi.swift` / `TvmazeApi.swift` / `TitleMeta.swift` / `MetaService.swift` 后 |
 
-四个都是 **macOS 本地编译源码直跑**，不需要模拟器。加断言比加 UI 测试划算得多。
+五个都是 **macOS 本地编译源码直跑**，不需要模拟器。加断言比加 UI 测试划算得多。
+
+★ `ratings-probe` 直接拿 `Core/*.swift` 编，所以**这四个文件不能 import SwiftUI/UIKit**
+（`TitleCleaner.kindHint` 就是为此把类型判定从 `MediaKind` 挪出来的）。
+`--live` 跑之前会先 `MetaCache.remove(...)`，否则上一次的"全空"结果会被 TTL 30 分钟挡住，
+看起来像「代码没生效」（已踩过一次）。
 
 ### 8.1.1 模拟器 + XCUITest（本机唯一能「自己点」的路子）
 
@@ -507,6 +617,20 @@ xcrun xcresulttool export attachments --path /tmp/rr.xcresult --output-path /tmp
 - **只有 Tab 栏和滚到位的元素会进 AX 树**。刚切完 Tab 就查元素会拿到空树，`waitForExistence` 要给 6–8s。
 - **`app.debugDescription` 在 SwiftUI 下常返回空**，要自己遍历 `app.buttons.allElementsBoundByIndex` 打 identifier/label。
 
+详情页那步会**优先点「奥德赛」**（唯一能同时命中 IMDb 8.4 + 烂番茄 94%/96% 的样本），
+找不到才退回第一张海报。点在「马登」这种中文新片上，评分行永远只剩「百科 已匹配」，
+截图上分辨不出「代码没生效」还是「这条数据本来就匹配不上」。测完还会 `dumpRatings()`
+把评分 chip 的 AX 标签打进日志（`IMDb 8.4` / `烂番茄影评人 94%` …），截图看不出的分数靠它核对。
+
+★ **自建 `os.Logger` 日志能抓到**，排查「静默失败」先看它：
+```bash
+xcrun simctl spawn <UDID> log show --last 10m --info \
+  --predicate 'subsystem == "com.rodger.rrvideo"' --style compact
+```
+`--info` **必须带**（`.info` 级日志默认不显示，第一次查会以为日志没打出来）。
+豆瓣/封面/评分三条链路的决策点都打了日志（`RLog.meta/cover/ratings`），字符串一律
+`\(value, privacy: .public)` —— 默认会打成 `<private>`，等于没打。
+
 ### 8.2 手工清单（真机，按域）
 
 - **配置**：明文 / Base64 / AES 三种 TVBox 订阅；多仓选择；CMS 直连；Emby 登录；扫码（相机 + 相册）；删除与切换。
@@ -521,9 +645,13 @@ xcrun xcresulttool export attachments --path /tmp/rr.xcresult --output-path /tmp
 
 ### 8.3 截图基线（已建）
 
-`docs/screenshots/ios/`，2026-11-25 在 iPhone 15 Pro Max / iOS 27.2 模拟器上跑 XCUITest 时截的，
-七张：`01-home` / `02-media-kind-picker` / `03-kind-action` / `04-detail` / `05-player` / `06-mine` / `07-search`。
-改首页或列表布局后重跑 §8.1.1，把新图覆盖进去即可对比。
+`docs/screenshots/ios/`，**2026-11-25 18:41 全量重刷**（iPhone 17 / iOS 27.2 模拟器，跑 §8.1.1 时截的），
+七张：`01-home`（动态媒体类型 + 两段式渐变）/ `02-media-kind-picker`（按源分类生成的子分类面板）/
+`03-kind-action` / `04-detail`（**豆瓣 8.6 + IMDb 8.4 + 烂番茄 94%/96% 四个 chip 同排**）/ `05-player` /
+`06-mine` / `07-search`。
+
+`04-detail` 这张是评分链路的**视觉验收基准**：四个渠道必须同时出现。
+只剩「百科 已匹配」说明该片确实匹配不上（先看 §8.1.1 的日志），不是布局问题。
 
 注意 `05-player` 的黑屏是**模拟器渲染限制**（见 §7.6），不是缺陷，别照着重构播放器。
 

@@ -11,6 +11,8 @@ final class DetailModel: ObservableObject {
     @Published var episodeIndex = 0
     @Published var didAutoPlay = false
     @Published private(set) var meta: MetaBundle?
+    /// 多平台评分（豆瓣/IMDb/烂番茄）。空串 = 该渠道无数据，UI 不渲染。
+    @Published private(set) var ratings = RatingsInfo()
 
     private let service = SourceService()
     private var loadToken = 0
@@ -82,6 +84,8 @@ final class DetailModel: ObservableObject {
         let bundle = await MetaService.shared.enrich(movie)
         guard token == loadToken else { return }
         meta = bundle
+        // 豆瓣分先在头部亮出来，IMDb/烂番茄是后到的（三个渠道各自独立，失败也不影响别的）
+        ratings.douban = bundle.douban.map { $0.rating > 0 ? String(format: "%.1f", $0.rating) : "" } ?? ""
         if movie.pic.isEmpty, let cover = bundle.douban?.cover ?? bundle.baike?.cover, !cover.isEmpty {
             movie.pic = cover
         }
@@ -99,6 +103,11 @@ final class DetailModel: ObservableObject {
                 store.recordOpen(movie: movie, episodeIndex: episodeIndex, episodeName: episode.name)
             }
         }
+
+        // 多平台评分放在最后：豆瓣/简介已经上屏，IMDb/烂番茄慢慢补，慢也不挡内容。
+        let resolved = await RatingsApi.lookup(movie, douban: bundle.douban)
+        guard token == loadToken else { return }
+        ratings = resolved
     }
 
     var displaySummary: String {
@@ -315,26 +324,47 @@ struct DetailView: View {
 
     private var titleBlock: some View {
         VStack(alignment: .leading, spacing: 10) {
-            if model.doubanRating > 0 || model.meta?.baike != nil {
-                HStack(spacing: 8) {
-                    if model.doubanRating > 0 {
-                        RatingBadge(label: "豆瓣", value: String(format: "%.1f", model.doubanRating))
-                        if let count = model.meta?.douban?.ratingCount, count > 0 {
-                            Text("\(count / 10000 > 0 ? "\(count / 10000) 万" : "\(count)")人评分")
-                                .font(.system(size: AppTheme.fsCaption))
-                                .foregroundStyle(AppTheme.tertiary)
+            // 多评分渠道融入头部（与鸿蒙版定稿一致）：
+            // 不单独开板块、不加标题，直接 icon + 分数；有就显示、没有不显示，全空整行不渲染。
+            if model.ratings.hasAny() || model.meta?.baike != nil {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 6) {
+                        if !model.ratings.douban.isEmpty {
+                            RatingBadge(label: "豆瓣", value: model.ratings.douban, tint: AppTheme.green)
+                            if let count = model.meta?.douban?.ratingCount, count > 0 {
+                                Text("\(count / 10000 > 0 ? "\(count / 10000) 万" : "\(count)")人评分")
+                                    .font(.system(size: AppTheme.fsCaption))
+                                    .foregroundStyle(AppTheme.tertiary)
+                            }
+                            if model.meta?.douban?.matchLevel == 1 {
+                                Text("可能")
+                                    .font(.system(size: AppTheme.fsBadge))
+                                    .foregroundStyle(AppTheme.tertiary)
+                            }
                         }
-                        if model.meta?.douban?.matchLevel == 1 {
-                            Text("可能")
-                                .font(.system(size: AppTheme.fsBadge))
-                                .foregroundStyle(AppTheme.tertiary)
+                        if !model.ratings.imdb.isEmpty {
+                            RatingChip(symbol: "film.fill", value: model.ratings.imdb,
+                                       tint: AppTheme.gold, name: "IMDb")
                         }
+                        if !model.ratings.rtCritics.isEmpty {
+                            RatingChip(symbol: "checkmark.seal.fill", value: model.ratings.rtCritics,
+                                       tint: AppTheme.red, name: "烂番茄影评人")
+                        }
+                        if !model.ratings.rtAudience.isEmpty {
+                            RatingChip(symbol: "popcorn.fill", value: model.ratings.rtAudience,
+                                       tint: AppTheme.accent, name: "烂番茄观众")
+                        }
+                        if !model.ratings.trakt.isEmpty {
+                            RatingChip(symbol: "chart.bar.fill", value: model.ratings.trakt,
+                                       tint: AppTheme.blue, name: "Trakt")
+                        }
+                        if model.meta?.baike != nil, model.meta?.douban == nil, !model.ratings.hasAny() {
+                            RatingBadge(label: "百科", value: "已匹配", tint: AppTheme.blue)
+                        }
+                        Spacer(minLength: 0)
                     }
-                    if model.meta?.baike != nil, model.meta?.douban == nil {
-                        RatingBadge(label: "百科", value: "已匹配", tint: AppTheme.blue)
-                    }
-                    Spacer()
                 }
+                .scrollBounceBehavior(.basedOnSize)
             }
             HStack(spacing: 8) {
                 if model.site?.isEmby == true {

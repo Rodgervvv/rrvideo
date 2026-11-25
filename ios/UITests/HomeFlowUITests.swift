@@ -41,12 +41,24 @@ final class HomeFlowUITests: XCTestCase {
         wait(4)
         shoot("03-kind-picked")
 
-        // 进详情
-        let poster = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'poster-'")).firstMatch
+        // 进详情。
+        // ★优先挑「奥德赛2026」：它是目前唯一能同时命中 IMDb(8.4) 与烂番茄(94%/96%) 的样本
+        //   （IMDb 中文联想 + 年份护栏、烂番茄六个同名页里选对 the_odyssey_2026）。
+        //   随便点第一张海报的话常常是「马登」这种联想不到的中文新片，评分行永远只剩「百科 已匹配」，
+        //   截图上分辨不出「代码没生效」还是「这条数据本来就匹配不上」。
+        //   找不到就退回第一张，保证测试不因为源站排行变动而失败。
+        let odyssey = app.buttons.matching(NSPredicate(format: "label CONTAINS '奥德赛'")).firstMatch
+        let poster = odyssey.waitForExistence(timeout: 4)
+            ? odyssey
+            : app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'poster-'")).firstMatch
         if poster.waitForExistence(timeout: 8) {
             poster.tap()
             wait(4)
             shoot("04-detail")
+            // 多平台评分是异步补的（豆瓣先到，IMDb/烂番茄慢），等 14s 再拍一张看有没有补上
+            wait(14)
+            shoot("04b-detail-ratings")
+            dumpRatings()
 
             // 起播：模拟器上走的是 VLCKit 的 simulator 切片，能不能解码要看真机之外的运气
             let play = app.buttons.matching(NSPredicate(format: "label BEGINSWITH '播放'")).firstMatch
@@ -87,6 +99,25 @@ final class HomeFlowUITests: XCTestCase {
         }
         wait(2)
         shoot(shot)
+    }
+
+    /// 把详情页评分 chip 的 AX 标签打出来。
+    /// 截图只能看出「有没有一排小药丸」，看不出是哪个渠道、分数对不对；
+    /// 标签形如 `IMDb 8.4` / `烂番茄影评人 94%`，打在日志里就能直接核对。
+    private func dumpRatings() {
+        let predicate = NSPredicate(format: "label MATCHES %@",
+                                   "^(豆瓣|IMDb|烂番茄影评人|烂番茄观众|Trakt|百科) .*$")
+        let chips = app.buttons.matching(predicate)
+        let others = app.otherElements.matching(predicate)
+        let statics = app.staticTexts.matching(predicate)
+        print("[ratings] buttons=\(chips.count) others=\(others.count) texts=\(statics.count)")
+        for chip in chips.allElementsBoundByIndex { print("[ratings] btn  \(chip.label)") }
+        for chip in others.allElementsBoundByIndex { print("[ratings] other \(chip.label)") }
+        for chip in statics.allElementsBoundByIndex { print("[ratings] text \(chip.label)") }
+        // 兜底：把详情页前 30 个按钮全打出来，chip 标签没暴露时也能看出它到底在不在
+        for (i, b) in app.buttons.allElementsBoundByIndex.prefix(30).enumerated() {
+            print("[ratings] all \(i) id=\(b.identifier) label=\(b.label)")
+        }
     }
 
     private func wait(_ seconds: TimeInterval) {

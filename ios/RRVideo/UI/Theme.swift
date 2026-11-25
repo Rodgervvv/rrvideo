@@ -199,57 +199,7 @@ struct SourcePill: View {
 }
 
 // MARK: - 海报
-
-struct PosterImage: View {
-    var urlString: String
-    var cornerRadius: CGFloat = AppTheme.posterRadius
-    var hd: Bool = false
-    var contentMode: ContentMode = .fill
-
-    @State private var image: UIImage?
-    @State private var failed = false
-
-    var body: some View {
-        GeometryReader { geometry in
-            ZStack {
-                if let image {
-                    Image(uiImage: image)
-                        .resizable()
-                        .aspectRatio(contentMode: contentMode)
-                        .frame(width: geometry.size.width, height: geometry.size.height)
-                        .clipped()
-                        .transition(.opacity.animation(.easeOut(duration: 0.2)))
-                } else {
-                    placeholder
-                }
-            }
-            .frame(width: geometry.size.width, height: geometry.size.height)
-            .clipped()
-        }
-        .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
-        .task(id: urlString) {
-            if let cached = PosterStore.shared.memoryImage(urlString, hd: hd) {
-                image = cached
-                return
-            }
-            image = nil
-            failed = false
-            let loaded = await PosterStore.shared.image(urlString: urlString, hd: hd)
-            guard !Task.isCancelled else { return }
-            image = loaded
-            failed = loaded == nil
-        }
-    }
-
-    private var placeholder: some View {
-        ZStack {
-            AppTheme.skeleton
-            Image(systemName: failed ? "photo" : "film")
-                .font(.system(size: 20, weight: .light))
-                .foregroundStyle(AppTheme.tertiary)
-        }
-    }
-}
+// `PosterImage` 已拆到 `UI/PosterImage.swift`（加载/重试/备用源/低清上报都在那边）。
 
 // MARK: - 海报卡
 
@@ -440,8 +390,31 @@ struct RatingBadge: View {
     }
 }
 
-// MARK: - 设置行（四种形态：跳转 / 开关 / 值 / 危险动作）
+/// 多平台评分小药丸：图标 + 分数。
+/// 豆瓣仍用文字版 `RatingBadge`（辨识度高），IMDb / 烂番茄用图标，一行放得下四个渠道。
+struct RatingChip: View {
+    var symbol: String
+    var value: String
+    var tint: Color
+    var name: String
 
+    var body: some View {
+        HStack(spacing: 3) {
+            Image(systemName: symbol)
+                .font(.system(size: 9, weight: .bold))
+                .foregroundStyle(tint)
+            Text(value)
+                .font(.system(size: AppTheme.fsLabel, weight: .bold))
+                .foregroundStyle(tint)
+        }
+        .padding(.horizontal, 7)
+        .padding(.vertical, 3.5)
+        .background(Capsule().fill(tint.opacity(0.12)))
+        .accessibilityLabel("\(name) \(value)")
+    }
+}
+
+// MARK: - 设置行（四种形态：跳转 / 开关 / 值 / 危险动作）
 struct SettingRow: View {
     enum Accessory {
         case chevron
