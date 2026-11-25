@@ -1,0 +1,76 @@
+import Foundation
+
+enum TitleMeta {
+    /// 归一化片名：去空白/标点/括号补充信息/季集标记，用于跨源聚合与搜索分组。
+    static func normalized(_ raw: String) -> String {
+        var text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return "" }
+        text = text.replacingOccurrences(of: "（", with: "(").replacingOccurrences(of: "）", with: ")")
+        text = text.replacingOccurrences(of: "【", with: "[").replacingOccurrences(of: "】", with: "]")
+
+        // 去掉括号内的年份、清晰度、语言等补充信息
+        let patterns = [
+            #"[\(\[][^\)\]]*[\)\]]"#,
+            #"第[一二三四五六七八九十百0-9]+季"#,
+            #"第[一二三四五六七八九十百0-9]+部"#,
+            #"全[0-9]+集"#,
+            #"共[0-9]+集"#,
+            #"(?:19|20)\d{2}"#
+        ]
+        for pattern in patterns {
+            text = text.replacingOccurrences(of: pattern, with: "", options: .regularExpression)
+        }
+        let lowered = text.lowercased()
+        let kept = lowered.unicodeScalars.filter { scalar in
+            CharacterSet.alphanumerics.contains(scalar) || (0x4E00...0x9FFF).contains(scalar.value)
+        }
+        return String(String.UnicodeScalarView(kept))
+    }
+
+    /// 年份提取，用于跨源选优。
+    static func year(_ movie: Movie) -> Int {
+        if let value = Int(movie.year.trimmingCharacters(in: .whitespaces)) { return value }
+        if let range = movie.name.range(of: #"(?:19|20)\d{2}"#, options: .regularExpression) {
+            return Int(movie.name[range]) ?? 0
+        }
+        if movie.pubMs > 0 {
+            return Int(movie.pubMs / 1000 / 31_536_000) + 1970
+        }
+        return 0
+    }
+
+    static func durationText(_ seconds: Double) -> String {
+        guard seconds.isFinite, seconds >= 0 else { return "00:00" }
+        let total = Int(seconds.rounded(.down))
+        let hours = total / 3600
+        let minutes = (total % 3600) / 60
+        let secs = total % 60
+        if hours > 0 {
+            return String(format: "%d:%02d:%02d", hours, minutes, secs)
+        }
+        return String(format: "%02d:%02d", minutes, secs)
+    }
+
+    static func shortDuration(_ seconds: Double) -> String {
+        guard seconds.isFinite, seconds > 0 else { return "" }
+        let minutes = Int(seconds / 60)
+        if minutes >= 60 { return "\(minutes / 60) 小时 \(minutes % 60) 分" }
+        return "\(max(1, minutes)) 分钟"
+    }
+
+    static func relativeDate(_ ms: Double) -> String {
+        guard ms > 0 else { return "" }
+        let date = Date(timeIntervalSince1970: ms / 1000)
+        let formatter = RelativeDateTimeFormatter()
+        formatter.locale = Locale(identifier: "zh_CN")
+        formatter.unitsStyle = .short
+        return formatter.localizedString(for: date, relativeTo: Date())
+    }
+
+    /// 从简介里提取年份/地区等兜底信息。
+    static func cleanedSummary(_ raw: String) -> String {
+        let plain = HTMLText.plain(raw)
+        return plain.replacingOccurrences(of: "\n\n\n", with: "\n\n")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+}

@@ -31,3 +31,14 @@
 # ---- 合规红线资产（绝不携带/公开：原始 101 源与净化快照，已移出工程）----
 /R18.json
 /yw_clean.json
+
+# ---- iOS 工程（XcodeGen 生成，第三方二进制不入库）----
+/ios/build/
+/ios/DerivedData/
+/ios/Vendor/
+/ios/RRVideo.xcodeproj/xcuserdata/
+/ios/RRVideo.xcodeproj/project.xcworkspace/xcuserdata/
+/ios/RRVideo/Resources/BuiltinSources.json
+*.ipa
+*.dSYM.zip
+

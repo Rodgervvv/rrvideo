@@ -1,0 +1,93 @@
+name: RRVideo
+options:
+  minimumXcodeGenVersion: "2.40"
+  deploymentTarget:
+    iOS: "17.0"
+  createIntermediateGroups: true
+  groupSortPosition: top
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    IPHONEOS_DEPLOYMENT_TARGET: "17.0"
+    DEVELOPMENT_TEAM: "59Z44N4736"
+    CODE_SIGN_STYLE: Automatic
+    ENABLE_USER_SCRIPT_SANDBOXING: NO
+    CLANG_ENABLE_MODULES: YES
+    SWIFT_STRICT_CONCURRENCY: minimal
+    OTHER_SWIFT_FLAGS: "-disable-sandbox"
+    OTHER_LDFLAGS: "$(inherited) -lbz2 -liconv -lz -lc++"
+    LD_RUNPATH_SEARCH_PATHS: "$(inherited) @executable_path/Frameworks"
+targets:
+  RRVideo:
+    type: application
+    platform: iOS
+    deploymentTarget: "17.0"
+    sources:
+      - path: RRVideo
+        excludes:
+          - "Resources/Info.plist"
+          - "Resources/js"
+      # 保留目录结构：host.js 用 `import('assets://js/lib/cat.js')` 按路径找库，
+      # 被压平到 bundle 根目录就找不到了，所以这里必须是 folder 引用。
+      - path: RRVideo/Resources/js
+        type: folder
+      # type3 JS 源的运行时（QuickJS，MIT）。体积小、必须入库，否则构建不可复现。
+      - path: ThirdParty/quickjs
+        includes:
+          - "*.c"
+          - "*.h"
+    dependencies:
+      - framework: Vendor/MobileVLCKit-binary/MobileVLCKit.xcframework
+        embed: true
+        codeSign: true
+    settings:
+      base:
+        TARGETED_DEVICE_FAMILY: "1"
+        LM_FILTER_WARNINGS: YES
+        PRODUCT_BUNDLE_IDENTIFIER: com.rodger.rrvideo
+        PRODUCT_NAME: RRVideo
+        INFOPLIST_FILE: RRVideo/Resources/Info.plist
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+        GENERATE_INFOPLIST_FILE: NO
+        SUPPORTS_MACCATALYST: NO
+        SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD: NO
+        SWIFT_OBJC_BRIDGING_HEADER: RRVideo/RRVideo-Bridging-Header.h
+        HEADER_SEARCH_PATHS: "$(inherited) $(SRCROOT)/ThirdParty/quickjs $(SRCROOT)/RRVideo/Core/JSEngine"
+        OTHER_CFLAGS: "$(inherited) -include $(SRCROOT)/ThirdParty/quickjs/quickjs_config.h -Wno-shorten-64-to-32 -Wno-conditional-uninitialized -Wno-unreachable-code -Wno-comma"
+        # xcframework 只会把「父目录」加进搜索路径，而 Swift 的 canImport 与
+        # @import 必须能直接命中「切片目录」，否则 `#if canImport(MobileVLCKit)`
+        # 恒为 false，VLC 内核被静默编译成空实现。这里按 SDK 显式补上切片路径。
+        "FRAMEWORK_SEARCH_PATHS[sdk=iphoneos*]": "$(inherited) $(SRCROOT)/Vendor/MobileVLCKit-binary/MobileVLCKit.xcframework/ios-arm64_armv7_armv7s"
+        "FRAMEWORK_SEARCH_PATHS[sdk=iphonesimulator*]": "$(inherited) $(SRCROOT)/Vendor/MobileVLCKit-binary/MobileVLCKit.xcframework/ios-arm64_x86_64-simulator"
+    scheme:
+      testTargets:
+        - RRVideoTests
+        - RRVideoUITests
+  # 无 GUI 的模拟器（本机 Xcode 27 没有 Simulator.app）只能靠 XCUITest 点按，
+  # 顺便当交互回归用：跑一遍首页 → 三个 Tab → 类型页 → 详情页，逐帧截图存档。
+  RRVideoUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    deploymentTarget: "17.0"
+    sources:
+      - path: UITests
+    dependencies:
+      - target: RRVideo
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.rodger.rrvideo.uitests
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_TARGET_NAME: RRVideo
+  RRVideoTests:
+    type: bundle.unit-test
+    platform: iOS
+    deploymentTarget: "17.0"
+    sources:
+      - path: Tests
+    dependencies:
+      - target: RRVideo
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.rodger.rrvideo.tests
+        GENERATE_INFOPLIST_FILE: YES

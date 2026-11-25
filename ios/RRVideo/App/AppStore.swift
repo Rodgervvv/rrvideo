@@ -1,0 +1,527 @@
+import Foundation
+import Combine
+
+@MainActor
+final class AppStore: ObservableObject {
+    @Published private(set) var configs: [ConfigEntry]
+    @Published private(set) var activeConfigID: UUID?
+    @Published private(set) var activeSiteKey: String?
+    @Published private(set) var favorites: [SavedMovie]
+    @Published private(set) var history: [HistoryItem]
+    @Published private(set) var resumes: [String: ResumeSpot]
+    @Published var settings: AppSettings
+    @Published var lastError: String?
+
+    let sourceService = SourceService()
+    private let fileStore = AppFileStore()
+
+    init() {
+        var loaded = fileStore.load()
+        for configIndex in loaded.configs.indices {
+            for siteIndex in loaded.configs[configIndex].sites.indices {
+                let key = loaded.configs[configIndex].sites[siteIndex].key
+                let token = KeychainStore.load(key: KeychainStore.tokenKey(key))
+                let password = KeychainStore.load(key: KeychainStore.passwordKey(key))
+                if !token.isEmpty { loaded.configs[configIndex].sites[siteIndex].token = token }
+                if !password.isEmpty { loaded.configs[configIndex].sites[siteIndex].pass = password }
+            }
+        }
+        configs = loaded.configs
+        let storedConfig = loaded.activeConfigID.flatMap { id in loaded.configs.first { $0.id == id } }
+        let fallbackConfig = storedConfig ?? loaded.configs.first
+        activeConfigID = fallbackConfig?.id
+        if let siteKey = loaded.activeSiteKey,
+           fallbackConfig?.sites.contains(where: { $0.key == siteKey }) == true {
+            activeSiteKey = siteKey
+        } else {
+            activeSiteKey = fallbackConfig?.playableSites.first?.key ?? fallbackConfig?.sites.first?.key
+        }
+        favorites = loaded.favorites
+        history = loaded.history
+        resumes = loaded.resumes
+        settings = loaded.settings
+
+        sourceService.emby.onTokenRefresh = { [weak self] siteKey, token, userId in
+            Task { @MainActor [weak self] in
+                self?.applyRefreshedEmbyCredentials(siteKey: siteKey, token: token, userId: userId)
+            }
+        }
+        // Do this during startup, not from the first rendered screen: restored navigation
+        // can bypass RootView's onAppear while the snapshot still needs migration.
+        bootstrapIfNeeded()
+    }
+
+    var activeConfig: ConfigEntry? {
+        configs.first { $0.id == activeConfigID }
+    }
+
+    var activeSites: [Site] {
+        activeConfig?.sites ?? []
+    }
+
+    var activeSite: Site? {
+        if let activeSiteKey, let site = activeSites.first(where: { $0.key == activeSiteKey }) {
+            return site
+        }
+        return activeConfig?.playableSites.first ?? activeSites.first
+    }
+
+    var playableSites: [Site] {
+        activeSites.filter(\.isPlayableSource)
+    }
+
+    var searchableSites: [Site] {
+        let current = activeSite
+        let rest = playableSites.filter { $0.searchable && $0.key != current?.key }
+        return (current.map { $0.searchable ? [$0] : [] } ?? []) + rest
+    }
+
+    var hasSources: Bool { !playableSites.isEmpty }
+    var favoriteCount: Int { favorites.count }
+    var historyCount: Int { history.count }
+
+    func site(for key: String) -> Site? {
+        for config in configs {
+            if let site = config.sites.first(where: { $0.key == key }) { return site }
+        }
+        return nil
+    }
+
+    func parseRules(for site: Site) -> [ParseRule] {
+        if let activeConfig, activeConfig.sites.contains(where: { $0.key == site.key }) {
+            return activeConfig.parseRules ?? []
+        }
+        return configs.first(where: { $0.sites.contains(where: { $0.key == site.key }) })?
+            .parseRules ?? []
+    }
+
+    func selectConfig(_ config: ConfigEntry) {
+        activeConfigID = config.id
+        if !config.sites.contains(where: { $0.key == activeSiteKey }) {
+            activeSiteKey = config.playableSites.first?.key ?? config.sites.first?.key
+        }
+        persist()
+    }
+
+    func selectSite(_ site: Site) {
+        guard site.isPlayableSource else {
+            lastError = site.unsupported.isEmpty ? "该源当前不可用" : site.unsupported
+            return
+        }
+        activeSiteKey = site.key
+        persist()
+    }
+
+    func addTVBoxConfig(urlString: String, displayName: String) async throws {
+        _ = try await importTVBox(urlString: urlString, displayName: displayName)
+    }
+
+    enum TVBoxImportResult: Sendable {
+        case imported(String)
+        case repos([ConfigRepo])
+    }
+
+    /// 导入 TVBox 配置；若为多仓入口，返回仓库列表供用户选择。
+    @discardableResult
+    func importTVBox(urlString: String, displayName: String) async throws -> TVBoxImportResult {
+        let normalized = normalizeHTTPURL(urlString)
+        guard !normalized.isEmpty else { throw RRVideoError.invalidURL("请填写配置地址") }
+        let text = try await NetworkClient.shared.fetchText(urlString: normalized, timeout: 25)
+        if let repos = try? ConfigParser.extractRepos(text, baseURL: normalized), !repos.isEmpty {
+            return .repos(repos)
+        }
+        let parsed = try ConfigParser.parse(text, configName: displayName, baseURL: normalized)
+        guard parsed.sites.contains(where: \.isPlayableSource) else {
+            throw RRVideoError.unsupported("该配置只包含当前版本不支持的源")
+        }
+        let uniqueSites = deduplicateSites(parsed.sites)
+        let finalName = displayName.trimmingCharacters(in: .whitespaces).isEmpty ? parsed.configName : displayName
+        let entry = ConfigEntry(name: finalName, kind: .tvbox, sourceURL: normalized,
+                                sites: uniqueSites, parseRules: parsed.parseRules)
+        addConfig(entry)
+        return .imported(entry.name)
+    }
+
+    /// 从多仓中选择一个仓库并导入。
+    @discardableResult
+    func importRepo(_ repo: ConfigRepo, displayName: String = "") async throws -> String {
+        let text = try await NetworkClient.shared.fetchText(urlString: repo.url, timeout: 25)
+        let name = displayName.trimmingCharacters(in: .whitespaces).isEmpty ? repo.name : displayName
+        let parsed = try ConfigParser.parse(text, configName: name, baseURL: repo.url)
+        guard parsed.sites.contains(where: \.isPlayableSource) else {
+            throw RRVideoError.unsupported("该仓库只包含当前版本不支持的源")
+        }
+        let entry = ConfigEntry(name: name, kind: .tvbox, sourceURL: repo.url,
+                                sites: deduplicateSites(parsed.sites),
+                                parseRules: parsed.parseRules)
+        addConfig(entry)
+        return entry.name
+    }
+
+    func addCMSSource(name: String, apiURL: String) throws {
+        let normalized = normalizeHTTPURL(apiURL)
+        guard let components = URLComponents(string: normalized), let host = components.host else {
+            throw RRVideoError.invalidURL(apiURL)
+        }
+        let fallbackName = host.replacingOccurrences(of: "www.", with: "")
+        let safePath = components.path.replacingOccurrences(of: #"[^A-Za-z0-9]+"#, with: "_", options: .regularExpression)
+        let key = "cms_\(host.replacingOccurrences(of: ".", with: "_"))\(safePath)"
+        let site = Site.cms(key: key,
+                            name: name.trimmingCharacters(in: .whitespaces).isEmpty ? fallbackName : name,
+                            api: normalized)
+        let entry = ConfigEntry(name: name.isEmpty ? fallbackName : name, kind: .cms,
+                                sourceURL: normalized, sites: [site])
+        addConfig(entry)
+    }
+
+    func addEmby(name: String, host: String, account: String, password: String,
+                 deviceIDOverride: String) async throws {
+        let normalized = ConfigParser.normalizeHost(host)
+        guard normalized.count >= 8 else { throw RRVideoError.invalidURL(host) }
+        guard !account.trimmingCharacters(in: .whitespaces).isEmpty else {
+            throw RRVideoError.unsupported("请填写 Emby 用户名")
+        }
+        let deviceID = embyDeviceID(host: normalized, account: account, override: deviceIDOverride)
+        let result = await sourceService.emby.login(host: normalized, account: account,
+                                                    pass: password, deviceID: deviceID)
+        guard result.ok else {
+            throw RRVideoError.http(403, result.error.isEmpty ? "Emby 登录失败" : result.error)
+        }
+        let key = stableConfigKey(normalized)
+        let displayName = name.trimmingCharacters(in: .whitespaces).isEmpty
+            ? (result.serverName.isEmpty ? "Emby" : result.serverName)
+            : name
+        let site = Site.emby(key: key, name: displayName, host: normalized, token: result.token,
+                             userId: result.userId, deviceId: deviceID, account: account, pass: password)
+        let entry = ConfigEntry(name: displayName, kind: .emby, sourceURL: normalized, sites: [site])
+        addConfig(entry)
+    }
+
+    private func deduplicateSites(_ sites: [Site]) -> [Site] {
+        var seen = Set<String>()
+        return sites.filter { seen.insert($0.key).inserted }
+    }
+
+    private func normalizeHTTPURL(_ input: String) -> String {
+        var value = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        if value.isEmpty { return "" }
+        if !value.contains("://") { value = "https://\(value)" }
+        guard let url = URL(string: value), url.host != nil else { return "" }
+        return value
+    }
+
+    private func addConfig(_ entry: ConfigEntry) {
+        configs.insert(entry, at: 0)
+        activeConfigID = entry.id
+        activeSiteKey = entry.playableSites.first?.key ?? entry.sites.first?.key
+        persist()
+    }
+
+    func removeConfig(_ entry: ConfigEntry) {
+        for site in entry.sites {
+            KeychainStore.delete(key: KeychainStore.tokenKey(site.key))
+            KeychainStore.delete(key: KeychainStore.passwordKey(site.key))
+        }
+        configs.removeAll { $0.id == entry.id }
+        if activeConfigID == entry.id {
+            activeConfigID = configs.first?.id
+            activeSiteKey = activeConfig?.playableSites.first?.key ?? activeConfig?.sites.first?.key
+        }
+        persist()
+    }
+
+    func deleteAllLocalData() {
+        for config in configs {
+            for site in config.sites {
+                KeychainStore.delete(key: KeychainStore.tokenKey(site.key))
+                KeychainStore.delete(key: KeychainStore.passwordKey(site.key))
+            }
+        }
+        configs = []
+        activeConfigID = nil
+        activeSiteKey = nil
+        favorites = []
+        history = []
+        resumes = [:]
+        settings = AppSettings()
+        persist()
+    }
+
+    func isFavorite(_ movie: Movie) -> Bool {
+        favorites.contains { $0.movie.identity == movie.identity }
+    }
+
+    func toggleFavorite(_ movie: Movie) {
+        if let index = favorites.firstIndex(where: { $0.movie.identity == movie.identity }) {
+            favorites.remove(at: index)
+        } else {
+            favorites.insert(SavedMovie(movie: movie, savedAt: Date()), at: 0)
+        }
+        persist()
+    }
+
+    func resumeKey(movie: Movie, episodeIndex: Int) -> String {
+        "\(movie.siteKey)_\(movie.vodId)_\(episodeIndex)"
+    }
+
+    func resume(movie: Movie, episodeIndex: Int) -> ResumeSpot? {
+        resumes[resumeKey(movie: movie, episodeIndex: episodeIndex)]
+    }
+
+    func recordOpen(movie: Movie, episodeIndex: Int, episodeName: String) {
+        let existing = history.first { $0.movie.identity == movie.identity }
+        var item = HistoryItem(movie: movie, episodeIndex: episodeIndex,
+                               episodeName: episodeName, updatedAt: Date(),
+                               positionMs: existing?.positionMs ?? 0,
+                               durationMs: existing?.durationMs ?? 0)
+        if let previous = existing, previous.episodeIndex == episodeIndex {
+            item.positionMs = previous.positionMs
+            item.durationMs = previous.durationMs
+        } else {
+            item.positionMs = 0
+            item.durationMs = 0
+        }
+        history.removeAll { $0.movie.identity == movie.identity }
+        history.insert(item, at: 0)
+        if history.count > 200 { history = Array(history.prefix(200)) }
+        persist()
+    }
+
+    func updateProgress(movie: Movie, episodeIndex: Int, position: Double, duration: Double) {
+        guard position.isFinite, duration.isFinite else { return }
+        let key = resumeKey(movie: movie, episodeIndex: episodeIndex)
+        if position >= 5, duration > 0, duration - position > 10 {
+            resumes[key] = ResumeSpot(episodeIndex: episodeIndex, positionMs: position * 1000,
+                                      durationMs: duration * 1000, updatedAt: Date())
+            if resumes.count > 200 {
+                let ordered = resumes.sorted { $0.value.updatedAt > $1.value.updatedAt }.prefix(200)
+                resumes = Dictionary(uniqueKeysWithValues: ordered.map { ($0.key, $0.value) })
+            }
+        } else if position >= 5 || (duration > 0 && duration - position <= 10) {
+            resumes.removeValue(forKey: key)
+        }
+        if let index = history.firstIndex(where: { $0.movie.identity == movie.identity }) {
+            history[index].episodeIndex = episodeIndex
+            history[index].positionMs = position * 1000
+            history[index].durationMs = duration * 1000
+            history[index].updatedAt = Date()
+        }
+        persist()
+    }
+
+    func removeHistory(_ item: HistoryItem) {
+        history.removeAll { $0.movie.identity == item.movie.identity }
+        resumes = resumes.filter { !$0.key.hasPrefix("\(item.movie.siteKey)_\(item.movie.vodId)_") }
+        persist()
+    }
+
+    func clearHistory() {
+        history = []
+        resumes = [:]
+        persist()
+    }
+
+    func clearFavorites() {
+        favorites = []
+        persist()
+    }
+
+    func recordSiteFailure(_ message: String) {
+        lastError = message
+    }
+
+    private func applyRefreshedEmbyCredentials(siteKey: String, token: String, userId: String) {
+        var changed = false
+        for configIndex in configs.indices {
+            for siteIndex in configs[configIndex].sites.indices
+            where configs[configIndex].sites[siteIndex].key == siteKey {
+                configs[configIndex].sites[siteIndex].token = token
+                configs[configIndex].sites[siteIndex].userId = userId
+                changed = true
+            }
+        }
+        if changed { persist() }
+    }
+
+    private func persist() {
+        for config in configs {
+            for site in config.sites {
+                if !site.token.isEmpty {
+                    KeychainStore.save(site.token, key: KeychainStore.tokenKey(site.key))
+                }
+                if !site.pass.isEmpty {
+                    KeychainStore.save(site.pass, key: KeychainStore.passwordKey(site.key))
+                }
+            }
+        }
+        var sanitizedConfigs = configs
+        for configIndex in sanitizedConfigs.indices {
+            for siteIndex in sanitizedConfigs[configIndex].sites.indices {
+                sanitizedConfigs[configIndex].sites[siteIndex].token = ""
+                sanitizedConfigs[configIndex].sites[siteIndex].pass = ""
+            }
+        }
+        let snapshot = AppSnapshot(configs: sanitizedConfigs, activeConfigID: activeConfigID,
+                                   activeSiteKey: activeSiteKey, favorites: favorites,
+                                   history: history, resumes: resumes, settings: settings)
+        do {
+            try fileStore.save(snapshot)
+        } catch {
+            lastError = "本地数据保存失败：\(error.localizedDescription)"
+        }
+    }
+
+    func saveSettings() {
+        persist()
+    }
+
+    /// 内置源导入只在启动时跑一次，线上出问题很难回溯；日志只留在 Debug 构建。
+    private func bootLog(_ message: @autoclosure () -> String) {
+        #if DEBUG
+        print("[boot] \(message())")
+        #endif
+    }
+
+    /// 导入随包的私有源配置（BuiltinSources.json 不入公开仓库）。
+    /// 旧版本只写入了一个“内置源”配置；这里会原地升级它，避免重装后还要手工找源。
+    func bootstrapIfNeeded() {
+        let candidates = ["BuiltinSources", "sources.local"]
+        for name in candidates {
+            guard let url = Bundle.main.url(forResource: name, withExtension: "json") else {
+                bootLog("\(name).json not in bundle")
+                continue
+            }
+            guard let text = try? String(contentsOf: url, encoding: .utf8) else {
+                bootLog("\(name) read failed at \(url.path)")
+                continue
+            }
+            let parsed: ParsedConfig
+            do {
+                parsed = try ConfigParser.parse(text, configName: "内置片源", baseURL: "")
+            } catch {
+                bootLog("\(name) parse error: \(error)")
+                continue
+            }
+            bootLog("\(name) parsed sites=\(parsed.sites.count) bytes=\(text.count)")
+            guard !parsed.sites.isEmpty else { continue }
+            let unique = deduplicateSites(parsed.sites)
+            bootLog("\(name) unique=\(unique.count) playable=\(unique.filter(\.isPlayableSource).count)")
+            guard unique.contains(where: \.isPlayableSource) else { continue }
+            let marker = "builtin://\(name).json"
+            let existingIndex = configs.firstIndex { config in
+                config.kind == .tvbox && (
+                    config.sourceURL.lowercased().hasPrefix("builtin://")
+                    || (config.sourceURL.isEmpty
+                        && (config.name == "内置源" || config.name == "内置片源"))
+                )
+            }
+            if let existingIndex {
+                var entry = configs[existingIndex]
+                let wasLegacy = entry.name == "内置源" || !entry.sourceURL.lowercased().hasPrefix("builtin://")
+                let changed = entry.name != parsed.configName
+                    || entry.sourceURL != marker
+                    || entry.sites != unique
+                    || (entry.parseRules ?? []) != parsed.parseRules
+                if changed {
+                    entry.name = parsed.configName
+                    entry.sourceURL = marker
+                    entry.sites = unique
+                    entry.parseRules = parsed.parseRules
+                    configs[existingIndex] = entry
+                    persist()
+                }
+                if activeConfigID == entry.id,
+                   wasLegacy || activeSiteKey == nil
+                    || !unique.contains(where: { $0.key == activeSiteKey && $0.isPlayableSource }) {
+                    activeSiteKey = unique.first(where: \.isPlayableSource)?.key
+                    if !changed { persist() }
+                }
+            } else if configs.isEmpty {
+                addConfig(ConfigEntry(name: parsed.configName, kind: .tvbox, sourceURL: marker,
+                                      sites: unique, parseRules: parsed.parseRules))
+            }
+            return
+        }
+    }
+
+    // MARK: - 备份导出 / 导入
+
+    /// 备份包外壳。多包一层而不是直接存 `AppSnapshot`，是为了将来能从 `version` 判断兼容性，
+    /// 也便于导入时先校验「这确实是本应用的备份」再动手。
+    struct BackupPackage: Codable, Sendable {
+        var app = "RRVideo"
+        var platform = "ios"
+        var version = 1
+        var exportedAt = Date()
+        var includesCredentials = false
+        var snapshot = AppSnapshot()
+    }
+
+    /// 导出为 JSON 数据。
+    /// - Parameter includeCredentials: 是否连 Emby 的 token / 密码 / 账号一起导出。
+    ///   不含时仍能完整恢复片源与收藏，只是 Emby 需要重新登录。
+    func exportBackup(includeCredentials: Bool) throws -> Data {
+        var exported = configs
+        if !includeCredentials {
+            for configIndex in exported.indices {
+                for siteIndex in exported[configIndex].sites.indices {
+                    exported[configIndex].sites[siteIndex].token = ""
+                    exported[configIndex].sites[siteIndex].pass = ""
+                    exported[configIndex].sites[siteIndex].account = ""
+                }
+            }
+        }
+        let snapshot = AppSnapshot(configs: exported, activeConfigID: activeConfigID,
+                                   activeSiteKey: activeSiteKey, favorites: favorites,
+                                   history: history, resumes: resumes, settings: settings)
+        var package = BackupPackage()
+        package.includesCredentials = includeCredentials
+        package.snapshot = snapshot
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        encoder.dateEncodingStrategy = .iso8601
+        return try encoder.encode(package)
+    }
+
+    struct ImportSummary: Sendable {
+        var configs = 0
+        var favorites = 0
+        var history = 0
+        var includesCredentials = false
+    }
+
+    /// 从备份数据恢复。失败时抛出可读错误，且**不会**改动现有数据。
+    @discardableResult
+    func importBackup(_ data: Data) throws -> ImportSummary {
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        var package: BackupPackage?
+        if let decoded = try? decoder.decode(BackupPackage.self, from: data) {
+            package = decoded
+        } else if let snapshot = try? decoder.decode(AppSnapshot.self, from: data) {
+            // 兼容「直接导出 AppSnapshot」的旧文件
+            var fallback = BackupPackage()
+            fallback.snapshot = snapshot
+            package = fallback
+        }
+        guard let package else { throw RRVideoError.invalidURL("这不是 RR影视 的备份文件") }
+        guard package.app == "RRVideo" else { throw RRVideoError.invalidURL("备份来自其它应用：\(package.app)") }
+
+        let snapshot = package.snapshot
+        configs = snapshot.configs
+        activeConfigID = snapshot.activeConfigID
+        activeSiteKey = snapshot.activeSiteKey
+        favorites = snapshot.favorites
+        history = snapshot.history
+        resumes = snapshot.resumes
+        settings = snapshot.settings
+        // persist() 会把带回来的 token/password 重新写进 Keychain
+        persist()
+        var summary = ImportSummary()
+        summary.configs = configs.count
+        summary.favorites = favorites.count
+        summary.history = history.count
+        summary.includesCredentials = package.includesCredentials
+        return summary
+    }
+}

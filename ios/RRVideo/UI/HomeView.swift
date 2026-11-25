@@ -1,0 +1,780 @@
+import SwiftUI
+
+// MARK: - 首页
+
+/// 结构：沉浸 Hero → 继续观看 → 媒体类型 → 最新影视。
+///
+/// 顶部不再有任何悬浮控件：搜索与「我的」沉到底部浮动坞，片源胶囊也是坞里的第一项。
+/// 所以这里没有顶栏、没有滚动渐变的玻璃条，Hero 直接顶到状态栏下面。
+struct HomeView: View {
+    @EnvironmentObject private var store: AppStore
+    @EnvironmentObject private var router: AppRouter
+    @EnvironmentObject private var dialogs: DialogCenter
+    @EnvironmentObject private var playback: PlaybackHost
+    @Environment(\.colorScheme) private var colorScheme
+    @StateObject private var model = HomeFeedModel()
+
+    @State private var heroIndex = 0
+    @State private var heroTimer: Timer?
+    @State private var heroMeta: MetaBundle?
+    @State private var showFilterSheet = false
+    @State private var resolvingHistoryID: String?
+    @State private var pickerKind: MediaKind?
+    @State private var pickerClasses: [TypeClass] = []
+    @State private var showSourceSheet = false
+    @State private var scrollToFeedAfterPick = false
+
+    private var site: Site? { store.activeSite }
+
+    var body: some View {
+        GeometryReader { geo in
+            ZStack {
+                AppTheme.background.ignoresSafeArea()
+
+                ScrollViewReader { proxy in
+                    ScrollView(showsIndicators: false) {
+                        VStack(spacing: 0) {
+                            heroSection(width: geo.size.width, topInset: geo.safeAreaInsets.top)
+                            continueWatching
+                            mediaTypeSection
+                            contentSection.id("feed")
+                        }
+                    }
+                    .refreshable {
+                        if let site {
+                            await model.refresh(site: site, allSites: store.playableSites)
+                        }
+                    }
+                    .ignoresSafeArea(edges: .top)
+                    // 选类型（圆钮或子分类面板）后统一滚到网格，别让人自己往下找。
+                    .onChange(of: model.selectedTypeID) { _, _ in
+                        guard scrollToFeedAfterPick else { return }
+                        scrollToFeedAfterPick = false
+                        withAnimation(.easeInOut(duration: 0.3)) {
+                            proxy.scrollTo("feed", anchor: .top)
+                        }
+                    }
+                }
+            }
+            .onAppear(perform: startHeroTimer)
+            .onDisappear { heroTimer?.invalidate(); heroTimer = nil }
+            .onChange(of: model.heroMovies.count) { _, _ in heroIndex = 0 }
+            .task(id: "\(site?.key ?? "none")|\(store.settings.aggregateEnabled)") {
+                guard let site else { return }
+                heroIndex = 0
+                await model.start(site: site, allSites: store.playableSites,
+                                  aggregate: store.settings.aggregateEnabled)
+            }
+            .task(id: heroKey) {
+                guard let movie = model.heroMovies[safe: heroIndex] else {
+                    heroMeta = nil
+                    return
+                }
+                heroMeta = nil
+                heroMeta = await MetaService.shared.enrich(movie)
+            }
+        }
+        .background(AppTheme.background)
+        .sheet(isPresented: $showFilterSheet) {
+            FilterSheet(groups: model.filters, selected: model.selectedFilters) { values in
+                guard let site else { return }
+                Task { await model.applyFilters(values, site: site) }
+            }
+        }
+        .sheet(item: $pickerKind) { kind in
+            MediaTypePickerSheet(kind: kind, classes: pickerClasses) { item in
+                Task { await model.selectType(item.typeId) }
+            }
+        }
+        .sheet(isPresented: $showSourceSheet) {
+            SourcePickerSheet()
+        }
+    }
+
+    // MARK: Hero
+
+    private var heroKey: String {
+        "\(heroIndex)|\(model.heroMovies[safe: heroIndex]?.id ?? "")"
+    }
+
+    private var heroMovie: Movie? { model.heroMovies[safe: heroIndex] }
+
+    private var heroRating: Double {
+        guard let heroMeta, let douban = heroMeta.douban, douban.rating > 0 else { return 0 }
+        return douban.rating
+    }
+
+    private func heroSection(width: CGFloat, topInset: CGFloat) -> some View {
+        // 全屏高约 62%，与参考图一致；上限 560 防止大屏上被拉成一张糊图。
+        let height = min(560, max(380, width * 1.32))
+        // 顶部蒙层要跟主题走：深色主题压黑，浅色主题压白 —— 否则浅色主题下深色状态栏压在暗图上根本看不清。
+        let topTint: Color = colorScheme == .dark ? .black : .white
+        let topAlpha: Double = colorScheme == .dark ? 0.50 : 0.74
+
+        return ZStack(alignment: .bottom) {
+            if model.heroMovies.isEmpty {
+                heroPlaceholder(height: height)
+            } else {
+                TabView(selection: $heroIndex) {
+                    ForEach(Array(model.heroMovies.enumerated()), id: \.element.id) { index, movie in
+                        heroPage(movie: movie, width: width, height: height)
+                            .tag(index)
+                    }
+                }
+                .tabViewStyle(.page(indexDisplayMode: .never))
+                .frame(width: width, height: height)
+            }
+
+            // 底部压得比原版更实：源站海报底部常带平台水印，不压深会在信息层底下透出来。
+            LinearGradient(stops: [
+                .init(color: topTint.opacity(topAlpha), location: 0),
+                .init(color: topTint.opacity(topAlpha * 0.42), location: 0.10),
+                .init(color: .clear, location: 0.26),
+                .init(color: .clear, location: 0.44),
+                .init(color: .black.opacity(0.38), location: 0.64),
+                .init(color: .black.opacity(0.84), location: 0.84),
+                .init(color: .black.opacity(0.92), location: 0.965),
+                .init(color: AppTheme.background, location: 1)
+            ], startPoint: .top, endPoint: .bottom)
+            .allowsHitTesting(false)
+
+            if let movie = heroMovie {
+                heroInfo(movie, height: height)
+            }
+
+            // 片源胶囊回到 Hero 左上角（参考图的位置），跟着 Hero 一起滚走。
+            VStack {
+                HStack {
+                    SourcePill(site: site) {
+                        if store.playableSites.isEmpty {
+                            router.push(.configs)
+                        } else {
+                            showSourceSheet = true
+                        }
+                    }
+                    Spacer(minLength: 0)
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 14)
+            .padding(.top, topInset + 6)
+        }
+        .frame(width: width, height: height)
+        .clipped()
+    }
+
+    /// 信息层居中：片名 → 评分 / 年份 / 类型 → 三行简介 → 豆瓣徽标 → 指示器。
+    /// 与参考图一致，不放「立即播放 / 详情」按钮，整张图点进详情。
+    private func heroInfo(_ movie: Movie, height: CGFloat) -> some View {
+        VStack(spacing: 9) {
+            Text(movie.name)
+                .font(.system(size: AppTheme.fsHero, weight: .heavy))
+                .foregroundStyle(.white)
+                .multilineTextAlignment(.center)
+                .lineLimit(2)
+                .minimumScaleFactor(0.78)
+                .shadow(color: .black.opacity(0.45), radius: 12, y: 2)
+
+            if !heroMetaItems(movie).isEmpty || heroRating > 0 {
+                HStack(spacing: 6) {
+                    if heroRating > 0 {
+                        Image(systemName: "star.fill")
+                            .font(.system(size: 9, weight: .bold))
+                            .foregroundStyle(AppTheme.gold)
+                        Text(String(format: "%.1f", heroRating))
+                            .font(.system(size: AppTheme.fsLabel, weight: .semibold))
+                            .foregroundStyle(.white.opacity(0.92))
+                        Text("·").foregroundStyle(.white.opacity(0.35))
+                    }
+                    Text(heroMetaItems(movie).joined(separator: " · "))
+                        .font(.system(size: AppTheme.fsLabel, weight: .medium))
+                        .foregroundStyle(.white.opacity(0.8))
+                }
+            }
+
+            if !heroSummary(movie).isEmpty {
+                Text(heroSummary(movie))
+                    .font(.system(size: AppTheme.fsCaption + 0.5))
+                    .foregroundStyle(.white.opacity(0.6))
+                    .multilineTextAlignment(.center)
+                    .lineLimit(3)
+                    .lineSpacing(3)
+                    .padding(.horizontal, 4)
+            }
+
+            if heroRating > 0 {
+                doubanBadge(heroRating).padding(.top, 2)
+            }
+
+            heroDots.padding(.top, 8)
+        }
+        .padding(.horizontal, 30)
+        .padding(.bottom, 22)
+        .frame(maxWidth: .infinity)
+        .frame(height: height, alignment: .bottom)
+        .contentShape(Rectangle())
+        .onTapGesture {
+            if let movie = heroMovie { router.push(.detail(movie)) }
+        }
+    }
+
+    private func doubanBadge(_ rating: Double) -> some View {
+        HStack(spacing: 5) {
+            Text("豆瓣")
+                .font(.system(size: 9, weight: .bold))
+                .foregroundStyle(.white)
+                .padding(.horizontal, 4)
+                .padding(.vertical, 1.5)
+                .background(
+                    RoundedRectangle(cornerRadius: 3, style: .continuous)
+                        .fill(Color(red: 0.02, green: 0.52, blue: 0.22))
+                )
+            Text(String(format: "%.1f", rating))
+                .font(.system(size: 11, weight: .bold))
+                .foregroundStyle(.white.opacity(0.95))
+        }
+        .padding(.horizontal, 7)
+        .padding(.vertical, 3)
+        .background(Capsule().fill(.white.opacity(0.14)))
+        .overlay(Capsule().strokeBorder(.white.opacity(0.12), lineWidth: 0.5))
+    }
+
+    private func heroPage(movie: Movie, width: CGFloat, height: CGFloat) -> some View {
+        ZStack {
+            PosterImage(urlString: movie.pic, cornerRadius: 0, hd: true)
+                .frame(width: width, height: height)
+            LinearGradient(colors: [.black.opacity(0.2), .clear, .black.opacity(0.45)],
+                           startPoint: .top, endPoint: .bottom)
+        }
+        .frame(width: width, height: height)
+        .contentShape(Rectangle())
+        .onTapGesture { router.push(.detail(movie)) }
+    }
+
+    private func heroPlaceholder(height: CGFloat) -> some View {
+        ZStack {
+            LinearGradient(colors: [Color(red: 0.10, green: 0.07, blue: 0.05), AppTheme.background],
+                           startPoint: .top, endPoint: .bottom)
+            if model.isLoading {
+                ProgressView().tint(.white.opacity(0.7))
+            } else {
+                VStack(spacing: 10) {
+                    Image(systemName: "film.stack")
+                        .font(.system(size: 40, weight: .ultraLight))
+                        .foregroundStyle(.white.opacity(0.28))
+                    Text(site == nil ? "还没有片源" : "暂无推荐内容")
+                        .font(.system(size: AppTheme.fsSubtitle, weight: .medium))
+                        .foregroundStyle(.white.opacity(0.6))
+                    if site == nil {
+                        Button("添加配置") { router.push(.configs) }
+                            .font(.system(size: AppTheme.fsBody, weight: .semibold))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 18)
+                            .padding(.vertical, 8)
+                            .background(Capsule().fill(AppTheme.accent))
+                            .padding(.top, 4)
+                    }
+                }
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .frame(height: height)
+    }
+
+    private var heroDots: some View {
+        HStack(spacing: 4) {
+            ForEach(0..<max(1, model.heroMovies.count), id: \.self) { index in
+                Capsule()
+                    .fill(index == heroIndex ? Color.white : Color.white.opacity(0.35))
+                    .frame(width: index == heroIndex ? 16 : 5, height: 5)
+                    .animation(.easeOut(duration: 0.22), value: heroIndex)
+            }
+        }
+    }
+
+    private func heroMetaItems(_ movie: Movie) -> [String] {
+        var items: [String] = []
+        if !movie.year.isEmpty { items.append(movie.year) }
+        if !movie.typeName.isEmpty {
+            items.append(movie.typeName)
+        } else if !movie.area.isEmpty {
+            items.append(movie.area)
+        }
+        if items.isEmpty, !movie.remarks.isEmpty { items.append(movie.remarks) }
+        return Array(items.prefix(2))
+    }
+
+    private func heroSummary(_ movie: Movie) -> String {
+        let cleaned = TitleMeta.cleanedSummary(movie.content)
+        guard !cleaned.isEmpty else { return "" }
+        return String(cleaned.prefix(110))
+    }
+
+    // MARK: 继续观看
+
+    private var continueItems: [HistoryItem] {
+        Array(store.history
+            .filter { $0.durationMs > 0 && $0.positionMs > 0 }
+            .sorted { $0.updatedAt > $1.updatedAt }
+            .prefix(10))
+    }
+
+    @ViewBuilder
+    private var continueWatching: some View {
+        let items = continueItems
+        if !items.isEmpty {
+            VStack(alignment: .leading, spacing: 12) {
+                SectionTitle(title: "继续观看")
+                    .padding(.horizontal, 16)
+
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 12) {
+                        ForEach(items) { item in
+                            continueCard(item)
+                        }
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 2)
+                }
+                .scrollBounceBehavior(.basedOnSize)
+            }
+            .padding(.top, 4)
+            .padding(.bottom, 20)
+        }
+    }
+
+    private func continueCard(_ item: HistoryItem) -> some View {
+        let width: CGFloat = 232
+        let height: CGFloat = width * 9 / 16
+        let progress = item.durationMs > 0 ? min(1, max(0, item.positionMs / item.durationMs)) : 0
+        let positionText = TitleMeta.durationText(item.positionMs / 1000)
+        let durationText = TitleMeta.durationText(item.durationMs / 1000)
+
+        return VStack(alignment: .leading, spacing: 7) {
+            ZStack {
+                Button {
+                    router.push(.detail(item.movie))
+                } label: {
+                    ZStack(alignment: .bottom) {
+                        PosterImage(urlString: item.movie.pic, cornerRadius: 12, hd: true)
+                            .frame(width: width, height: height)
+                        LinearGradient(colors: [.black.opacity(0.30), .clear, .black.opacity(0.55)],
+                                       startPoint: .top, endPoint: .bottom)
+                        VStack(spacing: 0) {
+                            Spacer(minLength: 0)
+                            HStack {
+                                Spacer()
+                                Text("\(positionText) / \(durationText)")
+                                    .font(.system(size: 9.5, weight: .medium))
+                                    .foregroundStyle(.white.opacity(0.86))
+                                    .padding(.trailing, 9)
+                                    .padding(.bottom, 7)
+                            }
+                            GeometryReader { geo in
+                                ZStack(alignment: .leading) {
+                                    Rectangle().fill(.white.opacity(0.26))
+                                    Rectangle().fill(.white)
+                                        .frame(width: max(0, geo.size.width * progress))
+                                }
+                            }
+                            .frame(height: 2.5)
+                        }
+                    }
+                    .frame(width: width, height: height)
+                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                }
+                .buttonStyle(PressScaleButtonStyle(scale: 0.97))
+
+                Button {
+                    resume(item)
+                } label: {
+                    ZStack {
+                        Circle()
+                            .fill(.ultraThinMaterial)
+                            .frame(width: 46, height: 46)
+                        Circle()
+                            .fill(.black.opacity(0.24))
+                            .frame(width: 46, height: 46)
+                        Circle()
+                            .strokeBorder(.white.opacity(0.85), lineWidth: 1.5)
+                            .frame(width: 46, height: 46)
+                        if resolvingHistoryID == item.id {
+                            ProgressView().tint(.white)
+                        } else {
+                            Image(systemName: "play.fill")
+                                .font(.system(size: 16, weight: .bold))
+                                .foregroundStyle(.white)
+                                .offset(x: 1.5)
+                        }
+                    }
+                }
+                .buttonStyle(PressScaleButtonStyle(scale: 0.9))
+            }
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text(item.movie.name)
+                    .font(.system(size: AppTheme.fsBody, weight: .semibold))
+                    .foregroundStyle(AppTheme.text)
+                    .lineLimit(1)
+                Text(continueSubtitle(item))
+                    .font(.system(size: AppTheme.fsCaption))
+                    .foregroundStyle(AppTheme.tertiary)
+                    .lineLimit(1)
+            }
+            .frame(width: width, alignment: .leading)
+        }
+        .frame(width: width, alignment: .leading)
+    }
+
+    private func continueSubtitle(_ item: HistoryItem) -> String {
+        let name = item.episodeName.trimmingCharacters(in: .whitespaces)
+        if !name.isEmpty, name.uppercased() != "HD", name != "正片" {
+            return "EP\(item.episodeIndex + 1) · \(name)"
+        }
+        return item.movie.year.isEmpty ? "继续播放" : item.movie.year
+    }
+
+    /// 直接起播：先拉一次详情拿线路，拿不到就退回详情页让人手动选线路。
+    private func resume(_ item: HistoryItem) {
+        guard resolvingHistoryID == nil else { return }
+        guard let target = store.site(for: item.movie.siteKey) ?? store.activeSite else {
+            dialogs.showToast("找不到该片源，可能已被删除")
+            return
+        }
+        resolvingHistoryID = item.id
+
+        Task {
+            defer { resolvingHistoryID = nil }
+            var movie = item.movie
+            if let detail = try? await store.sourceService.detail(site: target, id: item.movie.vodId) {
+                movie = detail
+                movie.siteKey = item.movie.siteKey
+                if movie.pic.isEmpty { movie.pic = item.movie.pic }
+            }
+            let groups = PlayListParser.parseGroups(from: movie.playFrom, playURL: movie.playUrl)
+            guard let group = groups.first, !group.episodes.isEmpty else {
+                dialogs.showToast("该片源暂无可用线路")
+                router.push(.detail(item.movie))
+                return
+            }
+            let index = min(max(0, item.episodeIndex), group.episodes.count - 1)
+            let request = PlaybackRequest(movie: movie, site: target, groups: groups,
+                                          groupIndex: 0, episodeIndex: index)
+            store.recordOpen(movie: movie, episodeIndex: index,
+                             episodeName: group.episodes[index].name)
+            playback.start(request: request)
+        }
+    }
+
+    // MARK: 媒体类型
+
+    /// 片源分类 → 媒体类型的归属表。一个分类只会归到一个类型（见 MediaKind.kind(for:)）。
+    private var classesByKind: [String: [TypeClass]] {
+        var map: [String: [TypeClass]] = [:]
+        for item in model.classes {
+            guard let kind = MediaKind.kind(for: item.typeName) else { continue }
+            map[kind.key, default: []].append(item)
+        }
+        return map
+    }
+
+    private var activeKindKey: String? {
+        guard !model.selectedTypeID.isEmpty else { return nil }
+        return classesByKind.first { $0.value.contains { $0.typeId == model.selectedTypeID } }?.key
+    }
+
+    private var mediaTypeSection: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .firstTextBaseline) {
+                Text("媒体类型")
+                    .font(.system(size: AppTheme.fsTitle, weight: .bold))
+                    .foregroundStyle(AppTheme.text)
+                Spacer()
+                if !model.selectedTypeID.isEmpty {
+                    Button {
+                        select("")
+                    } label: {
+                        HStack(spacing: 2) {
+                            Text("全部")
+                            Image(systemName: "arrow.counterclockwise")
+                                .font(.system(size: 9, weight: .semibold))
+                        }
+                        .font(.system(size: AppTheme.fsLabel, weight: .medium))
+                        .foregroundStyle(AppTheme.accent)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(.horizontal, 16)
+
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 14) {
+                    ForEach(MediaKind.displayOrder) { kind in
+                        mediaTypeButton(kind)
+                    }
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 2)
+            }
+            .scrollBounceBehavior(.basedOnSize)
+        }
+        .padding(.top, 2)
+        .padding(.bottom, 20)
+    }
+
+    private func mediaTypeButton(_ kind: MediaKind) -> some View {
+        let matches = classesByKind[kind.key] ?? []
+        let active = activeKindKey == kind.key
+
+        return Button {
+            tapKind(kind, matches: matches)
+        } label: {
+            VStack(spacing: 8) {
+                MediaTypeCover(kind: kind, posterURL: poster(for: kind), isActive: active)
+                    .opacity(matches.isEmpty ? 0.5 : 1)
+                Text(kind.name)
+                    .font(.system(size: AppTheme.fsLabel, weight: active ? .semibold : .regular))
+                    .foregroundStyle(active ? AppTheme.accent : AppTheme.secondary)
+            }
+            .frame(width: 76)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(PressScaleButtonStyle(scale: 0.94))
+        .accessibilityIdentifier("kind-\(kind.key)")
+        .accessibilityLabel(kind.name)
+    }
+
+    /// 封面取该类型在当前 Feed 里的第一张海报 —— 换源、换内容，圆钮封面跟着变。
+    private func poster(for kind: MediaKind) -> String? {
+        let ids = Set((classesByKind[kind.key] ?? []).map(\.typeId))
+        return model.movies.first { movie in
+            guard !movie.pic.isEmpty else { return false }
+            if !movie.typeId.isEmpty, ids.contains(movie.typeId) { return true }
+            return MediaKind.kind(for: movie.typeName)?.key == kind.key
+        }?.pic
+    }
+
+    private func tapKind(_ kind: MediaKind, matches: [TypeClass]) {
+        guard !matches.isEmpty else {
+            dialogs.showToast("当前片源没有「\(kind.name)」分类")
+            return
+        }
+        if matches.count == 1 {
+            select(matches[0].typeId)
+        } else {
+            pickerClasses = matches
+            pickerKind = kind
+        }
+    }
+
+    private func select(_ typeID: String) {
+        guard typeID != model.selectedTypeID else { return }
+        scrollToFeedAfterPick = true
+        Task { await model.selectType(typeID) }
+    }
+
+    // MARK: 内容
+
+    @ViewBuilder
+    private var contentSection: some View {
+        if model.isLoading && model.movies.isEmpty {
+            LazyVGrid(columns: gridColumns, spacing: 16) {
+                ForEach(0..<9, id: \.self) { _ in SkeletonPoster(width: 112) }
+            }
+            .padding(.horizontal, 16)
+            .padding(.top, 4)
+            .padding(.bottom, 28)
+        } else if let error = model.errorText, model.movies.isEmpty {
+            ErrorStateView(title: "加载失败", message: error) {
+                guard let site else { return }
+                Task { await model.refresh(site: site, allSites: store.playableSites) }
+            }
+            .padding(.top, 10)
+            .padding(.bottom, 28)
+        } else if model.movies.isEmpty {
+            EmptyStateView(icon: "popcorn", title: "暂无内容",
+                           message: site == nil ? "先添加一个片源配置" : "该分类下暂时没有影片")
+                .padding(.top, 10)
+                .padding(.bottom, 28)
+        } else {
+            VStack(spacing: 16) {
+                HStack(spacing: 10) {
+                    SectionTitle(title: model.selectedTypeID.isEmpty ? "最新影视" : model.selectedTypeName,
+                                 subtitle: "已加载 \(model.movies.count) 部")
+                    Spacer()
+                    if !model.aggregate && !model.filters.isEmpty {
+                        filterButton
+                    }
+                }
+                .padding(.horizontal, 16)
+
+                LazyVGrid(columns: gridColumns, spacing: 16) {
+                    ForEach(model.movies) { movie in
+                        PosterCard(movie: movie,
+                                   showSource: model.aggregate,
+                                   sourceName: store.site(for: movie.siteKey)?.name,
+                                   width: 112) {
+                            router.push(.detail(movie))
+                        }
+                        .onAppear {
+                            if movie.id == model.movies.last?.id {
+                                Task { await model.loadMore() }
+                            }
+                        }
+                    }
+                }
+                .padding(.horizontal, 16)
+
+                if model.isLoadingMore {
+                    ProgressView().tint(AppTheme.tertiary).padding(.vertical, 16)
+                } else if !model.hasMore && model.movies.count > 12 {
+                    Text("已经到底了")
+                        .font(.system(size: AppTheme.fsCaption))
+                        .foregroundStyle(AppTheme.tertiary)
+                        .padding(.vertical, 18)
+                }
+            }
+            .padding(.bottom, 28)
+        }
+    }
+
+    private var filterButton: some View {
+        Button {
+            showFilterSheet = true
+        } label: {
+            ZStack(alignment: .topTrailing) {
+                Image(systemName: "line.3.horizontal.decrease")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(model.hasActiveFilter ? Color.white : AppTheme.secondary)
+                    .frame(width: 32, height: 32)
+                    .background(Circle().fill(model.hasActiveFilter ? AppTheme.accent : AppTheme.surfaceRaised))
+                if model.hasActiveFilter {
+                    Circle().fill(AppTheme.red).frame(width: 7, height: 7).offset(x: -1, y: 1)
+                }
+            }
+        }
+        .pressable(0.9)
+        .padding(.trailing, 16)
+    }
+
+    private var gridColumns: [GridItem] {
+        [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)]
+    }
+
+    // MARK: 定时轮播
+
+    private func startHeroTimer() {
+        heroTimer?.invalidate()
+        heroTimer = Timer.scheduledTimer(withTimeInterval: 5.0, repeats: true) { _ in
+            Task { @MainActor in
+                guard model.heroMovies.count > 1 else { return }
+                heroIndex = (heroIndex + 1) % model.heroMovies.count
+            }
+        }
+    }
+}
+
+// MARK: - 筛选面板
+
+struct FilterSheet: View {
+    var groups: [FilterGroup]
+    var selected: [String: String]
+    var onApply: ([String: String]) -> Void
+
+    @Environment(\.dismiss) private var dismiss
+    @State private var values: [String: String] = [:]
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 22) {
+                    ForEach(groups) { group in
+                        VStack(alignment: .leading, spacing: 10) {
+                            Text(group.name)
+                                .font(.system(size: AppTheme.fsBody, weight: .semibold))
+                                .foregroundStyle(AppTheme.secondary)
+                            FlowLayout(spacing: 8) {
+                                ChipView(title: "全部", isSelected: (values[group.key] ?? "").isEmpty) {
+                                    values[group.key] = ""
+                                }
+                                ForEach(group.values) { value in
+                                    ChipView(title: value.n, isSelected: values[group.key] == value.v) {
+                                        values[group.key] = value.v
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                .padding(16)
+            }
+            .background(AppTheme.background)
+            .navigationTitle("筛选")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button("重置") { values = [:] }
+                        .foregroundStyle(AppTheme.secondary)
+                }
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("应用") {
+                        let filtered = values.filter { !$0.value.isEmpty }
+                        onApply(filtered)
+                        dismiss()
+                    }
+                    .font(.system(size: AppTheme.fsSubtitle, weight: .semibold))
+                    .foregroundStyle(AppTheme.accent)
+                }
+            }
+            .onAppear { values = selected }
+        }
+        .presentationDetents([.medium, .large])
+    }
+}
+
+// MARK: - 流式布局
+
+struct FlowLayout: Layout {
+    var spacing: CGFloat = 8
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let width = proposal.width ?? 320
+        var x: CGFloat = 0
+        var y: CGFloat = 0
+        var rowHeight: CGFloat = 0
+        for subview in subviews {
+            let size = subview.sizeThatFits(.unspecified)
+            if x + size.width > width, x > 0 {
+                x = 0
+                y += rowHeight + spacing
+                rowHeight = 0
+            }
+            x += size.width + spacing
+            rowHeight = max(rowHeight, size.height)
+        }
+        return CGSize(width: width, height: y + rowHeight)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        var x = bounds.minX
+        var y = bounds.minY
+        var rowHeight: CGFloat = 0
+        for subview in subviews {
+            let size = subview.sizeThatFits(.unspecified)
+            if x + size.width > bounds.maxX, x > bounds.minX {
+                x = bounds.minX
+                y += rowHeight + spacing
+                rowHeight = 0
+            }
+            subview.place(at: CGPoint(x: x, y: y), proposal: ProposedViewSize(size))
+            x += size.width + spacing
+            rowHeight = max(rowHeight, size.height)
+        }
+    }
+}
+
+extension Array {
+    subscript(safe index: Int) -> Element? {
+        indices.contains(index) ? self[index] : nil
+    }
+}
