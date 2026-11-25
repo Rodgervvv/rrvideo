@@ -188,6 +188,8 @@ struct SearchView: View {
     @State private var query = ""
     @State private var mode: Mode = .grouped
     @State private var sort: SearchSort = .relevance
+    /// 只在**首次进入**时自动聚焦。从详情页返回、切回 tab 都不再把键盘顶出来。
+    @State private var didAutoFocus = false
     @FocusState private var focused: Bool
 
     private enum Mode: String, CaseIterable {
@@ -215,8 +217,19 @@ struct SearchView: View {
             await model.search(keyword: keyword, sites: store.searchableSites)
         }
         .onAppear {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { focused = true }
+            // 只自动聚焦一次；`query` 非空（从详情页回来）时也不弹，避免挡住结果。
+            guard !didAutoFocus else { return }
+            didAutoFocus = true
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+                guard query.isEmpty else { return }
+                focused = true
+            }
         }
+        // ★键盘严格跟随搜索框焦点（用户 2026-11-26：「不是聚焦在搜索框就该收起键盘」）。
+        //   换展示方式 / 换排序 / 离开页面都算「不再聚焦」，一律 resign。
+        .onChange(of: mode) { _, _ in focused = false }
+        .onChange(of: sort) { _, _ in focused = false }
+        .onDisappear { focused = false }
     }
 
     private var page: some View {
@@ -233,6 +246,7 @@ struct SearchView: View {
         HStack(spacing: 10) {
             if !isRoot {
                 Button {
+                    focused = false
                     dismiss()
                 } label: {
                     Image(systemName: "chevron.left")
@@ -254,10 +268,12 @@ struct SearchView: View {
                     .submitLabel(.search)
                     .autocorrectionDisabled()
                     .textInputAutocapitalization(.never)
+                    // 按下键盘上的「搜索」= 搜完了，收键盘看结果。
+                    .onSubmit { focused = false }
                 if !query.isEmpty {
                     Button {
                         query = ""
-                        focused = true
+                        // 只清内容，不强行夺回焦点：键盘收起状态点叉不该再弹出来。
                     } label: {
                         Image(systemName: "xmark.circle.fill")
                             .font(.system(size: 14))
@@ -309,6 +325,8 @@ struct SearchView: View {
             }
             .padding(.horizontal, 16)
             .padding(.bottom, 10)
+            // 点标题条（含两个胶囊菜单）也算离开搜索框：收键盘，但不拦菜单的点击。
+            .simultaneousGesture(TapGesture().onEnded { focused = false })
         }
     }
 
@@ -351,6 +369,7 @@ struct SearchView: View {
                     }
                 }
             }
+            .scrollDismissesKeyboard(.immediately)
         } else if model.totalCount == 0 {
             EmptyStateView(icon: "magnifyingglass", title: "没有找到",
                            message: "换个关键词，或在「片源与配置」里增加更多源")
@@ -366,6 +385,7 @@ struct SearchView: View {
                     ProgressView().tint(AppTheme.tertiary).padding(.vertical, 16)
                 } else if model.page < model.pageCount {
                     Button {
+                        focused = false
                         Task { await model.search(keyword: query, sites: store.searchableSites, append: true) }
                     } label: {
                         Text("加载更多")
@@ -381,6 +401,7 @@ struct SearchView: View {
                 // 底部坞是浮层，列表末尾留出它的高度
                 Color.clear.frame(height: 28)
             }
+            .scrollDismissesKeyboard(.immediately)
             .refreshable {
                 await model.search(keyword: query, sites: store.searchableSites)
             }
@@ -391,6 +412,7 @@ struct SearchView: View {
         LazyVStack(spacing: 0) {
             ForEach(model.groups(sort: sort)) { group in
                 Button {
+                    focused = false
                     router.push(.detail(group.representative))
                 } label: {
                     SearchRow(movie: group.representative, title: group.title,
@@ -430,6 +452,7 @@ struct SearchView: View {
                     } else {
                         ForEach(movies) { movie in
                             Button {
+                                focused = false
                                 router.push(.detail(movie))
                             } label: {
                                 SearchRow(movie: movie, title: movie.name, badge: nil,
@@ -487,6 +510,10 @@ struct SearchView: View {
                 .padding(.horizontal, 40)
             Spacer()
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .contentShape(Rectangle())
+        // 空页没有可点的东西，点哪儿都算离开搜索框。
+        .onTapGesture { focused = false }
     }
 }
 

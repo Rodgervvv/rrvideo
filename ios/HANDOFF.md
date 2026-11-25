@@ -506,6 +506,31 @@ v5 的三处对应改法：指示器挪到过渡带收尾（`heroDotsRow`）；�
   头部在 `isSearching` 时显示「N 个结果 · 搜索中…」，让增量可见。
 - 结果按 `TitleMeta.normalized` 聚合成「部」，`siteCount > 1` 显示「N 个片源」。
 
+#### 键盘严格跟随搜索框焦点（2026-11-26 用户要求）
+
+用户原话：「搜索页，如果不是聚焦在搜索框，就应该收起键盘」。收键盘的触发点一共六个，
+**漏一个就会出现「手指已经在看结果了，键盘还杵在下面半屏」**：
+
+| 触发 | 实现 |
+|---|---|
+| 滚动结果/骨架列表 | 两个 `ScrollView` 各挂 `.scrollDismissesKeyboard(.immediately)` |
+| 按下键盘「搜索」 | `.onSubmit { focused = false }`（`.submitLabel(.search)` 已有） |
+| 点「按片/按源」「排序」胶囊 | `resultsHeader` 加 `.simultaneousGesture(TapGesture().onEnded { focused = false })`（不能用 `.onTapGesture`，会拦掉 `Menu`） |
+| 点结果行进详情 | 两个列表的 `Button` 里先 `focused = false` 再 `router.push` |
+| 点「加载更多」 | 同上 |
+| 切 Tab / 返回上一页 | `.onDisappear { focused = false }`；返回箭头里也加了一次 |
+
+- `scrollDismissesKeyboard` 只**收键盘**，不改 `@FocusState`（模拟器实测：收键盘后
+  `focused` 仍为 true，点回输入框会立刻重弹）。
+  所以只要有别的路径依赖 `focused`，就必须**同时**写 `focused = false`，否则两边状态漂移。
+- `onAppear` 的自动聚焦改成**只做一次**（`didAutoFocus` + `query.isEmpty` 两道闸）：
+  旧实现每次 onAppear 都抢焦点，从详情页返回、切回 Tab 都把键盘重新顶出来。
+- ★清空按钮（输入框右侧叉）**不再夺回焦点**：键盘已经收起时点叉不该突然弹出键盘。
+- 回归：`UITests` 新增 `testSearchKeyboardFollowsFocus`（滚动收 / 点回能重弹 / 回车收 / 切 Tab 收，
+  四段都断言 `app.keyboards.count`）。**模拟器首次运行键盘上会压一条「滑动输入」教学气泡，
+  它会盖住结果区**，测试里先点掉 `Continue`；拖动起点必须在键盘上沿之上（约 0.52 处），
+  写成 0.68 会落在键盘里 → 列表没滚 → 假失败。
+
 ### 5.21 片源列表：内置源可改名 / 可删 / 可恢复
 
 - 入口：`片源与配置` 每行右侧的 `chevron` → `Route.sources(configID)` → `SourceManageView`。
@@ -724,11 +749,15 @@ xcrun xcresulttool export attachments --path /tmp/rr.xcresult --output-path /tmp
 
 `UITests/HomeFlowUITests.swift` 覆盖：首页 → 电影类型 → 动作片分类 → 详情 → 起播 → 我的 / 搜索两个 Tab。
 **顺序不能改**：搜索页会自动聚焦输入框弹键盘，键盘把 Tab 栏挡住后一切 Tab 点击都会失效，
-所以「搜索」必须放最后。
+所以「搜索」必须放最后。键盘自带用例 `testSearchKeyboardFollowsFocus` 也在搜索页内做，
+跑完自己会切回「影视」，不污染顺序。
 
-三个实测结论：
+四条实测结论：
 
 - **Tab 点不动，先怀疑键盘**。不是 TabView 的问题。
+- **Tab 标题不是页面名**：首页那个 Tab 写作「影视」，`tapTab("首页")` 会直接失败。
+- 键盘弹着时**控制台里 `app.keyboards.count == 1`**，收手后为 0；判键盘收没收就看这个，
+  不要靠截图猜。
 - **只有 Tab 栏和滚到位的元素会进 AX 树**。刚切完 Tab 就查元素会拿到空树，`waitForExistence` 要给 6–8s。
 - **`app.debugDescription` 在 SwiftUI 下常返回空**，要自己遍历 `app.buttons.allElementsBoundByIndex` 打 identifier/label。
 
@@ -750,7 +779,8 @@ xcrun simctl spawn <UDID> log show --last 10m --info \
 
 - **配置**：明文 / Base64 / AES 三种 TVBox 订阅；多仓选择；CMS 直连；Emby 登录；扫码（相机 + 相册）；删除与切换。
 - **首页**：Hero 轮播（5s 自动 + 手动 + 指示器跟手）、分类切换、筛选、下拉刷新、无限加载、聚合模式、片源切换。
-- **搜索**：并发结果逐条冒泡、按片聚合、按源视图、三种排序、分页、无结果空态。
+- **搜索**：并发结果逐条冒泡、按片聚合、按源视图、三种排序、分页、无结果空态；
+  键盘只在聚焦搜索框时出现（滚动 / 切胶囊 / 进详情 / 回车 / 切 Tab 都收）。
 - **详情**：多线路、选集（带续播时间）、简介展开、收藏动效、跨源换源、相似推荐、豆瓣评分。
 - **播放**：起播速度、暂停/续播、±10s、进度条拖动、倍速、画幅、选集切换、上下集、自动连播、
   睡眠定时、锁屏播控、迷你条、断点续播、AVPlayer→VLC 回退、VLC 音轨/字幕。

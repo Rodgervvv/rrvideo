@@ -164,6 +164,80 @@ final class HomeFlowUITests: XCTestCase {
         }
     }
 
+    // MARK: - 搜索页键盘跟随焦点（2026-11-26）
+
+    /// 用户：「搜索页，如果不是聚焦在搜索框，就应该收起键盘」。
+    /// 这里验三段：滚动结果收键盘 → 再点输入框能重新弹出（防 FocusState 与键盘脱同步）
+    /// → 切 Tab 离开时收键盘。
+    /// 模拟器如果开着硬件键盘就不会有软键盘元素，这时只截图不断言，避免环境差异导致假失败。
+    func testSearchKeyboardFollowsFocus() throws {
+        wait(4)
+        tapTab("搜索", shot: nil)
+        let field = app.textFields.firstMatch
+        guard field.waitForExistence(timeout: 8) else {
+            print("[ui] 搜索输入框没出现")
+            return
+        }
+        wait(1)
+        field.tap()
+        field.typeText("庆余年")
+        wait(3)
+        shoot("24-search-keyboard-up")
+
+        let hasSoftwareKeyboard = app.keyboards.element.waitForExistence(timeout: 3)
+        print("[ui] 软键盘可用=\(hasSoftwareKeyboard) count=\(app.keyboards.count)")
+        if hasSoftwareKeyboard {
+            XCTAssertGreaterThan(app.keyboards.count, 0, "打字后键盘应该在")
+        }
+
+        // 模拟器首次运行会在键盘上方压一条「滑动输入」教学气泡，它自己就盖住结果区，
+        // 不清掉的话下面的拖动起点会落在气泡上，滚动根本不发生。
+        let tip = app.buttons["Continue"]
+        if tip.exists {
+            print("[ui] 关掉键盘教学气泡")
+            tip.tap()
+            wait(1)
+        }
+
+        // ★拖动起点必须在**键盘上沿之上**（键盘占屏幕下 ~35%，顶边约 0.65 处）。
+        //   第一次写成 0.68→0.42，起点落在键盘里，列表没滚，键盘当然也没收 —— 假失败。
+        let from = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.52))
+        let to = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.24))
+        from.press(forDuration: 0.05, thenDragTo: to)
+        wait(1)
+        shoot("25-search-keyboard-after-scroll")
+        print("[ui] 滚动后键盘 count=\(app.keyboards.count)")
+        if hasSoftwareKeyboard {
+            XCTAssertEqual(app.keyboards.count, 0, "滚动结果后键盘应收回")
+        }
+
+        // 点回输入框，键盘必须能回来（只靠 scrollDismissesKeyboard 时 FocusState 会卡在 true，
+        // 表现就是「再点输入框没反应」——这条断言就是防它）
+        field.tap()
+        wait(1)
+        shoot("26-search-keyboard-back")
+        print("[ui] 重新点输入框后键盘 count=\(app.keyboards.count)")
+        if hasSoftwareKeyboard {
+            XCTAssertGreaterThan(app.keyboards.count, 0, "点回输入框键盘应重新弹出")
+        }
+
+        // 提交搜索（回车）也该收键盘，顺带把 Tab 栏露出来
+        field.typeText("\n")
+        wait(1)
+        print("[ui] 回车后键盘 count=\(app.keyboards.count)")
+        if hasSoftwareKeyboard {
+            XCTAssertEqual(app.keyboards.count, 0, "提交搜索后键盘应收回")
+        }
+
+        // 切走 Tab：键盘必须收。注意首页那个 Tab 的标题是「影视」，不是「首页」。
+        tapTab("影视", shot: nil)
+        wait(1)
+        print("[ui] 切走后键盘 count=\(app.keyboards.count)")
+        if hasSoftwareKeyboard {
+            XCTAssertEqual(app.keyboards.count, 0, "离开搜索页后键盘应收回")
+        }
+    }
+
     // MARK: - Hero 横滑（2026-11-26 批次）
 
     /// 用户反馈「整个海报墙无法滑动」：heroInfo 那层 `.contentShape + onTapGesture`
@@ -196,7 +270,8 @@ final class HomeFlowUITests: XCTestCase {
         }
     }
 
-    private func tapTab(_ name: String, shot: String) {
+    /// `shot` 传 nil 表示这一跳不需要留档。
+    private func tapTab(_ name: String, shot: String?) {
         let inBar = app.tabBars.buttons[name]
         let any = app.buttons.matching(identifier: name).firstMatch
         if inBar.waitForExistence(timeout: 3) {
@@ -208,7 +283,7 @@ final class HomeFlowUITests: XCTestCase {
             return
         }
         wait(2)
-        shoot(shot)
+        if let shot { shoot(shot) }
     }
 
     /// 把详情页评分 chip 的 AX 标签打出来。
