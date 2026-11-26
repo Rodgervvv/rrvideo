@@ -6,10 +6,11 @@
 > - 逐项功能盘点、平台取舍、142 条验收点、分阶段门禁 → `../docs/IOS_PORT_PLAN.md`
 > - 鸿蒙原工程的权威文档 → `../HANDOFF.md`（**仅作行为基线参考**，不要照它的 ArkUI 结论改 iOS 代码）
 >
-> 最后更新：**2026-11-26（第十四批）**。当前验证到「iPhoneOS 目标编译通过 + **七个 macOS 侧回归脚本**通过 +
-> `testHomeFlow` 等 **5 条 XCUITest 全绿**（iPhone 18 Pro Max / iOS 27.2 模拟器）+
-> iPhone 15 Pro Max 已签名安装（`devicectl` 安装成功）」。首页 CMS 列表、详情页、内置源导入、
-> 播放器默认横屏 / 竖屏状态栏 / 画中画按钮、播放设置面板已过模拟器截图目验；
+> 最后更新：**2026-11-26（第十五批：正式待办收尾）**。当前验证到「iPhoneOS 目标编译通过 +
+> **八个 macOS 侧回归脚本**通过 + `testHomeFlow` 等 **5 条 XCUITest 全绿**
+> （iPhone 18 Pro Max / iOS 27.2 模拟器）+ iPhone 15 Pro Max 已重新签名安装并启动」。
+> 本轮新增：失败自动原地重试与切线路、8 秒断流 watchdog、耳机拔出/来电中断、
+> AV 路径拖动预览、VLC 睡眠定时修复、高清海报开关接线、主页/海报/迷你条/播放面板无障碍标签。
 > 播放内核真机解码、广告代理、AirPlay、PiP 悬浮窗、后台/长时性能仍待真机（§7.4）。
 
 ---
@@ -23,7 +24,7 @@
 | 目标设备 | iPhone 15 Pro Max（430 × 932 pt），iPhone-only（`TARGETED_DEVICE_FAMILY=1`） |
 | 最低系统 | iOS 17.0 |
 | 技术栈 | SwiftUI + UIKit 混合；无第三方 UI 库 |
-| 代码规模 | 52 个 App `.swift` / 约 15.4k 行；另有 QuickJS C 桥 445 行、`host.js` 428 行、1 个 UI 测试（5 条用例） |
+| 代码规模 | 53 个 App `.swift` / 约 15.8k 行；另有 QuickJS C 桥 445 行、`host.js` 428 行、1 个 UI 测试（5 条用例） |
 | 工程生成 | XcodeGen（`project.yml`）→ `RRVideo.xcodeproj`（**`.xcodeproj` 可随时重新生成，不要手改**） |
 | 构建状态 | 设备版与模拟器版均 `** BUILD SUCCEEDED **`（`CODE_SIGNING_ALLOWED=NO`） |
 | 产物 | `RRVideo.app` ≈ 109MB（含 MobileVLCKit 动态框架 1GB 源中的 arm64 切片），`RRVideo.debug.dylib` ≈ 11.7MB |
@@ -95,6 +96,8 @@ bash scripts/spider-config-probe/run.sh # type3 配置解析与向后兼容
 bash scripts/jsspider-probe/run.sh      # type3 全入口 + HTTP 驱动与相对模块
 bash scripts/series-probe/run.sh        # 多季合并：季号归一 / 基名 / 保守闸门
 bash scripts/classtree-probe/run.sh     # 两级分类恢复 + 分类页筛选器装配
+bash scripts/ratings-probe/run.sh       # 多平台评分清洗 / 匹配 / TTL
+bash scripts/playback-recovery-probe/run.sh  # 播放重试/换线路/放弃策略
 ```
 
 全部必须全绿再动代码。它们直接在 macOS 上编译同一份源码运行，
@@ -843,10 +846,14 @@ globalThis.__lastResult = out;
 
 | 项 | 现状 | 落点 |
 |---|---|---|
-| 拼音搜索 | 未做 | `SearchView` 的匹配函数（原工程在 `common/` 有拼音表） |
+| 拼音搜索 | **暂不做**（用户 2026-11-26 明确） | CMS/type3 源只认中文，本地无全站片名索引 |
 | 多季合并 | **已做**（2026-11-26）：`Core/TitleKey` 归一 + `Core/SeriesMerge` 聚合，首页出「共N季」系列卡；点进详情带各季，可切季。回归脚本 `scripts/series-probe/run.sh` | 同一部剧在不同源命名差异过大（如「庆余年 第二季」vs「庆余年2」）仍可能分家，靠 `TitleKey` 的季标记表兜 |
 | Trakt 评分 | **已接完**（2026-11-25）：设置页「评分来源 → Trakt Client ID」填入即生效，留空则该 chip 不显示 | 若要改成 OAuth 登录式（而非手填 client_id），再动 `RatingsApi.fetchTrakt` |
-| 无障碍走查 | 未做 | 全站 `accessibilityLabel`；重点 Hero、播放器控件、海报网格 |
+| 无障碍走查 | **主要页面已补**（2026-11-26）：Hero、`PosterCard`、迷你播放条、播放面板、播放器顶栏/中央控件均有标签。全站 VoiceOver 逐页走查与 Dynamic Type 仍待真机 | `UI/HomeView.swift`、`UI/Theme.swift`、`Playback/PlayerScreen.swift` |
+| 播放恢复 | **已做**（2026-11-26）：失败先原地重试 2 次，再自动切下一线路 2 次；8 秒无进展触发同一恢复流程；跨源换片需重建详情，不在自动恢复内 | `Core/PlaybackRecoveryPolicy.swift`、`Playback/PlaybackHost.swift`、`scripts/playback-recovery-probe` |
+| 音频中断 | **已做**（2026-11-26）：来电/中断暂停并在 `shouldResume` 时恢复；耳机拔出即暂停 | `PlaybackHost.installAudioObservers()` |
+| 拖动预览 | **已做**（2026-11-26，仅 AVPlayer）：2 秒一档抽帧缓存；VLC 自绘不提供缩略图 | `PlaybackHost.previewImage(at:)`、`PlayerScreen.scrubBar` |
+| 高清海报 | **已接线**（2026-11-26）：设置开关经 EnvironmentKey 作用到所有 `PosterImage` | `UI/PosterImage.swift`、`App/RRVideoApp.swift` |
 | 外挂字幕 | 未做（系统内核不支持，VLC 路径支持轨选择） | 若要做，走 VLC 侧 + 字幕文件下载 |
 | 弹幕 | 未做（原工程也没有） | —— |
 
@@ -861,6 +868,10 @@ globalThis.__lastResult = out;
 
 另外要验：本地网络权限弹窗（拒绝后代理全废）、后台/锁屏播控、耳机拔出暂停、来电打断、
 蜂窝/WiFi 切换、长时间播放的耗电与内存（VLC 尤其）。
+
+**2026-11-26 新增、仅完成代码与模拟器验证的项**：自动换线路、8 秒断流恢复、耳机拔出/来电中断、
+AV 路径拖动预览、VLC 路径睡眠定时、高清海报开关。它们必须真机逐项确认；
+尤其自动换线路要准备“第一条线路坏、第二条可用”的源，断流要能在播放中切飞行模式复现。
 
 ### 7.5 顺手可做的小事
 
@@ -893,8 +904,9 @@ globalThis.__lastResult = out;
 | `scripts/ratings-probe/run.sh` | 片名清洗 / 类型护栏 / 烂番茄正则（含"年份字段后跟 `-`"这条）/ IMDb JSONP 剥壳 / 评分 TTL 三档 / Trakt 空凭据不发请求 / TVmaze 打分。加 `--live` 额外打真实 IMDb+烂番茄，跑三个样本：`Madden`（英文名）/ `奥德赛2026`（中文名+年份护栏）/ `马登`（**必须全空** fail-open） | 改 `RatingsApi.swift` / `TvmazeApi.swift` / `TitleMeta.swift` / `MetaService.swift` 后 |
 | `scripts/series-probe/run.sh` | 季号归一（中文数字 / 第N部·辑 / S02 / 括号季）/ 基名剥离 / 保守闸门 / 同源去重 / 代表条优先当前源 | 改 `TitleKey.swift` / `SeriesMerge.swift` 后 |
 | `scripts/classtree-probe/run.sh` | 扁平 class 表恢复两级（无限源形态 / 不误伤真平铺 / 尊重已有 pid / 部分缺 pid）/ 推荐别名剔除 / 筛选器装配（类型→排序→源维度→兜底年份地区，Emby 不给年份）/ 键名归一 | 改 `ClassTree.swift` / `CategoryFilters.swift` / `MediaTypeCatalog.swift` 后 |
+| `scripts/playback-recovery-probe/run.sh` | 播放恢复策略：原地重试上限 / 换线路上限 / 无线路可换 / 0 与负数配置 | 改 `PlaybackRecoveryPolicy.swift` 或恢复流程后 |
 
-七个都是 **macOS 本地编译源码直跑**，不需要模拟器。加断言比加 UI 测试划算得多。
+八个都是 **macOS 本地编译源码直跑**，不需要模拟器。加断言比加 UI 测试划算得多。
 
 ★ `ratings-probe` 直接拿 `Core/*.swift` 编，所以**这四个文件不能 import SwiftUI/UIKit**
 （`TitleCleaner.kindHint` 就是为此把类型判定从 `MediaKind` 挪出来的）。
@@ -928,6 +940,11 @@ xcrun xcresulttool export attachments --path /tmp/rr.xcresult --output-path /tmp
 **顺序不能改**：搜索页会自动聚焦输入框弹键盘，键盘把 Tab 栏挡住后一切 Tab 点击都会失效，
 所以「搜索」必须放最后。键盘自带用例 `testSearchKeyboardFollowsFocus` 也在搜索页内做，
 跑完自己会切回「影视」，不污染顺序。
+
+★**真机 XCUITest 当前不可用**（2026-11-26 实测）：App 本体能正常签名安装，但
+`RRVideoUITests` 的 `com.rodger.rrvideo.uitests.xctrunner` 需要 Xcode 登录 Apple ID 才能生成
+临时描述文件；本机 Xcode 无账号，`-allowProvisioningUpdates` 报 `No Accounts`。
+因此真机深水区只能人工点验，或先用 Xcode 登录账号后再跑设备测试。
 
 四条实测结论：
 
@@ -1046,7 +1063,7 @@ xcrun simctl spawn <UDID> log show --last 10m --info \
 - [x] `scripts/fetch-vlckit.sh` 跑过，`Vendor/MobileVLCKit-binary/` 存在
 - [x] `xcodegen generate` + `xcodebuild` 得到 `** BUILD SUCCEEDED **`
 - [x] `nm -u .../RRVideo.debug.dylib | grep -c VLC` 结果 > 0（确认 VLC 没被静默降级）
-- [x] 四个回归脚本全绿
+- [x] 八个回归脚本全绿（2026-11-26 含 playback-recovery）
 - [x] Xcode 里配好 Team，真机能 Run
 - [ ] 真机允许「本地网络」权限，能添加一个 CMS 源并播出画面
 - [x] 读过 §5 的 9 条不变量
@@ -1090,8 +1107,8 @@ xcodebuild test -project RRVideo.xcodeproj -scheme RRVideo \
   -resultBundlePath /tmp/rr.xcresult -only-testing:RRVideoUITests/HomeFlowUITests
 xcrun xcresulttool export attachments --path /tmp/rr.xcresult --output-path /tmp/shots
 
-# 七个离线回归脚本（无需模拟器/真机）
-for p in adfilter jse spider-config jsspider series classtree ratings; do
+# 八个离线回归脚本（无需模拟器/真机）
+for p in adfilter jse spider-config jsspider series classtree ratings playback-recovery; do
   bash scripts/$p-probe/run.sh || echo "FAILED: $p"
 done
 ```

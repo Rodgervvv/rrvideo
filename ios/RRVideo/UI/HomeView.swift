@@ -286,6 +286,21 @@ struct HomeView: View {
         .clipped()
         .contentShape(Rectangle())
         .onTapGesture { router.push(.detail(movie)) }
+        .accessibilityElement(children: .ignore)
+        .accessibilityAddTraits(.isButton)
+        .accessibilityLabel(heroAccessibilityText(movie))
+        .accessibilityHint("双击查看详情")
+    }
+
+    /// 读屏：片名 + 评分/年份/类型 + 简介摘要，不把整段简介念完。
+    private func heroAccessibilityText(_ movie: Movie) -> String {
+        var parts = [movie.name]
+        if heroRating > 0 { parts.append(String(format: "评分 %.1f", heroRating)) }
+        let meta = heroMetaItems(movie).joined(separator: "，")
+        if !meta.isEmpty { parts.append(meta) }
+        let summary = heroSummary(movie)
+        if !summary.isEmpty { parts.append(String(summary.prefix(80))) }
+        return parts.joined(separator: "，")
     }
 
     /// 首屏大图发现源图偏小 → 走封面链补高清，**先落盘再换 URL**（换上去是瞬时的）。

@@ -231,6 +231,15 @@ struct PosterCard: View {
         }
         .buttonStyle(PressScaleButtonStyle(scale: 0.96))
         .accessibilityIdentifier("poster-\(movie.id)")
+        .accessibilityLabel(accessibilityText)
+    }
+
+    private var accessibilityText: String {
+        var parts = [movie.name]
+        if !movie.remarks.isEmpty { parts.append(movie.remarks) }
+        if let sourceName, !sourceName.isEmpty { parts.append(sourceName) }
+        if !movie.metaLine.isEmpty { parts.append(movie.metaLine) }
+        return parts.joined(separator: "，")
     }
 }
 

@@ -63,6 +63,10 @@ struct PlayerScreen: View {
     @State private var scrubValue: Double = 0
     @State private var hintText: String?
     @State private var hintTask: Task<Void, Never>?
+    @State private var previewImage: UIImage?
+    @State private var previewTask: Task<Void, Never>?
+    @State private var previewCache: [Int: UIImage] = [:]
+    @State private var previewBucket: Int?
     /// ★窗口安全区必须是 `@State`，不能在 body 里现读 `OrientationManager.shared.windowInsets`。
     /// 原因：旋转瞬间 SwiftUI 会按**旧窗口**的安全区算一次布局，而 window 的 insets 要等
     /// 转场结束才更新；body 不会因此重算，于是横屏一直沿用竖屏的 l/r=0 →
@@ -131,7 +135,12 @@ struct PlayerScreen: View {
             //   藏起来既不美观也会让底部控件贴着屏幕物理边缘。
             .statusBarHidden(landscape)
             .persistentSystemOverlays(.visible)
-            .onChange(of: geo.size) { _, newValue in
+            .onChange(of: host.recoveryNotice) { _, notice in
+            guard let notice else { return }
+            showHint(notice)
+            host.consumeRecoveryNotice()
+        }
+        .onChange(of: geo.size) { _, newValue in
                 // 尺寸变化 = 转了屏（或分屏尺寸变了）。安全区此刻可能还没跟上，
                 // 立刻读一次 + 0.35s 后再读一次（转场结束才是最终值）。
                 refreshInsets(stage: "size \(Int(newValue.width))x\(Int(newValue.height))")
@@ -435,6 +444,23 @@ struct PlayerScreen: View {
                     ? min(1, max(0, (scrubbing ? scrubValue : host.position) / host.duration)) : 0
                 let bufferProgress = host.duration > 0
                     ? min(1, max(0, host.buffered / host.duration)) : 0
+
+                // 拖动时在进度条上方浮出画面预览；VLC 没有帧生成器，取不到就不显示空框。
+                if scrubbing, let previewImage {
+                    Image(uiImage: previewImage)
+                        .resizable()
+                        .aspectRatio(contentMode: .fill)
+                        .frame(width: 160, height: 90)
+                        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .strokeBorder(Color.white.opacity(0.2), lineWidth: 0.5))
+                        .shadow(color: .black.opacity(0.45), radius: 8, y: 3)
+                        .position(x: min(max(80, geo.size.width * progress), max(80, geo.size.width - 80)),
+                                  y: -36)
+                        .allowsHitTesting(false)
+                        .transition(.opacity)
+                }
+
                 ZStack(alignment: .leading) {
                     Capsule().fill(Color.white.opacity(0.2)).frame(height: 3)
                     Capsule().fill(Color.white.opacity(0.32))
@@ -455,11 +481,15 @@ struct PlayerScreen: View {
                             hideTask?.cancel()
                             let ratio = min(1, max(0, value.location.x / max(1, geo.size.width)))
                             scrubValue = ratio * host.duration
+                            requestPreview(at: scrubValue)
                         }
                         .onEnded { value in
                             let ratio = min(1, max(0, value.location.x / max(1, geo.size.width)))
                             host.seek(to: ratio * host.duration)
                             scrubbing = false
+                            previewTask?.cancel()
+                            previewImage = nil
+                            previewBucket = nil
                             scheduleHide()
                         }
                 )
@@ -572,6 +602,31 @@ struct PlayerScreen: View {
             b=\(Int(fresh.bottom), privacy: .public) l=\(Int(fresh.left), privacy: .public) \
             r=\(Int(fresh.right), privacy: .public)
             """)
+    }
+
+    /// 2 秒一档取帧并缓存，拖动时不会每一帧都生成缩略图。
+    private func requestPreview(at seconds: Double) {
+        let bucket = max(0, Int(seconds / 2))
+        guard bucket != previewBucket else { return }
+        previewBucket = bucket
+        if let cached = previewCache[bucket] {
+            previewImage = cached
+            return
+        }
+        previewTask?.cancel()
+        previewTask = Task {
+            let image = await host.previewImage(at: seconds)
+            guard !Task.isCancelled else { return }
+            await MainActor.run {
+                guard scrubbing, self.previewBucket == bucket else { return }
+                guard let image else { return }
+                previewCache[bucket] = image
+                if previewCache.count > 12, let oldest = previewCache.keys.min() {
+                    previewCache.removeValue(forKey: oldest)
+                }
+                previewImage = image
+            }
+        }
     }
 
     private func showHint(_ text: String) {
@@ -694,6 +749,8 @@ struct PlayerPanelSheet: View {
                                 }
                                 .pressable(0.94)
                                 .accessibilityIdentifier("panel-episode-\(index)")
+                                .accessibilityLabel(episode.name)
+                                .accessibilityAddTraits(selected ? .isSelected : [])
                             }
                         }
                     }
@@ -728,6 +785,8 @@ struct PlayerPanelSheet: View {
                         .background(Capsule().fill(selected ? AppTheme.accent : AppTheme.surfaceRaised))
                 }
                 .pressable(0.92)
+                .accessibilityLabel("倍速 \(rate == 1.0 ? "1" : String(format: "%g", rate)) 倍")
+                .accessibilityAddTraits(selected ? .isSelected : [])
             }
         }
     }
@@ -751,6 +810,8 @@ struct PlayerPanelSheet: View {
                 .pressable(0.92)
                 .disabled(host.engineKind == .vlc)
                 .opacity(host.engineKind == .vlc ? 0.4 : 1)
+                .accessibilityLabel("画幅 \(mode.rawValue)")
+                .accessibilityAddTraits(selected ? .isSelected : [])
             }
             if host.engineKind == .vlc {
                 Text("VLC 内核按完整画面显示")
@@ -779,6 +840,7 @@ struct PlayerPanelSheet: View {
                             .background(Capsule().fill(AppTheme.surfaceRaised))
                     }
                     .pressable(0.92)
+                    .accessibilityLabel("音轨 \(track.name)")
                 }
             }
         }
@@ -798,6 +860,7 @@ struct PlayerPanelSheet: View {
                         .background(Capsule().fill(AppTheme.surfaceRaised))
                 }
                 .pressable(0.92)
+                .accessibilityLabel("关闭字幕")
                 ForEach(host.subtitleTracks, id: \.index) { track in
                     Button {
                         host.selectSubtitleTrack(track.index)
@@ -811,6 +874,7 @@ struct PlayerPanelSheet: View {
                             .background(Capsule().fill(AppTheme.surfaceRaised))
                     }
                     .pressable(0.92)
+                    .accessibilityLabel("字幕 \(track.name)")
                 }
             }
         }
@@ -833,6 +897,7 @@ struct PlayerPanelSheet: View {
                         .background(Capsule().fill(AppTheme.surfaceRaised))
                 }
                 .pressable(0.92)
+                .accessibilityLabel("定时关闭 \(minutes) 分钟")
             }
             if let deadline = host.sleepDeadline {
                 Text("剩余 \(TitleMeta.durationText(deadline.timeIntervalSinceNow))")
@@ -884,6 +949,7 @@ struct MiniPlayerBar: View {
                     }
                 }
                 .buttonStyle(.plain)
+                .accessibilityLabel("打开播放器，\(host.title)，\(host.episodeTitle.isEmpty ? "继续播放" : host.episodeTitle)")
 
                 Button {
                     host.togglePlay()
@@ -894,6 +960,7 @@ struct MiniPlayerBar: View {
                         .frame(width: 36, height: 36)
                 }
                 .pressable(0.9)
+                .accessibilityLabel(host.isPlaying ? "暂停" : "播放")
 
                 Button {
                     host.stop()
@@ -904,6 +971,7 @@ struct MiniPlayerBar: View {
                         .frame(width: 32, height: 32)
                 }
                 .pressable(0.9)
+                .accessibilityLabel("关闭播放")
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 8)

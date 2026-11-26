@@ -107,9 +107,8 @@ final class HomeFlowUITests: XCTestCase {
                 reportOrientation("再切回横屏后")
 
                 // 画中画按钮：点一下，看系统悬浮窗有没有真的起来。
-                // ★模拟器上 `isPictureInPictureSupported()` 恒为 true，但真正 start 常失败
-                //   （没有真实的 system-wide PiP 会话），所以这里**只记录不硬断言**：
-                //   真机验收看 `[ui] PiP` 那几行 + 截图。
+                // ★模拟器上 `isPictureInPictureSupported()` 实测**恒为 false**（2026-11-26），
+                //   所以这里**只记录不硬断言**：真机验收看 `[ui] PiP` 那几行 + 截图。
                 ensurePlayerControls()
                 let pip = app.buttons["player-pip"]
                 guard pip.exists else {

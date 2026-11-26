@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 struct SearchGroup: Identifiable {
     let key: String
@@ -229,6 +230,12 @@ struct SearchView: View {
         //   换展示方式 / 换排序 / 离开页面都算「不再聚焦」，一律 resign。
         .onChange(of: mode) { _, _ in focused = false }
         .onChange(of: sort) { _, _ in focused = false }
+        // FocusState 已置 false 但键盘偶发不跟随时，显式 resign 兜底。
+        .onChange(of: focused) { _, isFocused in
+            guard !isFocused else { return }
+            UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder),
+                                            to: nil, from: nil, for: nil)
+        }
         .onDisappear { focused = false }
     }
 
@@ -238,6 +245,16 @@ struct SearchView: View {
             resultsHeader
             content
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .contentShape(Rectangle())
+        // 页面空白区（尤其 0 结果的空态）没有 ScrollView，光靠
+        // `.scrollDismissesKeyboard` 不会触发；整页拖动都视为离开搜索框。
+        .simultaneousGesture(
+            DragGesture(minimumDistance: 12)
+                .onChanged { _ in
+                    if focused { focused = false }
+                }
+        )
         .background(AppTheme.background.ignoresSafeArea())
         .toolbar(.hidden, for: .navigationBar)
     }

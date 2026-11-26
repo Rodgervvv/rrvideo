@@ -52,6 +52,20 @@ final class PlaybackHost: ObservableObject {
     /// 当前集的上游真实地址（代理失败降级重试用）
     private var upstreamURL: URL?
 
+    // MARK: 播放恢复
+    /// 失败/断流恢复提示。播放页 `onChange` 消费后调用 `consumeRecoveryNotice()`。
+    @Published private(set) var recoveryNotice: String?
+    private let recoveryPolicy = PlaybackRecoveryPolicy()
+    private var recoveryRetries = 0
+    private var lineSwitches = 0
+    private var recoveryInFlight = false
+    private var lastProgressAt = Date()
+    private var lastObservedPosition: Double = -1
+    private var didObservePlayback = false
+    private var watchdogTimer: Timer?
+    private var audioObservers: [NSObjectProtocol] = []
+    private var wasPlayingBeforeInterruption = false
+
     enum AspectMode: String, CaseIterable {
         case fit = "适应"
         case fill = "填充"
@@ -73,6 +87,8 @@ final class PlaybackHost: ObservableObject {
         installEndObserver()
         installRemoteCommands()
         installVLCBridge()
+        installAudioObservers()
+        installWatchdog()
         adSkip.onSeek = { [weak self] target in
             self?.seek(to: target, precise: true)
         }
@@ -85,6 +101,8 @@ final class PlaybackHost: ObservableObject {
         if let timeObserver { player.removeTimeObserver(timeObserver) }
         if let endObserver { NotificationCenter.default.removeObserver(endObserver) }
         sleepTimer?.invalidate()
+        watchdogTimer?.invalidate()
+        audioObservers.forEach { NotificationCenter.default.removeObserver($0) }
     }
 
     func attach(store: AppStore) {
@@ -99,6 +117,7 @@ final class PlaybackHost: ObservableObject {
         // 播放页收起后图层还在，悬浮窗才能继续放。
         PiPPresenter.shared.bind(player: player)
         self.request = request
+        resetRecoveryState()
         title = request.movie.name
         episodeTitle = request.currentEpisode?.name ?? ""
         isFullPlayerPresented = true
@@ -193,6 +212,7 @@ final class PlaybackHost: ObservableObject {
         didApplyInitialSeek = false
         position = 0
         duration = 0
+        resetRecoveryState()
         beginEpisodeLoad()
         Task { await loadCurrentEpisode(autoPlay: true) }
     }
@@ -232,6 +252,7 @@ final class PlaybackHost: ObservableObject {
         request = req
         episodeTitle = req.currentEpisode?.name ?? ""
         didApplyInitialSeek = false
+        resetRecoveryState()
         beginEpisodeLoad()
         Task { await loadCurrentEpisode(autoPlay: auto || isPlaying) }
     }
@@ -243,6 +264,7 @@ final class PlaybackHost: ObservableObject {
         request = req
         episodeTitle = req.currentEpisode?.name ?? ""
         didApplyInitialSeek = false
+        resetRecoveryState()
         beginEpisodeLoad()
         Task { await loadCurrentEpisode(autoPlay: true) }
     }
@@ -306,13 +328,18 @@ final class PlaybackHost: ObservableObject {
         proxyActive = false
         adRetried = false
         adSkip.reset()
+        lastProgressAt = Date()
+        lastObservedPosition = -1
+        didObservePlayback = false
     }
 
-    private func loadCurrentEpisode(autoPlay: Bool) async {
+    private func loadCurrentEpisode(autoPlay: Bool, resumeAt: Double? = nil) async {
         guard let req = request, let episode = req.currentEpisode else {
             errorText = "没有可播放的剧集"
             return
         }
+        // 新一次加载开始：允许后续失败再次进入恢复流程。
+        recoveryInFlight = false
         loadToken += 1
         let token = loadToken
         isLoading = true
@@ -347,7 +374,9 @@ final class PlaybackHost: ObservableObject {
 
             let resumeMs = settings?.autoResume == true
                 ? (store?.resume(movie: req.movie, episodeIndex: req.episodeIndex)?.positionMs ?? 0) : 0
-            var startAt = resumeMs > 5000 ? resumeMs / 1000 : 0
+            var startAt = resumeAt ?? (resumeMs > 5000 ? resumeMs / 1000 : 0)
+            // 恢复流程传的是秒；过小的值没有意义，直接从头开始。
+            if let resumeAt, resumeAt < 3 { startAt = 0 }
             // 起播点若正好落在广告区间内，直接改到区间尾（需要先拿到区间，见下方 prepare）
             // 注意：判断内核类型必须用**上游地址**的扩展名 —— 代理地址是 /p/<base64>，没有扩展名。
             let ext = source.url.pathExtension.lowercased()
@@ -407,8 +436,8 @@ final class PlaybackHost: ObservableObject {
         } catch {
             guard token == loadToken else { return }
             isLoading = false
-            errorText = error.localizedDescription
             isPlaying = false
+            handlePlaybackFailure(error.localizedDescription)
         }
     }
 
@@ -480,9 +509,10 @@ final class PlaybackHost: ObservableObject {
                     if VLCBridge.isAvailable && !self.forceVLC {
                         self.forceVLC = true
                         self.errorText = nil
-                        Task { await self.loadCurrentEpisode(autoPlay: true) }
+                        Task { await self.loadCurrentEpisode(autoPlay: true,
+                                                             resumeAt: self.position) }
                     } else {
-                        self.errorText = item.error?.localizedDescription ?? "视频解码失败"
+                        self.handlePlaybackFailure(item.error?.localizedDescription ?? "视频解码失败")
                     }
                 default:
                     break
@@ -504,7 +534,10 @@ final class PlaybackHost: ObservableObject {
                     if seconds.isFinite, seconds > 0 { self.duration = seconds }
                 }
                 let seconds = time.seconds
-                if seconds.isFinite { self.position = max(0, seconds) }
+                if seconds.isFinite {
+                    self.position = max(0, seconds)
+                    self.noteProgress(seconds)
+                }
                 if let range = item.loadedTimeRanges.first?.timeRangeValue {
                     self.buffered = range.start.seconds + range.duration.seconds
                 }
@@ -525,6 +558,7 @@ final class PlaybackHost: ObservableObject {
             Task { @MainActor in
                 guard let self, self.engineKind == .vlc else { return }
                 self.position = pos
+                self.noteProgress(pos)
                 if dur > 0 { self.duration = dur }
                 if !self.proxyActive, self.isPlaying, let target = self.adSkip.maybeSkip(current: pos) {
                     self.vlc.seek(to: target)
@@ -556,7 +590,7 @@ final class PlaybackHost: ObservableObject {
             Task { @MainActor in
                 guard let self else { return }
                 self.isPlaying = false
-                self.errorText = message
+                self.handlePlaybackFailure(message)
             }
         }
     }
@@ -589,9 +623,181 @@ final class PlaybackHost: ObservableObject {
     }
 
     private func pauseForSleep() {
-        player.pause()
+        // 两个内核都要暂停：只停 AVPlayer 时 VLC 会继续出画面，
+        // 而 isPlaying 已被置 false，按钮状态与实际相反。
+        if engineKind == .vlc {
+            vlc.pause()
+        } else {
+            player.pause()
+        }
         isPlaying = false
         saveProgress(force: true)
+    }
+
+    // MARK: - 播放恢复（自动换线路 / 断流 watchdog）
+
+    func consumeRecoveryNotice() {
+        recoveryNotice = nil
+    }
+
+    private func resetRecoveryState() {
+        recoveryRetries = 0
+        lineSwitches = 0
+        recoveryInFlight = false
+        lastProgressAt = Date()
+        lastObservedPosition = -1
+        didObservePlayback = false
+    }
+
+    /// 只有时间真的前进才算“有进展”。KVO 的 periodic observer 在卡住时也会照常回调，
+    /// 不能拿回调次数当存活依据。
+    private func noteProgress(_ seconds: Double) {
+        guard seconds.isFinite else { return }
+        if abs(seconds - lastObservedPosition) > 0.2 {
+            lastObservedPosition = seconds
+            lastProgressAt = Date()
+            if seconds > 0.2 { didObservePlayback = true }
+        }
+    }
+
+    private func installWatchdog() {
+        watchdogTimer?.invalidate()
+        watchdogTimer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
+            Task { @MainActor in self?.checkForStall() }
+        }
+    }
+
+    private func checkForStall() {
+        guard request != nil, isPlaying, !isLoading, errorText == nil,
+              didObservePlayback,
+              Date().timeIntervalSince(lastProgressAt) > 8 else { return }
+
+        switch engineKind {
+        case .av:
+            guard player.currentItem?.status == .readyToPlay,
+                  player.timeControlStatus == .waitingToPlayAtSpecifiedRate else { return }
+        case .vlc:
+            guard vlc.isPlaying else { return }
+        }
+
+        RLog.playback.info("stall watchdog: >8s without progress, recovering")
+        handlePlaybackFailure("播放已停滞超过 8 秒")
+    }
+
+    /// 所有失败最终都从这里走：先原地重试，仍失败再换下一条线路，达到上限才报错。
+    /// `recoveryInFlight` 防同一轮里 KVO、VLC delegate、watchdog 各自重载。
+    private func handlePlaybackFailure(_ message: String) {
+        guard request != nil, !recoveryInFlight else { return }
+        let canSwitch = (request?.groupIndex ?? 0) + 1 < (request?.groups.count ?? 0)
+        let action = recoveryPolicy.action(retries: recoveryRetries,
+                                           lineSwitches: lineSwitches,
+                                           canSwitchLine: canSwitch)
+        switch action {
+        case .retrySameEpisode:
+            recoveryRetries += 1
+            recoveryInFlight = true
+            recoveryNotice = "播放中断，正在重试（\(recoveryRetries)/\(recoveryPolicy.maxRetriesPerLine)）"
+            RLog.playback.info("recovery: retry \(self.recoveryRetries) reason=\(message, privacy: .public)")
+            let resume = position
+            lastProgressAt = Date()
+            Task { await loadCurrentEpisode(autoPlay: true,
+                                            resumeAt: resume > 3 ? resume : nil) }
+        case .switchLine:
+            recoveryInFlight = true
+            if switchToNextLine() {
+                lineSwitches += 1
+                recoveryRetries = 0
+            } else {
+                recoveryInFlight = false
+                errorText = message
+                isPlaying = false
+            }
+        case .giveUp:
+            RLog.playback.error("recovery give up: \(message, privacy: .public)")
+            isLoading = false
+            isPlaying = false
+            errorText = message
+        }
+    }
+
+    /// 自动切到下一条播放线路（仍属同一片源、保持同一集号/进度）。
+    /// 跨源换片需要重新拉详情，不在自动恢复范围内。
+    private func switchToNextLine() -> Bool {
+        guard var req = request, req.groupIndex + 1 < req.groups.count else { return false }
+        let resume = position
+        req.groupIndex += 1
+        let group = req.groups[req.groupIndex]
+        guard !group.episodes.isEmpty else { return false }
+        req.episodeIndex = min(req.episodeIndex, group.episodes.count - 1)
+        request = req
+        episodeTitle = req.currentEpisode?.name ?? ""
+        didApplyInitialSeek = false
+        beginEpisodeLoad()
+        recoveryNotice = "当前线路播放失败，已切换到「\(group.from)」"
+        RLog.playback.info("recovery: switch to line \(group.from, privacy: .public)")
+        Task { await loadCurrentEpisode(autoPlay: true, resumeAt: resume > 3 ? resume : nil) }
+        return true
+    }
+
+    // MARK: - 音频中断 / 路由变化
+
+    private func installAudioObservers() {
+        let center = NotificationCenter.default
+        audioObservers.append(center.addObserver(
+            forName: AVAudioSession.interruptionNotification, object: nil, queue: .main
+        ) { [weak self] note in
+            Task { @MainActor in self?.handleAudioInterruption(note) }
+        })
+        audioObservers.append(center.addObserver(
+            forName: AVAudioSession.routeChangeNotification, object: nil, queue: .main
+        ) { [weak self] note in
+            Task { @MainActor in self?.handleAudioRouteChange(note) }
+        })
+    }
+
+    private func handleAudioInterruption(_ note: Notification) {
+        guard let raw = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt,
+              let type = AVAudioSession.InterruptionType(rawValue: raw) else { return }
+        switch type {
+        case .began:
+            wasPlayingBeforeInterruption = isPlaying
+            if isPlaying { togglePlay() }
+        case .ended:
+            let rawOptions = note.userInfo?[AVAudioSessionInterruptionOptionKey] as? UInt ?? 0
+            let options = AVAudioSession.InterruptionOptions(rawValue: rawOptions)
+            if wasPlayingBeforeInterruption, options.contains(.shouldResume), !isPlaying {
+                togglePlay()
+            }
+            wasPlayingBeforeInterruption = false
+        @unknown default:
+            break
+        }
+    }
+
+    private func handleAudioRouteChange(_ note: Notification) {
+        guard let raw = note.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt,
+              let reason = AVAudioSession.RouteChangeReason(rawValue: raw) else { return }
+        // 耳机拔出：系统不会自动暂停，必须自己停，否则会突然外放。
+        if reason == .oldDeviceUnavailable, isPlaying {
+            togglePlay()
+        }
+    }
+
+    // MARK: - 拖动预览
+
+    /// 取播放位置附近的画面用于进度条拖动预览。VLC 是自绘 CVPixelBuffer，
+    /// 没有可用的 AVAssetImageGenerator，返回 nil，UI 只显示时间。
+    func previewImage(at seconds: Double) async -> UIImage? {
+        guard engineKind == .av,
+              let item = player.currentItem else { return nil }
+        let generator = AVAssetImageGenerator(asset: item.asset)
+        generator.appliesPreferredTrackTransform = true
+        generator.maximumSize = CGSize(width: 320, height: 180)
+        generator.requestedTimeToleranceBefore = CMTime(seconds: 0.5, preferredTimescale: 600)
+        generator.requestedTimeToleranceAfter = CMTime(seconds: 0.5, preferredTimescale: 600)
+        let time = CMTime(seconds: max(0, seconds), preferredTimescale: 600)
+        guard let (image, _) = try? await generator.image(at: time) else { return nil }
+        return UIImage(cgImage: image)
     }
 
     // MARK: - 系统集成

@@ -16,7 +16,22 @@ import UIKit
 ///
 /// ★不要把 `image` 的显隐绑到「是否加载完」以外的逻辑上：SwiftUI 里 `.task(id:)` 触发重载时
 ///   旧图会被清空，若同时把透明度写死成 0，就会出现「名字对、海报空」。
+/// 设置页「高清海报」开关。`PosterImage` 里的 `hd` 只是“此地适合高清”的意图，
+/// 最终是否走 1200px 池还要与用户开关相与，否则设置开关拨了也没有任何效果。
+struct HdPosterEnabledKey: EnvironmentKey {
+    static let defaultValue = true
+}
+
+extension EnvironmentValues {
+    var hdPosterEnabled: Bool {
+        get { self[HdPosterEnabledKey.self] }
+        set { self[HdPosterEnabledKey.self] = newValue }
+    }
+}
+
 struct PosterImage: View {
+    @Environment(\.hdPosterEnabled) private var hdPosterEnabled
+
     var urlString: String
     var cornerRadius: CGFloat = AppTheme.posterRadius
     /// 取高清池（1200px 降采样）而不是普通池（640px）
@@ -37,6 +52,9 @@ struct PosterImage: View {
     @State private var loadedURL: String = ""
     @State private var sweep = false
     @State private var sweepX: CGFloat = -80
+
+    /// 调用点意图与用户开关同时为真才取高清池。
+    private var useHD: Bool { hd && hdPosterEnabled }
 
     /// 全屏大图上，横图（16:9 之类的剧照）用 Cover 会被夸张放大 → 切模糊衬底 + 完整呈现
     private var isLandscapeShot: Bool {
@@ -149,12 +167,12 @@ struct PosterImage: View {
     }
 
     private func taskID(_ size: CGSize) -> String {
-        "\(urlString)|\(hd)|\(heroMode)|\(Int(size.width))x\(Int(size.height))|\(alts.first ?? "")"
+        "\(urlString)|\(useHD)|\(heroMode)|\(Int(size.width))x\(Int(size.height))|\(alts.first ?? "")"
     }
 
     private func load(drawn: CGSize) async {
         // 内存命中直接上屏，不播任何占位动画
-        if let cached = PosterStore.shared.memoryImage(urlString, hd: hd) {
+        if let cached = PosterStore.shared.memoryImage(urlString, hd: useHD) {
             image = cached
             loadedURL = urlString
             failed = false
@@ -182,7 +200,7 @@ struct PosterImage: View {
         for base in candidates {
             for attempt in 0...2 {
                 let target = attempt == 0 ? base : appendRetry(base, attempt)
-                if let loaded = await PosterStore.shared.image(urlString: target, hd: hd) {
+                if let loaded = await PosterStore.shared.image(urlString: target, hd: useHD) {
                     guard !Task.isCancelled else { return }
                     sweep = false
                     image = loaded

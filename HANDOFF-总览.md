@@ -18,7 +18,7 @@
 | 平台 | 目录 | 技术栈 | 代码规模 | 状态 |
 |---|---|---|---|---|
 | HarmonyOS | `entry/`（工程根） | ArkTS / ArkUI Stage，API 26 | 89 个 `.ets` / 33.7k 行 | **按需求已做完**，停在「待真机验收」 |
-| iOS | `ios/` | SwiftUI + UIKit，iOS 17+ | 52 个 `.swift` / 15.4k 行 | **主力在推**，模拟器全绿，真机基础验证 |
+| iOS | `ios/` | SwiftUI + UIKit，iOS 17+ | 53 个 `.swift` / 15.8k 行 | **主力在推**，模拟器全绿，真机基础验证 |
 
 两侧是**独立工程**，互相不影响（iOS 改动不碰 `entry/`，反之亦然）。
 `bundleName` 都是 `com.rodger.rrvideo`，但那是两个平台各自的独立应用，**不是同一个安装包**。
@@ -114,8 +114,8 @@ export DEVECO_SDK_HOME="/Applications/DevEco-Studio.app/Contents/sdk"
 ### 3.3 跑验收
 
 ```bash
-# iOS 七个离线探针（无需模拟器/真机，改广告/爬虫/分类/评分后必跑）
-cd ios && for p in adfilter jse spider-config jsspider series classtree ratings; do
+# iOS 八个离线探针（无需模拟器/真机，改广告/爬虫/分类/评分/恢复流程后必跑）
+cd ios && for p in adfilter jse spider-config jsspider series classtree ratings playback-recovery; do
   bash scripts/$p-probe/run.sh || echo "FAILED: $p"; done
 
 # iOS UI 回归（模拟器，5 条约 4 分钟）
@@ -184,7 +184,7 @@ RRVideo/
    - 远端仓库 `studyguy/rrvideo` → 实际 **`Rodgervvv/rrvideo`**；
    - 代理端口 `7897` → 实际 **`7890`**（且已写进仓库级 git config，无需手动加环境变量）；
    - `ios/HANDOFF.md` 说「`ios/` 整个目录未跟踪，先提交进 git」→ 早已入库（`26c0c9b`）；
-   - iOS 代码规模 40 文件/12.1k 行 → 实际 **52 文件/15.4k 行**；
+   - iOS 代码规模 40 文件/12.1k 行 → 实际 **53 文件/15.8k 行**；
    - 「工程未入库」从「已知风险 #1」里移除（已解除）。
 
 ### 5.3 没动的

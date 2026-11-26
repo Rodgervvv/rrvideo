@@ -23,6 +23,7 @@
 		1F6F8B2775E2D3F44A36C5E3 /* DetailView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 59A898E56ADD2F19A26CFCA0 /* DetailView.swift */; };
 		24ADEA3FB5874C3D0177E23C /* DialogCenter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0CADEFDDBA857F3859570905 /* DialogCenter.swift */; };
 		272D144503CFB96A25C3AF23 /* HLSAdProxy.swift in Sources */ = {isa = PBXBuildFile; fileRef = CAE5F826D75D3EE8DB8691BC /* HLSAdProxy.swift */; };
+		2769F72C089864D45EA2508D /* PlaybackRecoveryPolicy.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8393FF9FB27675EC614ABFCC /* PlaybackRecoveryPolicy.swift */; };
 		27F201B8014085252202E6D9 /* js in Resources */ = {isa = PBXBuildFile; fileRef = 8349E5B7C916B6CC8C091DAD /* js */; };
 		2878C773642920245340B56A /* PlayerScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = 291D34506E304762DDEA12CA /* PlayerScreen.swift */; };
 		2CEC361BE8A2F09FB6759C50 /* SeriesMerge.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0DEBA3E92F9FB00ECAB1CC3A /* SeriesMerge.swift */; };
@@ -152,6 +153,7 @@
 		81CC1A5C2D8CA1C272D569DF /* HomeFeedModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HomeFeedModel.swift; sourceTree = "<group>"; };
 		81E8A6B733F3E5EF32EC801E /* RRVideo.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = RRVideo.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		8349E5B7C916B6CC8C091DAD /* js */ = {isa = PBXFileReference; lastKnownFileType = folder; name = js; path = RRVideo/Resources/js; sourceTree = SOURCE_ROOT; };
+		8393FF9FB27675EC614ABFCC /* PlaybackRecoveryPolicy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlaybackRecoveryPolicy.swift; sourceTree = "<group>"; };
 		8946EF01ABAFB13BFC97D072 /* Models.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Models.swift; sourceTree = "<group>"; };
 		8A5FFDE37B0E2A89EB34FD17 /* Theme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Theme.swift; sourceTree = "<group>"; };
 		8C483C687BDFEE9F27351A17 /* SearchView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SearchView.swift; sourceTree = "<group>"; };
@@ -254,6 +256,7 @@
 				8946EF01ABAFB13BFC97D072 /* Models.swift */,
 				8C7C9E5D16CDCD9EA80F279E /* NetworkClient.swift */,
 				C1BE4147A929CF13AEF6C8FF /* Persistence.swift */,
+				8393FF9FB27675EC614ABFCC /* PlaybackRecoveryPolicy.swift */,
 				94BE47DC1473C39E53AEE2F4 /* PosterStore.swift */,
 				4C1A6F023F28116FF538BE72 /* RatingsApi.swift */,
 				FFC37B5E5B36E0F2A9B747F4 /* RLog.swift */,
@@ -555,6 +558,7 @@
 				F07C06621B0774F8065D7A20 /* Persistence.swift in Sources */,
 				5BCE59AC5C60CC1A7E0DC686 /* PiPPresenter.swift in Sources */,
 				BE8D2574EE3FEEB09B98104C /* PlaybackHost.swift in Sources */,
+				2769F72C089864D45EA2508D /* PlaybackRecoveryPolicy.swift in Sources */,
 				2878C773642920245340B56A /* PlayerScreen.swift in Sources */,
 				CAD351E0086520DF92E135F5 /* PosterImage.swift in Sources */,
 				C4208BC8E3A43AC128CC139C /* PosterStore.swift in Sources */,
