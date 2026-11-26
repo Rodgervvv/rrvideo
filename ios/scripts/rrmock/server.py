@@ -108,9 +108,25 @@ class Handler(BaseHTTPRequestHandler):
             self.wfile.write(data)
             return
 
+        # 播放流：`media/` 下若放了 HLS 分片就照原样吐出去（用来验播放器横竖屏与画中画）。
+        # 假数据里每部片都写 `<vod_id>.m3u8`，并不存在对应文件，所以**任何** `.m3u8`
+        # 都回同一份 `index.m3u8`；分片按真实文件名（seg0.ts …）取。
+        # 没有 `media/` 目录就 404 —— 和旧行为一致，不影响纯列表类测试。
         if parsed.path.startswith("/media/"):
-            self.send_response(404)
+            name = os.path.basename(parsed.path)
+            if name.endswith(".m3u8"):
+                name = "index.m3u8"
+            path = os.path.join(HERE, "media", name)
+            if not os.path.exists(path):
+                self.send_error(404)
+                return
+            data = open(path, "rb").read()
+            ctype = "application/vnd.apple.mpegurl" if name.endswith(".m3u8") else "video/mp2t"
+            self.send_response(200)
+            self.send_header("Content-Type", ctype)
+            self.send_header("Content-Length", str(len(data)))
             self.end_headers()
+            self.wfile.write(data)
             return
 
         ac = (query.get("ac") or [""])[0]

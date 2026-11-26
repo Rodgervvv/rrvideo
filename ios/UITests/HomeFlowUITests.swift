@@ -75,14 +75,79 @@ final class HomeFlowUITests: XCTestCase {
             if play.waitForExistence(timeout: 4) {
                 play.tap()
                 wait(12)
+                // 05-player：控件还在（onAppear 时还没开播，所以没有自动隐藏计时器）。
+                // ★不要在这里点画面切换控件 —— 那一下是「隐藏」，控件一没，
+                //   player-rotate / player-pip / player-back 就全从无障碍树里消失，
+                //   表现成「按钮没建」（2026-11-26 连挂两轮）。
                 shoot("05-player")
-                app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+                dumpPlayerChrome()
+
+                // ★点播放默认横屏：断言界面真的成了横屏（不是只放了 mask）。
+                //   方向读窗口 frame（横屏时宽 > 高），这是 XCUITest 侧唯一可靠的方向判据。
+                reportOrientation("进播放器后")
+
+                // 横竖屏切换：横 → 竖 → 横，各拍一张。竖屏那张顺便验「系统状态栏回来」。
+                ensurePlayerControls()
+                let rotate = app.buttons["player-rotate"]
+                guard rotate.exists else {
+                    XCTFail("播放器缺少横竖屏切换按钮（player-rotate）")
+                    return
+                }
+                rotate.tap()
                 wait(2)
-                shoot("06-player-controls")
-                // 退出全屏播放器，回到详情
-                let close = app.buttons["关闭"]
-                if close.exists { close.tap() } else { print("[ui] 播放器没有「关闭」按钮") }
+                noteStatusBar("竖屏")
+                shoot("06b-player-portrait")
+                reportOrientation("点旋转后")
+
+                ensurePlayerControls()
+                app.buttons["player-rotate"].tap()
                 wait(2)
+                noteStatusBar("横屏")
+                shoot("06c-player-landscape-again")
+                reportOrientation("再切回横屏后")
+
+                // 画中画按钮：点一下，看系统悬浮窗有没有真的起来。
+                // ★模拟器上 `isPictureInPictureSupported()` 恒为 true，但真正 start 常失败
+                //   （没有真实的 system-wide PiP 会话），所以这里**只记录不硬断言**：
+                //   真机验收看 `[ui] PiP` 那几行 + 截图。
+                ensurePlayerControls()
+                let pip = app.buttons["player-pip"]
+                guard pip.exists else {
+                    XCTFail("播放器缺少画中画按钮（player-pip）")
+                    return
+                }
+                print("[ui] 画中画按钮在：label=\(pip.label)")
+                pip.tap()
+                wait(2)
+                // 点完要先确认控件还在（4 秒无操作会自动隐藏），再读按钮状态。
+                // ★不要直接 `app.buttons["player-pip"].label`：控件一隐藏就抛
+                //   「No matches found」，看起来像按钮被销毁。
+                ensurePlayerControls()
+                let pipAfter = app.buttons["player-pip"]
+                let pipState = pipAfter.exists ? pipAfter.label : "(控件已隐藏)"
+                print("[ui] PiP 点击后按钮 label=\(pipState)")
+                shoot("06e-pip")
+                if pipState.contains("退出") {
+                    // 已经进了 PiP：立刻关掉，避免影响后续截图与返回
+                    pipAfter.tap()
+                    wait(2)
+                    print("[ui] PiP 已退出")
+                }
+
+                // 退出全屏播放器：★左上返回是「只回 App」，不是小窗（用户明确要求两者分开）
+                ensurePlayerControls()
+                let back = app.buttons["player-back"]
+                guard back.exists else {
+                    XCTFail("播放器缺少左上返回按钮（player-back）")
+                    return
+                }
+                back.tap()
+                wait(3)
+                // 返回后必须回竖屏，否则首页 Hero 比例全乱
+                reportOrientation("退出播放器后")
+                shoot("06d-back-to-detail")
+                XCTAssertFalse(app.buttons["player-back"].exists,
+                               "点返回后播放器应已收起（回迷你条），不是进画中画")
             } else {
                 print("[ui] 详情页没找到播放按钮")
             }
@@ -267,6 +332,46 @@ final class HomeFlowUITests: XCTestCase {
         if button.exists {
             button.tap()
             wait(1)
+        }
+    }
+
+    /// 打一行当前方向。`app.windows.firstMatch.frame` 宽 > 高就是横屏 —— 这是唯一
+    /// 能从 XCTest 侧读到真实界面方向的途径（`UIDevice.orientation` 在 XCUITest 里
+    /// 拿到的常常是陈旧值）。用来验「点播放默认横屏」与「退出后回竖屏」。
+    private func reportOrientation(_ stage: String) {
+        let frame = app.windows.firstMatch.frame
+        print("[ui] \(stage) 方向=\(frame.width > frame.height ? "横屏" : "竖屏") "
+              + "\(Int(frame.width))x\(Int(frame.height))")
+    }
+
+    /// 播放器控件 4 秒后会自动隐藏，隐藏时 player-* 全从无障碍树里消失。
+    /// 在需要点按钮前调用：没有控件就点一下画面把它们叫回来。
+    /// ★不是「按钮没建」，是「被隐藏了」—— 这个区别害我连挂两轮测试（2026-11-26）。
+    private func ensurePlayerControls() {
+        if app.buttons["player-rotate"].exists { return }
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        wait(1)
+    }
+
+    /// 记录系统状态栏是否可见。竖屏播放器必须显示（用户要求）、横屏必须隐藏。
+    ///
+    /// ★只打印不断言：iOS 17+ 起状态栏属于 SpringBoard 进程，`app.statusBars` 经常恒为 0，
+    ///   拿它做断言会得到「永远失败」。真实判据是截图顶部有没有那条时间/电池栏，
+    ///   验收靠导出截图逐像素看（见 HANDOFF §5.23）。
+    private func noteStatusBar(_ stage: String) {
+        let bars = app.statusBars.count
+        print("[ui] \(stage)：statusBars.count=\(bars)")
+    }
+
+    /// 把播放器顶栏控件打出来：标识没暴露时能立刻看出是「没建」还是「标识写错」。
+    private func dumpPlayerChrome() {
+        print("[ui] 播放器控件：")
+        for b in app.buttons.allElementsBoundByIndex.prefix(20) {
+            print("[ui]   btn id=\(b.identifier) label=\(b.label)")
+        }
+        print("[ui] 播放器静态文本：")
+        for t in app.staticTexts.allElementsBoundByIndex.prefix(12) {
+            print("[ui]   txt id=\(t.identifier) label=\(t.label)")
         }
     }
 

@@ -41,4 +41,6 @@
 /ios/RRVideo/Resources/BuiltinSources.json
 *.ipa
 *.dSYM.zip
-
+# ---- 本地假源产物（海报/分片可再生，别入库）----
+/ios/scripts/rrmock/posters/
+/ios/scripts/rrmock/media/

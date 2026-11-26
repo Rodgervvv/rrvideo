@@ -59,7 +59,10 @@
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>用于从相册识别配置二维码。</string>
 	<key>UIBackgroundModes</key>
-	<array/>
+	<array>
+		<!-- 画中画（PiP）悬浮窗在 App 退到后台后要继续放，必须有 audio -->
+		<string>audio</string>
+	</array>
 	<key>ITSAppUsesNonExemptEncryption</key>
 	<false/>
 	<key>UIViewControllerBasedStatusBarAppearance</key>

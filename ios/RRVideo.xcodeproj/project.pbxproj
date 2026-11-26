@@ -35,6 +35,7 @@
 		4C2163AD9223809FE3E17395 /* VLCBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3593F018A996A7D61A4E55EC /* VLCBridge.swift */; };
 		52BF12E3EBD0BE87AD5A8528 /* CategoryFilters.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5F571E8AFE65CCFF37F5112A /* CategoryFilters.swift */; };
 		5302AB11498C3A2E09BF139C /* Cache.swift in Sources */ = {isa = PBXBuildFile; fileRef = 683707AB143B231A37DEC7EC /* Cache.swift */; };
+		5BCE59AC5C60CC1A7E0DC686 /* PiPPresenter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 06DB8C24075584BCB21F2085 /* PiPPresenter.swift */; };
 		5E7333635660DF9C2716EA4F /* AppOrientation.swift in Sources */ = {isa = PBXBuildFile; fileRef = E2AF770E391875A8EA28590E /* AppOrientation.swift */; };
 		60BC027E1FF6123A369C37CE /* AdFilter.swift in Sources */ = {isa = PBXBuildFile; fileRef = E8AD874E3E89708045320905 /* AdFilter.swift */; };
 		66F5AAA87657D6AF7E8B79D2 /* libregexp.c in Sources */ = {isa = PBXBuildFile; fileRef = 8141A4C3044C68ACDBD268E2 /* libregexp.c */; };
@@ -106,6 +107,7 @@
 
 /* Begin PBXFileReference section */
 		011C4D36FAEDB8D82F5C851B /* BuiltinSources.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = BuiltinSources.json; sourceTree = "<group>"; };
+		06DB8C24075584BCB21F2085 /* PiPPresenter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PiPPresenter.swift; sourceTree = "<group>"; };
 		08E42DB4D231767BDCD2A250 /* RootView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RootView.swift; sourceTree = "<group>"; };
 		0CADEFDDBA857F3859570905 /* DialogCenter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DialogCenter.swift; sourceTree = "<group>"; };
 		0DEBA3E92F9FB00ECAB1CC3A /* SeriesMerge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SeriesMerge.swift; sourceTree = "<group>"; };
@@ -330,6 +332,7 @@
 			isa = PBXGroup;
 			children = (
 				479C38FCF39D6614ED833DDF /* AdSkipEngine.swift */,
+				06DB8C24075584BCB21F2085 /* PiPPresenter.swift */,
 				D7AD87CE8F5D3B666153F7F9 /* PlaybackHost.swift */,
 				291D34506E304762DDEA12CA /* PlayerScreen.swift */,
 				3593F018A996A7D61A4E55EC /* VLCBridge.swift */,
@@ -547,6 +550,7 @@
 				1410D71F1E942DF793936432 /* Models.swift in Sources */,
 				018E9A61E9B2E8404F6AEEC0 /* NetworkClient.swift in Sources */,
 				F07C06621B0774F8065D7A20 /* Persistence.swift in Sources */,
+				5BCE59AC5C60CC1A7E0DC686 /* PiPPresenter.swift in Sources */,
 				BE8D2574EE3FEEB09B98104C /* PlaybackHost.swift in Sources */,
 				2878C773642920245340B56A /* PlayerScreen.swift in Sources */,
 				CAD351E0086520DF92E135F5 /* PosterImage.swift in Sources */,

@@ -21,4 +21,6 @@ enum RLog {
     static let cover = Logger(subsystem: subsystem, category: "cover")
     /// 多平台评分（IMDb / 烂番茄 / Trakt）
     static let ratings = Logger(subsystem: subsystem, category: "ratings")
+    /// 播放器：方向切换、画中画（PiP）起停与失败原因
+    static let playback = Logger(subsystem: subsystem, category: "playback")
 }

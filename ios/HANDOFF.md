@@ -168,7 +168,9 @@ type3 已在 `SourceService` 的 5 个 `switch` 分支内完成接线，UI 不�
 | `EmbyService` | Core/EmbyService.swift | 登录、分类、列表、详情、搜索；稳定 DeviceId、400ms 串行闸门 | —— |
 | `PlaybackResolver` | Core/SourceService.swift | 把「播放串里的一段 URL」变成真正可播的 `PlaybackSource`（直链判定 / 落地页抽链） | 不选内核 |
 | `PlaybackHost` | Playback/PlaybackHost.swift | 全局唯一播放会话：选内核、加载、进度、续播、连播、播控中心 | 不做 UI |
-| `PlayerScreen` | Playback/PlayerScreen.swift | 全屏播放器 UI + 手势 | 不直接操作 AVPlayer |
+| `PlayerScreen` | Playback/PlayerScreen.swift | 全屏播放器 UI + 手势 + 顶栏四键（返回/画中画/横竖屏/AirPlay） | 不直接操作 AVPlayer |
+| `OrientationManager` | App/AppOrientation.swift | 方向锁（浏览竖屏 / 播放放开并主动横屏）+ 窗口 safeArea/keyWindow | 不管播放状态 |
+| `PiPPresenter` | Playback/PiPPresenter.swift | 系统画中画单例：常驻 source 图层 + 起停 + delegate | 只支持 AVPlayer（VLC 物理不可用） |
 | `HLSAdProxy` | Core/HLSAdProxy.swift | 本机 127.0.0.1 代理，改写 m3u8 剔广告分片 | 不解析业务 |
 | `AdFilter` | Core/AdFilter.swift | 纯函数规则引擎（清单文本 → 剔除结果） | **不联网、不写文件**（所以能脱离 iOS 单测） |
 | `PosterStore` | Core/PosterStore.swift | 内存 NSCache + 双池磁盘 + ImageIO 降采样 | —— |
@@ -215,9 +217,9 @@ AVPlayer 周期回调 / VLC 周期轮询 → AdSkipEngine.observe(position)
 |---|---:|---|---|
 | `UI/MineView.swift` | 842 | 我的 / 收藏历史 / 设置四页 / 诊断 / 关于 / 备份 | 低（纯 UI，但塞了 6 个页面，改前先搜 struct 名） |
 | `UI/HomeView.swift` | 640 | 沉浸 Hero（信息层居中）+ 继续观看 + 媒体类型圆钮（点进分类二级页）+ 海报网格；片源胶囊在 Hero 左上角 | 中（Hero 定时器、滚动手势） |
-| `Playback/PlayerScreen.swift` | 746 | 全屏播放器 UI、手势、选集/倍速/音轨/字幕面板、迷你条 | **高**（手势与控件显隐互相干扰） |
+| `Playback/PlayerScreen.swift` | 836 | 全屏播放器 UI、手势、顶栏（返回/画中画/横竖屏/AirPlay）、选集/倍速/音轨/字幕面板、迷你条 | **高**（手势与控件显隐互相干扰；顶栏 4 秒自动隐藏会从 AX 树消失） |
 | `UI/DetailView.swift` | 709 | 详情页、线路/选集、续播标记、换源、相似推荐 | 中 |
-| `Playback/PlaybackHost.swift` | 646 | 播放会话总控 + type3 `play` 接入 | **最高**（全局唯一，改错全站不能播） |
+| `Playback/PlaybackHost.swift` | 660 | 播放会话总控 + type3 `play` 接入 + 方向/PiP 接线 | **最高**（全局唯一，改错全站不能播） |
 | `UI/Theme.swift` | 560 | **夜间色板（唯一外观）**、字号、通用组件（PosterCard/SettingRow/ChipView/玻璃层） | 中（改色板影响全站） |
 | `UI/SearchView.swift` | 534 | 并发搜索、按片聚合、按源视图、排序、分页 | 中 |
 | `Core/AdFilter.swift` | 521 | 广告规则引擎（**有回归脚本**） | 低（有脚本兜底），但改常量要同步跑脚本 |
@@ -296,8 +298,8 @@ XcodeGen 里 `type: folder`。若被当成普通文件组，`js/lib/*.js` 会被
   ❌ 不要再自绘底部坞或把 Tab 栏做成一排玻璃圆钮 —— 用户明确要求用系统组件。
 - 三个 Tab 各自一条 `NavigationStack`（`AppRouter.homePath / minePath / searchPath`）。
   ❌ 不要退回共用一个 `path`，否则切 Tab 会把别的 Tab 的下钻页带过来。
-- `OrientationManager` + `RRVideoAppDelegate` 把浏览页锁竖屏，仅全屏播放器开放横屏。
-  删除 delegate hook 会让详情/首页在横屏进入未适配布局。
+- `OrientationManager` + `RRVideoAppDelegate` 把浏览页锁竖屏；全屏播放器**放开 mask 并主动请求横屏**
+  （默认横屏，见 **5.23**）。删除 delegate hook 会让详情/首页在横屏进入未适配布局。
 - 媒体类型圆钮的类型色渐变固定写在 `UI/MediaTypeCatalog.swift`；封面会叠加当前 Feed 里该类型的
   第一张海报，所以**换源后封面会变**，这是设计如此，不要改成写死图片。
 - 详情页与搜索页隐藏了系统导航栏，必须保留 `.edgeSwipeBack { dismiss() }`；
@@ -562,6 +564,97 @@ v5 的三处对应改法：指示器挪到过渡带收尾（`heroDotsRow`）；�
 - 验收方式：模拟器 `xcrun simctl ui booted appearance light` 把系统设成浅色，
   再跑 `testHomeFlow` + `testSettingsAndSources`，截图里必须**全黑**、且「我的」页没有「外观」行。
 
+### 5.23 ★播放器：默认横屏 + 竖屏显示状态栏 + 独立画中画（2026-11-26 用户要求）
+
+用户原话：「点击播放默认横屏，且自带横竖屏切换按钮，竖屏下需要显示系统状态栏；
+播放界面左上角返回默认不启用小窗模式，小窗模式单独在右上角放置 icon 进入，
+且调用 iOS 悬浮窗播放能力来播放」。拆成四件事，各自有坑：
+
+**① 默认横屏**（`App/AppOrientation.swift`）
+
+- 只放开 mask **不等于** 会转屏。iPhone 上 `supportedInterfaceOrientations` 返回
+  `.allButUpsideDown` 只表示「允许」，系统仍保持当前方向。必须**主动请求** `requestGeometryUpdate`。
+- ★★★**这是本轮最大的坑，连错三轮才定位**（2026-11-26 实测日志）：
+  ```
+  geometry update failed: 所有已请求的方向均不受视图控制器支持。
+  已请求：landscapeRight；受支持：portrait
+  ```
+  原因不是「发得太早被吞」，而是**发给了错的 VC**：`start()` 时 `fullScreenCover` 还没呈现，
+  但更要紧的是 —— `setNeedsUpdateOfSupportedInterfaceOrientations()` 只调了
+  `window.rootViewController`。系统问的是**最顶层已呈现**的那个控制器
+  （`fullScreenCover` 的宿主），它依旧回答「只支持 portrait」。
+  ✅ 正解：`refreshOrientationLock(in:)` 沿 `presentedViewController` 链一路刷到最顶层（深度上限 8），
+  **根控制器和每一层 presented 都要刷**。
+- `enterPlayer()` **只设 mask、不发请求**；请求由 `ensurePlayerLandscape()` 在
+  `PlayerScreen.onAppear` 里发，且**带重试**（0.25s × 4 次，见到横屏就停）。
+  重试不滥用到竖屏方向：手动「切竖屏」被拒时重试也救不了，反而会在后台把人按回横屏。
+- ★`errorHandler` **绝不能写 `{ _ in }`**。转屏失败是**完全静默**的：不抛错、不弹窗、界面原地不动，
+  只走 errorHandler。把它写成空闭包，等于把唯一的诊断线索扔掉 —— 本轮就是靠它一行日志定案的。
+- 用 `.landscapeRight` 不用 `.landscapeLeft`：刘海在左侧，右侧那排按钮（PiP / 旋转 / AirPlay）不受影响。
+- 离开播放器（`collapse()` / `stop()`）必须 `exitPlayer()` 回 `.portrait`。
+  退出时也会出现一次 `已请求：portrait；受支持：landscapeRight` 的报错，随后自然回正 —— 属正常。
+- 验收（模拟器实测通过）：`[ui] 进播放器后 方向=横屏 956x440` / `退出播放器后 方向=竖屏 440x956`。
+
+**② 横竖屏切换按钮**
+
+- 顶栏右侧 `rectangle.landscape.rotate` / `rectangle.portrait.rotate`，`accessibilityIdentifier = "player-rotate"`。
+- 点击走 `togglePlayer(currentlyLandscape:)`：mask 保持 `.allButUpsideDown`，只改请求方向。
+- 按钮图标与当前方向**取反**：横屏时显示「切竖屏」的图标。
+- 实测横→竖→横三段全绿（`956x440 → 440x956 → 956x440`）。
+
+**③ 竖屏显示系统状态栏 / 横屏隐藏**
+
+- ★**根视图不再 `.ignoresSafeArea()`**。旧实现根部忽略安全区，竖屏时顶栏标题被状态栏压住。
+  现在只有 `Color.black` 和画面各自 `.ignoresSafeArea()`，控件留在安全区内。
+- 方向判断用几何而不是 `OrientationManager.isLandscape`：`GeometryReader` 不忽略安全区拿到的是
+  「扣掉刘海」的尺寸，自己补回 insets 得真实屏幕尺寸，再 `screen.width > screen.height`。
+  **旋转动画期间几何和 `interfaceOrientation` 会短暂不一致**，用几何判断不会来回跳。
+- `.statusBarHidden(landscape)` + `.persistentSystemOverlays(landscape ? .hidden : .visible)`。
+  横屏同时藏 Home indicator，否则进度条被底部横条压住。
+- 画幅换算（16:9 / 4:3 居中）要用 `screen` 而不是 `geo.size`，否则竖屏会算窄 27pt。
+- ★**不要拿 `app.statusBars` 断言状态栏**：iOS 17+ 状态栏归 SpringBoard 进程，
+  XCUITest 侧 `app.statusBars.count` **恒为 0**（实测竖屏有状态栏时也是 0）。
+  判据只能是**导出截图看顶部有没有那条时间/电量栏**（本轮 `06b-player-portrait` 截图为证）。
+
+**④ 独立画中画（`Playback/PiPPresenter.swift`）**
+
+- ★**左上返回与小窗是两个动作**：`player-back` → `collapseToApp()`（只收起全屏、回竖屏迷你条），
+  不启动 PiP；`player-pip` → `PiPPresenter.start()`。
+  从 PiP 里按「返回 App」时 `collapseToApp` 会先 `PiPPresenter.stop()`，
+  否则出现「App 里一个、悬浮窗里还一个」。
+- ★★**PiP 只吃 `AVPlayerLayer`**（或 sampleBufferDisplayLayer），这是 `ContentSource` 唯一两种形态。
+  VLC 内核是自绘 CVPixelBuffer，**物理上进不了 PiP** —— VLC 下按钮置灰 + 明确 toast，不做假按钮。
+- ★★**源图层必须在窗口里且 `isReadyForDisplay == true`**。两个连带约束：
+  1. **不能复用播放页那块 `PlayerLayerView`**：播放页一收起，视图连同图层一起销毁，PiP 立刻断。
+     所以自建 `PiPHostLayerView` 常驻 key window（2×2 点、`sendSubviewToBack`、不可交互）。
+  2. **不能 hidden、alpha 不能为 0**：隐藏图层 `isReadyForDisplay` 恒为 false，
+     `startPictureInPicture` 直接失败。用 `alpha = 0.01`，肉眼等于不存在。
+- PiP 后台续播依赖：`Info.plist` 的 `UIBackgroundModes = [audio]` +
+  `AVAudioSession` 的 `.playback`（`PlaybackHost.configureAudioSession` 已设）。少一样就「退出 App 就停」。
+- `canStartPictureInPictureAutomaticallyFromInline = false`：用户没点按钮，切后台不该自己弹。
+- delegate 的 `restoreUserInterfaceFor…` post `.rrOpenPlayer` → `RootView` 收 →
+  `playback.presentFull()`（重新 `enterPlayer()`，回横屏）。
+- 失败原因走 `lastError` + `onChange`，`togglePiP()` 延迟 0.4s 读一次再 toast
+  （`startPictureInPicture` 的失败是异步回转的，同步读一定读到 nil）。
+  每个 guard 分支都打了一行 `pip unavailable: <原因>` 日志，含
+  `status` / `inWindow` / `ready` / `playing` 等上下文 —— 真机排查直接看这几行。
+- ★★**模拟器上 `AVPictureInPictureController.isPictureInPictureSupported()` 恒为 `false`**（实测），
+  所以模拟器只能验「按钮存在、点击走到 `togglePiP`、给了不支持 toast」；
+  悬浮窗真伪**只能真机验**。
+
+**⑤ 回归点 / 测试坑**
+
+`UITests` `testHomeFlow` 播放段落现在断言：
+`player-rotate` / `player-pip` / `player-back` 三个标识都存在；进播放器后窗口 `956x440`（横屏）；
+按 `player-rotate` 能切到 `440x956`；退出后回 `440x956` 且 `player-back` 消失（证明确实收起了）。
+
+- ★★**控制条 4 秒自动隐藏，隐藏时 `player-*` 全部从无障碍树消失**。
+  测试里点按钮前必须 `ensurePlayerControls()`（查不到就点一下画面叫回来）。
+  不这么做会得到「播放器缺少横竖屏切换按钮」的**假失败** —— 本轮连挂两轮就是这个原因。
+- ★**不要为了「露出控件」去点画面**：那一下是**切换**，控件本来是显示的，点一下反而把它藏了。
+  `05-player` 截图之前什么都不用点。
+- 真机额外验：PiP 悬浮窗在 App 退后台后继续播、VLC 下 PiP 按钮 toast、AirPlay。
+
 ---
 
 ## 6. 构建环境（全部实测踩过，省你几个小时）
@@ -784,6 +877,9 @@ xcrun simctl spawn <UDID> log show --last 10m --info \
 - **详情**：多线路、选集（带续播时间）、简介展开、收藏动效、跨源换源、相似推荐、豆瓣评分。
 - **播放**：起播速度、暂停/续播、±10s、进度条拖动、倍速、画幅、选集切换、上下集、自动连播、
   睡眠定时、锁屏播控、迷你条、断点续播、AVPlayer→VLC 回退、VLC 音轨/字幕。
+- **播放器方向 / 画中画（2026-11-26 新增，模拟器已验前三项）**：点播放默认横屏；横竖屏切换按钮；
+  竖屏显示状态栏、横屏隐藏；左上返回只回 App（不进小窗）；右上画中画图标。
+  ★真机必验：PiP 悬浮窗在 App 退后台后继续播、按「返回 App」能拉回全屏、VLC 下 PiP 按钮给 toast。
 - **广告**：片头 / 中插 / 片尾三种位置；跳过胶囊与撤销；代理失败的自动回退。
 - **设置**：统一夜间模式（无日间/跟随系统）、四项播放设置、数据清理、备份导出/导入、诊断页各项读数。
 - **异常**：无网、源失效、URL 404、播放中途断流、权限拒绝。
@@ -802,7 +898,13 @@ xcrun simctl spawn <UDID> log show --last 10m --info \
 `02-media-kind-picker` / `03-kind-action` 两张已不存在。重刷时用 `scripts/rrmock`（本地假 CMS 源：
 扁平 class 表 + 自定 filters）跑，别用真实源 —— 公开物不能带上第三方源的内容。
 
+★**`scripts/rrmock` 现在也能喂出播放流**（2026-11-26 加）：`server.py` 的 `/media/*.m3u8`
+一律回 `scripts/rrmock/media/index.m3u8`（24 秒彩条 HLS，`ffmpeg` 生成）。
+这样播放器截图可以在假源上跑，不依赖真实源。产物目录（`posters/`、`media/`）已 gitignore。
+
 注意 `05-player` 的黑屏是**模拟器渲染限制**（见 §7.6），不是缺陷，别照着重构播放器。
+★**`05-player` 现在是横屏**（2026-11-26 起默认横屏），旧基线那张竖屏构图已过期；
+重刷时横屏截图需要先 `sips -r -90` 转正才能放进 `docs/`（或直接用模拟器"旋转"截图接口）。
 
 ★**2026-11-26 未重刷的原因**：这一批把 Hero 压到 1.12×/500、过渡带 88pt（§5.13 v4），
 `01-home` 的构图已经变了。没有当场重拍是因为模拟器当前活动源会返回成人内容（源站问题），
@@ -817,7 +919,7 @@ xcrun simctl spawn <UDID> log show --last 10m --info \
 |---|---|---|
 | AVPlayer + MobileVLCKit 双内核 | AVPlayer 不解 MKV/HEVC/DTS，Emby 库里有大量这类文件 | 换单内核 = 丢掉一批源的可播性 |
 | 不做 DLNA，改 AirPlay | iOS 没有系统级 DLNA；自研要重写整套投屏协议 | 高（且收益低） |
-| 播放器保持前台，不做后台播放 | 与原工程一致（HarmonyOS 版也没做） | 中；加后台要处理音频会话与画中画 |
+| **播放器默认横屏 + 系统画中画**（2026-11-26 改） | 用户要求「点播放默认横屏」「小窗独立图标，调用 iOS 悬浮窗能力」。原「保持前台不做后台播放」已被推翻 | 中；PiP 只支持 AVPlayer（VLC 置灰），后台续播依赖 `UIBackgroundModes=audio` |
 | ATS 全放开（`NSAllowsArbitraryLoads`） | 源站大量是 HTTP | 上架时必改，但本项目不上架 |
 | 广告过滤走本机 127.0.0.1 代理 | 清单级剔除最彻底，播放器完全看不到广告分片 | 中；改回纯运行时 seek 会漏掉片头 |
 | QuickJS 用 C 源码直接编入，不用 WKWebView | 需要同步阻塞语义 + 精确超时中断；WKWebView 做不到（且跨进程通信成本高） | 高 |
@@ -831,6 +933,8 @@ xcrun simctl spawn <UDID> log show --last 10m --info \
 
 1. **工程未入库**（§1.1）—— 最高优先级，一次误操作就没了。
 2. **真机只做了基础验证** —— 已装机并确认首页 CMS 列表、详情与内置源导入；VLC、代理、AirPlay 仍不确定。
+   ★**系统画中画只有真机能验**：模拟器 `isPictureInPictureSupported()` 恒为 false（实测 2026-11-26），
+   模拟器只能验「按钮存在 + 点击走到 `togglePiP` + 给不支持 toast」。
 3. **type3 只有本地夹具证据** —— 远程模块与五入口协议已自动验证，但尚未用真实源验收驱动兼容性。
 4. **广告代理单实例** —— `HLSAdProxy.shared` 一个 listener，端口随机（`.any`）只绑 loopback。
    反复换源不会累积，但**同一时刻只服务一个会话**；若将来要做多路同时播放需重构。

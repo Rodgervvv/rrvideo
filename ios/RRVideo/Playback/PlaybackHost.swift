@@ -22,6 +22,8 @@ final class PlaybackHost: ObservableObject {
     @Published var aspectMode: AspectMode = .fit
     @Published var sleepDeadline: Date?
     @Published private(set) var sleepRemaining: TimeInterval = 0
+    /// 画中画是否在跑。由 `PiPPresenter.onChange` 回写，UI 据此换图标。
+    @Published private(set) var isPiPActive = false
 
     let player = AVPlayer()
     let vlc = VLCBridge()
@@ -74,6 +76,9 @@ final class PlaybackHost: ObservableObject {
         adSkip.onSeek = { [weak self] target in
             self?.seek(to: target, precise: true)
         }
+        PiPPresenter.shared.onChange = { [weak self] in
+            Task { @MainActor in self?.isPiPActive = PiPPresenter.shared.isActive }
+        }
     }
 
     deinit {
@@ -89,7 +94,10 @@ final class PlaybackHost: ObservableObject {
     // MARK: - 对外控制
 
     func start(request: PlaybackRequest) {
-        OrientationManager.shared.setPlayerFullscreen(true)
+        OrientationManager.shared.enterPlayer()
+        // PiP 的常驻源图层绑在这个全局 AVPlayer 上（不是全屏播放页那块视图）：
+        // 播放页收起后图层还在，悬浮窗才能继续放。
+        PiPPresenter.shared.bind(player: player)
         self.request = request
         title = request.movie.name
         episodeTitle = request.currentEpisode?.name ?? ""
@@ -109,13 +117,13 @@ final class PlaybackHost: ObservableObject {
 
     func presentFull() {
         guard request != nil else { return }
-        OrientationManager.shared.setPlayerFullscreen(true)
+        OrientationManager.shared.enterPlayer()
         isFullPlayerPresented = true
     }
 
     func collapse() {
         isFullPlayerPresented = false
-        OrientationManager.shared.setPlayerFullscreen(false)
+        OrientationManager.shared.exitPlayer()
     }
 
     func togglePlay() {
@@ -241,12 +249,14 @@ final class PlaybackHost: ObservableObject {
 
     func stop() {
         saveProgress(force: true)
+        PiPPresenter.shared.stop()
+        PiPPresenter.shared.bind(player: nil)
         player.pause()
         player.replaceCurrentItem(with: nil)
         vlc.stop()
         request = nil
         isFullPlayerPresented = false
-        OrientationManager.shared.setPlayerFullscreen(false)
+        OrientationManager.shared.exitPlayer()
         isPlaying = false
         position = 0
         duration = 0

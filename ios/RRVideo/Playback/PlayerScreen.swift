@@ -55,13 +55,25 @@ struct PlayerScreen: View {
     @State private var hintTask: Task<Void, Never>?
     @State private var showAudioTracks = false
     @State private var showSubtitleTracks = false
+    /// 画中画起停由 `PiPPresenter` 回写，这里只用于换图标与 toast
+    @State private var pipError: String?
 
     var body: some View {
+        // ★不再对根部 `.ignoresSafeArea()`（2026-11-26）：竖屏下要显示系统状态栏，
+        //   控件必须落在安全区内，否则标题会被状态栏压住。
+        //   黑底与画面各自 `.ignoresSafeArea()`，仍然铺满整屏。
         GeometryReader { geo in
+            let insets = geo.safeAreaInsets
+            // GeometryReader（不忽略安全区）拿到的是「扣掉刘海/状态栏」的尺寸，
+            // 画幅换算要用真实屏幕尺寸，所以自己补回去。
+            let screen = CGSize(width: geo.size.width + insets.leading + insets.trailing,
+                                height: geo.size.height + insets.top + insets.bottom)
+            let landscape = screen.width > screen.height
+
             ZStack {
                 Color.black.ignoresSafeArea()
 
-                videoSurface(in: geo.size)
+                videoSurface(in: screen)
 
                 if host.isLoading {
                     ProgressView()
@@ -84,7 +96,7 @@ struct PlayerScreen: View {
                 }
 
                 if controlsVisible {
-                    controls(in: geo.size)
+                    controls(in: screen, landscape: landscape)
                         .transition(.opacity)
                 }
 
@@ -98,7 +110,7 @@ struct PlayerScreen: View {
             .onTapGesture { toggleControls() }
             .onTapGesture(count: 2, coordinateSpace: .local) { location in
                 guard store.settings.doubleTapSeek, host.duration > 0 else { return }
-                let forward = location.x > geo.size.width / 2
+                let forward = location.x > screen.width / 2
                 let delta = Double(forward ? store.settings.seekForward : -store.settings.seekBackward)
                 host.skip(delta)
                 showHint(forward ? "快进 \(Int(delta)) 秒" : "快退 \(Int(-delta)) 秒")
@@ -109,17 +121,26 @@ struct PlayerScreen: View {
                         guard host.duration > 0 else { return }
                         if abs(value.translation.width) > abs(value.translation.height) {
                             // 横向滑动按屏幕宽度映射为总时长的 ±15%
-                            let ratio = value.translation.width / geo.size.width
+                            let ratio = value.translation.width / max(1, screen.width)
                             host.skip(Double(ratio) * 0.3 * host.duration)
                         }
                     }
             )
+            // ★竖屏显示系统状态栏 / 横屏隐藏（用户 2026-11-26 明确要求）。
+            //   用几何判断而不是 OrientationManager，避免旋转动画期间来回跳。
+            .statusBarHidden(landscape)
+            .persistentSystemOverlays(landscape ? .hidden : .visible)
         }
-        .ignoresSafeArea()
-        .statusBarHidden(true)
-        .persistentSystemOverlays(.hidden)
         .animation(.easeInOut(duration: 0.2), value: controlsVisible)
-        .onAppear { scheduleHide() ; host.saveProgress(force: true) }
+        .onAppear {
+            scheduleHide()
+            host.saveProgress(force: true)
+            // ★默认横屏的请求必须在**播放页已经上屏之后**发。`start()` 里发的那次
+            //   会被系统拒绝（topmost VC 还是一级页面），日志原文「所有已请求的方向均不受
+            //   视图控制器支持。已请求：landscapeRight；受支持：portrait」。
+            //   这里带重试地补发，直到真的转过去。
+            OrientationManager.shared.ensurePlayerLandscape()
+        }
         .onDisappear {
             host.saveProgress(force: true)
             UIApplication.shared.isIdleTimerDisabled = false
@@ -175,9 +196,9 @@ struct PlayerScreen: View {
 
     // MARK: 控件
 
-    private func controls(in size: CGSize) -> some View {
+    private func controls(in size: CGSize, landscape: Bool) -> some View {
         VStack(spacing: 0) {
-            topBar
+            topBar(landscape: landscape)
                 .padding(.horizontal, 14)
                 .padding(.top, 8)
 
@@ -203,18 +224,25 @@ struct PlayerScreen: View {
         )
     }
 
-    private var topBar: some View {
+    /// 顶栏：左上**返回**（收起全屏，回竖屏迷你条），右上**画中画**（系统悬浮窗）+
+    /// 方向切换 + AirPlay。
+    /// ★2026-11-26 用户要求：「左上角返回默认不启用小窗模式，小窗模式单独在右上角放置 icon」。
+    ///   所以「播放」与「悬浮窗」是两个独立动作：返回 = `collapse()`（只回 App），
+    ///   悬浮窗 = `PiPPresenter.shared.start()`（离开 App 也是这个视频）。
+    private func topBar(landscape: Bool) -> some View {
         HStack(spacing: 10) {
             Button {
-                host.collapse()
+                collapseToApp()
             } label: {
-                Image(systemName: "chevron.down")
+                Image(systemName: "chevron.left")
                     .font(.system(size: 16, weight: .semibold))
                     .foregroundStyle(.white)
                     .frame(width: 38, height: 38)
                     .background(Circle().fill(Color.black.opacity(0.35)))
             }
             .pressable(0.9)
+            .accessibilityIdentifier("player-back")
+            .accessibilityLabel("返回")
 
             VStack(alignment: .leading, spacing: 1) {
                 Text(host.title)
@@ -247,6 +275,34 @@ struct PlayerScreen: View {
                 }
                 .pressable(0.92)
             }
+
+            Button {
+                togglePiP()
+            } label: {
+                Image(systemName: host.isPiPActive ? "pip.exit" : "pip.enter")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(host.engineKind == .av ? .white : .white.opacity(0.35))
+                    .frame(width: 36, height: 36)
+                    .background(Circle().fill(Color.black.opacity(0.35)))
+            }
+            .pressable(0.9)
+            .accessibilityIdentifier("player-pip")
+            .accessibilityLabel(host.isPiPActive ? "退出画中画" : "画中画")
+
+            Button {
+                OrientationManager.shared.togglePlayer(currentlyLandscape: landscape)
+                scheduleHide()
+            } label: {
+                Image(systemName: landscape ? "rectangle.portrait.rotate"
+                                            : "rectangle.landscape.rotate")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .frame(width: 36, height: 36)
+                    .background(Circle().fill(Color.black.opacity(0.35)))
+            }
+            .pressable(0.9)
+            .accessibilityIdentifier("player-rotate")
+            .accessibilityLabel(landscape ? "切到竖屏" : "切到横屏")
 
             if host.engineKind == .av {
                 AirPlayButton()
@@ -429,6 +485,40 @@ struct PlayerScreen: View {
     }
 
     // MARK: 交互
+
+    /// 左上「返回」= 只收起全屏，**不进画中画**（用户 2026-11-26 明确要求两者分开）。
+    private func collapseToApp() {
+        // 从 PiP 里返回时，先把悬浮窗收掉，否则会出现「App 里一个、悬浮窗里还一个」。
+        if host.isPiPActive { PiPPresenter.shared.stop() }
+        host.collapse()
+    }
+
+    private func togglePiP() {
+        RLog.playback.info("""
+            togglePiP: isPiPActive=\(self.host.isPiPActive, privacy: .public) \
+            engine=\(String(describing: host.engineKind), privacy: .public) \
+            supported=\(PiPPresenter.isSupported, privacy: .public)
+            """)
+        if host.isPiPActive {
+            PiPPresenter.shared.stop()
+            return
+        }
+        guard host.engineKind == .av else {
+            dialogs.showToast("当前为 VLC 内核，系统画中画只支持 AVPlayer")
+            return
+        }
+        guard PiPPresenter.isSupported else {
+            dialogs.showToast("此设备不支持系统画中画")
+            return
+        }
+        PiPPresenter.shared.start()
+        // 失败原因是异步回调，等一拍再读
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
+            if let error = PiPPresenter.shared.lastError, !PiPPresenter.shared.isActive {
+                dialogs.showToast(error)
+            }
+        }
+    }
 
     private func toggleControls() {
         controlsVisible.toggle()
