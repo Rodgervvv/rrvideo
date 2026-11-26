@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 768 512" width="768" height="512">
+  <rect width="768" height="512" fill="#ffffff"/>
+  <g transform="translate(0,0)">
+    <path fill="#111111" fill-rule="evenodd" d="M 48 40 H 122 A 46 46 0 0 1 122 132 L 206 216 H 166 L 82 132 H 84 V 216 H 48 Z M 84 63.0 L 84 109.0 L 142 86 Z"/>
+  </g>
+  <text x="14" y="34" font-family="Helvetica,Arial" font-size="22" fill="#888888">w1</text>
+  <g transform="translate(256,0)">
+    <path fill="#111111" fill-rule="evenodd" d="M 48 40 H 124 A 48 48 0 0 1 124 136 L 204 216 H 162 L 82 136 H 84 V 216 H 48 Z M 84 64.0 L 84 112.0 L 140 88 Z"/>
+  </g>
+  <text x="270" y="34" font-family="Helvetica,Arial" font-size="22" fill="#888888">w2</text>
+  <g transform="translate(512,0)">
+    <path fill="#111111" fill-rule="evenodd" d="M 48 40 H 126 A 48 48 0 0 1 126 136 L 206 216 H 166 L 86 136 H 82 V 216 H 48 Z M 82 62.0 L 82 114.0 L 144 88 Z"/>
+  </g>
+  <text x="526" y="34" font-family="Helvetica,Arial" font-size="22" fill="#888888">w3</text>
+  <g transform="translate(0,256)">
+    <path fill="#111111" fill-rule="evenodd" d="M 48 40 H 120 A 44 44 0 0 1 120 128 L 208 216 H 168 L 80 128 H 84 V 216 H 48 Z M 84 62.0 L 84 106.0 L 138 84 Z"/>
+  </g>
+  <text x="14" y="290" font-family="Helvetica,Arial" font-size="22" fill="#888888">w4</text>
+  <g transform="translate(256,256)">
+    <path fill="#111111" fill-rule="evenodd" d="M 48 40 H 126 A 48 48 0 0 1 126 136 L 206 216 H 160 L 80 136 H 84 V 216 H 48 Z M 84 64.0 L 84 112.0 L 140 88 Z"/>
+  </g>
+  <text x="270" y="290" font-family="Helvetica,Arial" font-size="22" fill="#888888">w5</text>
+  <g transform="translate(512,256)">
+    <path fill="#111111" fill-rule="evenodd" d="M 48 40 H 126 A 48 48 0 0 1 126 136 L 206 216 H 164 L 84 136 H 84 V 216 H 48 Z M 84 72.0 L 84 120.0 L 136 96 Z"/>
+  </g>
+  <text x="526" y="290" font-family="Helvetica,Arial" font-size="22" fill="#888888">w6</text>
+</svg>

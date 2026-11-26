@@ -879,7 +879,18 @@ scovis/TVBox 配置源仓库的 **HarmonyOS 原生客户端**（ArkTS / ArkUI St
 
 - **交付物**：`RRVideo/` 文件夹（DevEco 工程根）。本工程**无外部三方 ohpm 依赖**（唯一依赖是工程内 `libjspider.so` 本地 file 依赖：`entry/oh-package.json5` 指向 `file:./src/main/cpp/types/libjspider` 纯类型声明包，ohpm 据此在 `entry/oh_modules/` 生成 symlink）。
 - **打包时建议剔除**（不影响构建，接手侧会自动重建）：`entry/build/`、`.idea/`、`.hvigor/`、`oh_modules/`（空壳）。若想附一份现成安装包，单独保留 `entry/build/default/outputs/default/entry-default-signed.hap`。
-- **git（2026-11-02 起为独立仓库）**：工程根自含 `.git`，远端 `github.com/studyguy/rrvideo`（**私有**，2026-11-08 经 `gh api` 确认 `private=true`）。★**push/pull 必须走代理**：`https_proxy=http://127.0.0.1:7897 git push`，直连不通。基线：`0ba836b` 改名+初始提交 → `b5fdabf` 记忆归档 → `4c174aa` 近期功能迭代（37 文件 / +4814 −1190）→ **`36bef7a` 当前 HEAD**（记忆补提交，远端已同步）。共 **216 个文件入库**，无按公开标准的内容删减；仅排除构建产物 / IDE 状态 / 签名证书 / 已移出工程的合规红线资产。
+- **git（2026-11-02 起为独立仓库）**：工程根自含 `.git`，远端 **`github.com/Rodgervvv/rrvideo`**（**私有**；
+  2026-11-25 从 `studyguy/rrvideo` 迁来时 GitHub 报 moved，已 `git remote set-url` 改好）。
+  ★**push/pull 必须走代理**，代理已写进**仓库级 git config**（`http.proxy` / `https.proxy` +
+  `http.version=HTTP/1.1`），直接 `git push` 即可，**不要再手动加环境变量**。
+  ★**代理端口会变，别信文档里的旧值**：这里曾长期写 `7897`，2026-11-25 实测 7897 已关闭、**7890 才通**。
+  连不上先 `nc -z 127.0.0.1 7890` / `... 7897` 试，再 `curl -x http://127.0.0.1:<port> https://github.com` 确认，
+  最后改 `.git/config` 里那两项。
+  基线：`0ba836b` 改名+初始提交 → `b5fdabf` 记忆归档 → `4c174aa` 功能迭代（37 文件 / +4814 −1190）→
+  `26c0c9b` **iOS 工程首次入库**（130 文件 / +10 万行，含 UITests 与交接文档）→
+  `569a34c` iOS 播放器默认横屏 + 系统画中画。共 **216+ 个文件入库**，无按公开标准的内容删减；
+  仅排除构建产物 / IDE 状态 / 签名证书 / 已移出工程的合规红线资产。
+  ★**`build-profile.json5` 的本机改动有意不入库**：仓库 HEAD 版不含任何凭据，本机版本含 `keyPassword` / `storePassword` 与 `/Users/Rodger/.ohos/config/...` 绝对路径（`.gitignore` 注释也写明"签名与本地凭据绝不入库"）。提交固定用 `git add -A && git restore --staged build-profile.json5` 排除，工作区常驻一条 ` M`。换机器按该文件注释用 DevEco 自动签名即可，不影响编译装机。
   ★**`build-profile.json5` 的本机改动有意不入库**：仓库 HEAD 版不含任何凭据，本机版本含 `keyPassword` / `storePassword` 与 `/Users/Rodger/.ohos/config/...` 绝对路径（`.gitignore` 注释也写明"签名与本地凭据绝不入库"）。提交固定用 `git add -A && git restore --staged build-profile.json5` 排除，工作区常驻一条 ` M`。换机器按该文件注释用 DevEco 自动签名即可，不影响编译装机。
 - **合规红线资产存档**：`R18.json` / `yw_clean.json` 已移到工程外同级目录 `../TVBox_offline_assets/`（2026-10-16 整理，grep 全仓 0 引用）；原仓库根其余参考资产（`TVBoxWinMac/`、`LIVE/` 等）与鸿蒙版无关，按需索取。
 
@@ -1534,9 +1545,9 @@ grep -n "EXT-X-DISCONTINUITY" ep.m3u8
 
 ## 9. git 与多会话注意事项
 
-- **本工程自 2026-11-02 起为独立 git 仓库**（工程根含 `.git`，远端 `github.com/studyguy/rrvideo` **私有仓**）；旧仓库 `tvbox` 的 `feat/carlink-cast` 分支历史（type3 引擎、投屏优化等）留在旧仓库，不在本仓。
-- ★**push/pull/fetch 必须走代理**：`https_proxy=http://127.0.0.1:7897 git push`，直连 GitHub 不通。
-- 提交前先看 `git status`：`.gitignore` 已覆盖构建产物 / IDE / `oh_modules`（根目录与 `entry/` 下的）。★**`build-profile.json5` 的本机签名配置改动不入库**（含本机材料路径与 DevEco 加密口令；仓库 HEAD 版是干净的）——固定做法 `git add -A && git restore --staged build-profile.json5`。当前 HEAD `36bef7a`，远端 `origin/main` 已同步；push 走 `https_proxy=http://127.0.0.1:7897`。★`hdc install` 失败时 exit code 仍为 0，判成功要看输出里的 `install bundle successfully`。
+- **本工程自 2026-11-02 起为独立 git 仓库**（工程根含 `.git`，远端 **`github.com/Rodgervvv/rrvideo`** 私有仓）；旧仓库 `tvbox` 的 `feat/carlink-cast` 分支历史（type3 引擎、投屏优化等）留在旧仓库，不在本仓。
+- ★**push/pull/fetch 必须走代理**，已写进**仓库级 git config**（`http.proxy`/`https.proxy` = `http://127.0.0.1:7890` + `http.version=HTTP/1.1`），直接 `git push` 即可。★**端口会变**：旧文档写的 `7897` 于 2026-11-25 实测已关闭，现在 `7890` 才通；连不上先用 `nc -z` 试两个端口。
+- 提交前先看 `git status`：`.gitignore` 已覆盖构建产物 / IDE / `oh_modules`（根目录与 `entry/` 下的）。★**`build-profile.json5` 的本机签名配置改动不入库**（含本机材料路径与 DevEco 加密口令；仓库 HEAD 版是干净的）——固定做法 `git add -A && git restore --staged build-profile.json5`。★`hdc install` 失败时 exit code 仍为 0，判成功要看输出里的 `install bundle successfully`。
 - **记忆位置**：Agent 侧记忆只维护 `.workbuddy/memory/` 一处（`.workbuddy-ai/` 已于 2026-10-16 去重删除，勿再双写）；人类交接看本文档即可。
 
 ---
