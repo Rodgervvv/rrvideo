@@ -6,9 +6,11 @@
 > - 逐项功能盘点、平台取舍、142 条验收点、分阶段门禁 → `../docs/IOS_PORT_PLAN.md`
 > - 鸿蒙原工程的权威文档 → `../HANDOFF.md`（**仅作行为基线参考**，不要照它的 ArkUI 结论改 iOS 代码）
 >
-> 最后更新：2026-11-25。当前验证到「iPhoneOS 目标编译通过 + 四个 macOS 侧回归脚本通过 +
-> iPhone 15 Pro Max 已签名安装并启动」。首页 CMS 列表、详情页、内置源导入已过真机目验；
-> 播放内核、广告代理、AirPlay、后台/长时性能仍待真机。
+> 最后更新：**2026-11-26（第十四批）**。当前验证到「iPhoneOS 目标编译通过 + **七个 macOS 侧回归脚本**通过 +
+> `testHomeFlow` 等 **5 条 XCUITest 全绿**（iPhone 18 Pro Max / iOS 27.2 模拟器）+
+> iPhone 15 Pro Max 已签名安装（`devicectl` 安装成功）」。首页 CMS 列表、详情页、内置源导入、
+> 播放器默认横屏 / 竖屏状态栏 / 画中画按钮、播放设置面板已过模拟器截图目验；
+> 播放内核真机解码、广告代理、AirPlay、PiP 悬浮窗、后台/长时性能仍待真机（§7.4）。
 
 ---
 
@@ -21,13 +23,13 @@
 | 目标设备 | iPhone 15 Pro Max（430 × 932 pt），iPhone-only（`TARGETED_DEVICE_FAMILY=1`） |
 | 最低系统 | iOS 17.0 |
 | 技术栈 | SwiftUI + UIKit 混合；无第三方 UI 库 |
-| 代码规模 | 40 个 App `.swift` / 约 12.1k 行；另有 QuickJS C 桥 445 行、`host.js` 428 行、1 个 UI 测试 |
+| 代码规模 | 52 个 App `.swift` / 约 15.4k 行；另有 QuickJS C 桥 445 行、`host.js` 428 行、1 个 UI 测试（5 条用例） |
 | 工程生成 | XcodeGen（`project.yml`）→ `RRVideo.xcodeproj`（**`.xcodeproj` 可随时重新生成，不要手改**） |
 | 构建状态 | 设备版与模拟器版均 `** BUILD SUCCEEDED **`（`CODE_SIGNING_ALLOWED=NO`） |
 | 产物 | `RRVideo.app` ≈ 109MB（含 MobileVLCKit 动态框架 1GB 源中的 arm64 切片），`RRVideo.debug.dylib` ≈ 11.7MB |
 | 功能完成度 | CMS / Emby / type3（JS 源）/ 搜索 / 详情 / 播放双内核 / 广告过滤 / 设置 / 备份 / 扫码 **已做**；XBPQ **不做** |
-| 模拟器状态 | iPhone 15 Pro Max / iOS 27.2 跑通：首页 → 类型 → 分类 → 详情 → 起播 → 三个 Tab 全链路（§8.1.1） |
-| 真机状态 | 已装机启动。首页/内置源/详情已目验；VLC 真机解码、广告代理、AirPlay、长时性能仍待验 |
+| 模拟器状态 | iPhone 18 Pro Max / iOS 27.2 跑通：首页 → 分类 → 详情 → 起播（横屏）→ 设置面板 → 三个 Tab 全链路，5 条 XCUITest 全绿（§8.1.1） |
+| 真机状态 | 已签名安装成功（`devicectl` → `App installed`）。首页/内置源/详情已目验；VLC 真机解码、广告代理、AirPlay、PiP 悬浮窗、长时性能仍待验 |
 
 ### 一句话说清「还差什么」
 
@@ -37,20 +39,25 @@
 
 ## 1. 接手第一步（按顺序做，别跳）
 
-### 1.1 ★ 先把工程提交进 git
+### 1.1 ★ 从零开始（工程已在仓库里，只需要拉依赖）
 
-**当前 `ios/` 整个目录是未跟踪状态**（`git status` 显示 `?? ios/`），仓库里一个 iOS 文件都没有。
-上手第一件事就是提交，否则一次误删就全没了。
+**`ios/` 已全部入库**（2026-11-25 提交 `26c0c9b`，130 文件 / +10 万行）。新人只需：
 
 ```bash
-cd /Users/Rodger/Desktop/Project/RRVideo
-git add -A
-git restore --staged build-profile.json5   # 鸿蒙签名凭据，永不入库（既有约定）
-git commit -m "iOS: 移植工程首次入库"
+git clone <repo> && cd RRVideo/ios
+./scripts/fetch-vlckit.sh       # VLCKit 二进制 233MB → 解压 1GB（唯一不在库的大件）
+bash scripts/sync-builtin-sources.sh   # 从 ../entry/rawfile 合并私有内置源
+xcodegen generate               # 生成 .xcodeproj（是生成物，不要手改）
 ```
 
-`.gitignore` 已排除：`ios/build/`、`ios/Vendor/`（VLCKit 二进制 1GB）、`xcuserdata`、`*.ipa`。
+`.gitignore` 已排除：`ios/build/`、`ios/Vendor/`（VLCKit 二进制 1GB）、`xcuserdata`、`*.ipa`、
+`RRVideo/Resources/BuiltinSources.json`（含源地址，**绝不能公开**）。
 `ios/ThirdParty/quickjs/` 是 **有意入库** 的（MIT，源码才 1.2MB，不入库则构建不可复现）。
+
+★**`ios/Tests/` 必须保留至少一个文件**：它是 `project.yml` 里 `RRVideoTests` target 的 `sources` 路径，
+git 不跟踪空目录 —— 目录空掉/被删，`xcodegen generate` 直接报
+`Target "RRVideoTests" has a missing source directory`。现在由 `Tests/PlaceholderTests.swift` 占位
+（2026-11-26 补，此前一直是个坑：新人 clone 后第一次生成工程就失败）。
 
 ### 1.2 拉播放内核
 
@@ -168,7 +175,7 @@ type3 已在 `SourceService` 的 5 个 `switch` 分支内完成接线，UI 不�
 | `EmbyService` | Core/EmbyService.swift | 登录、分类、列表、详情、搜索；稳定 DeviceId、400ms 串行闸门 | —— |
 | `PlaybackResolver` | Core/SourceService.swift | 把「播放串里的一段 URL」变成真正可播的 `PlaybackSource`（直链判定 / 落地页抽链） | 不选内核 |
 | `PlaybackHost` | Playback/PlaybackHost.swift | 全局唯一播放会话：选内核、加载、进度、续播、连播、播控中心 | 不做 UI |
-| `PlayerScreen` | Playback/PlayerScreen.swift | 全屏播放器 UI + 手势 + 顶栏四键（返回/画中画/横竖屏/AirPlay） | 不直接操作 AVPlayer |
+| `PlayerScreen` | Playback/PlayerScreen.swift | 全屏播放器 UI + 手势层 + 顶栏四键（返回/画中画/横竖屏/AirPlay）+ 右下角设置面板 `PlayerPanelSheet` | 不直接操作 AVPlayer |
 | `OrientationManager` | App/AppOrientation.swift | 方向锁（浏览竖屏 / 播放放开并主动横屏）+ 窗口 safeArea/keyWindow | 不管播放状态 |
 | `PiPPresenter` | Playback/PiPPresenter.swift | 系统画中画单例：常驻 source 图层 + 起停 + delegate | 只支持 AVPlayer（VLC 物理不可用） |
 | `HLSAdProxy` | Core/HLSAdProxy.swift | 本机 127.0.0.1 代理，改写 m3u8 剔广告分片 | 不解析业务 |
@@ -217,7 +224,7 @@ AVPlayer 周期回调 / VLC 周期轮询 → AdSkipEngine.observe(position)
 |---|---:|---|---|
 | `UI/MineView.swift` | 842 | 我的 / 收藏历史 / 设置四页 / 诊断 / 关于 / 备份 | 低（纯 UI，但塞了 6 个页面，改前先搜 struct 名） |
 | `UI/HomeView.swift` | 640 | 沉浸 Hero（信息层居中）+ 继续观看 + 媒体类型圆钮（点进分类二级页）+ 海报网格；片源胶囊在 Hero 左上角 | 中（Hero 定时器、滚动手势） |
-| `Playback/PlayerScreen.swift` | 836 | 全屏播放器 UI、手势、顶栏（返回/画中画/横竖屏/AirPlay）、选集/倍速/音轨/字幕面板、迷你条 | **高**（手势与控件显隐互相干扰；顶栏 4 秒自动隐藏会从 AX 树消失） |
+| `Playback/PlayerScreen.swift` | 953 | 全屏播放器 UI、手势层、顶栏（返回/画中画/横竖屏/AirPlay）、进度条 + 右下角设置 + **`PlayerPanelSheet`（所有杂项唯一入口）**、安全区手动让位 | **高**（手势必须与控件分层；顶栏 4 秒自动隐藏会从 AX 树消失） |
 | `UI/DetailView.swift` | 709 | 详情页、线路/选集、续播标记、换源、相似推荐 | 中 |
 | `Playback/PlaybackHost.swift` | 660 | 播放会话总控 + type3 `play` 接入 + 方向/PiP 接线 | **最高**（全局唯一，改错全站不能播） |
 | `UI/Theme.swift` | 560 | **夜间色板（唯一外观）**、字号、通用组件（PosterCard/SettingRow/ChipView/玻璃层） | 中（改色板影响全站） |
@@ -604,14 +611,17 @@ v5 的三处对应改法：指示器挪到过渡带收尾（`heroDotsRow`）；�
 
 **③ 竖屏显示系统状态栏 / 横屏隐藏**
 
-- ★**根视图不再 `.ignoresSafeArea()`**。旧实现根部忽略安全区，竖屏时顶栏标题被状态栏压住。
-  现在只有 `Color.black` 和画面各自 `.ignoresSafeArea()`，控件留在安全区内。
-- 方向判断用几何而不是 `OrientationManager.isLandscape`：`GeometryReader` 不忽略安全区拿到的是
-  「扣掉刘海」的尺寸，自己补回 insets 得真实屏幕尺寸，再 `screen.width > screen.height`。
+- 根部 `.ignoresSafeArea()` 拿**整屏**尺寸，安全区**手动让位**（2026-11-26 第二批改法，见 ⑤）。
+  早先「根部不忽略安全区、控件自动落在安全区内」的写法在横屏下失效：
+  `GeometryReader` 拿到的是扣掉刘海之后的尺寸，画幅换算与手势映射都会偏。
+- 方向判断用几何而不是 `OrientationManager.isLandscape`：`screen.width > screen.height`。
   **旋转动画期间几何和 `interfaceOrientation` 会短暂不一致**，用几何判断不会来回跳。
-- `.statusBarHidden(landscape)` + `.persistentSystemOverlays(landscape ? .hidden : .visible)`。
-  横屏同时藏 Home indicator，否则进度条被底部横条压住。
-- 画幅换算（16:9 / 4:3 居中）要用 `screen` 而不是 `geo.size`，否则竖屏会算窄 27pt。
+- `.statusBarHidden(landscape)`：竖屏显状态栏（用户要求），横屏藏掉给画面让位。
+- `.persistentSystemOverlays(.visible)`：**Home 指示条两向都保留**。
+  早先横屏用 `.hidden` 藏它，看起来「干净」但底部控件会直接贴着屏幕物理边缘；
+  改成一律 `.visible` + `padBottom = insets.bottom + 10/16` 让位，观感与系统原生播放器一致。
+- 画幅换算（16:9 / 4:3 居中）要用 `screen` 而不是 `geo.size`（根部忽略安全区后两者相等，
+  但仍按 `screen` 写，避免将来有人把根部 `.ignoresSafeArea()` 拿掉时静默算窄 27pt）。
 - ★**不要拿 `app.statusBars` 断言状态栏**：iOS 17+ 状态栏归 SpringBoard 进程，
   XCUITest 侧 `app.statusBars.count` **恒为 0**（实测竖屏有状态栏时也是 0）。
   判据只能是**导出截图看顶部有没有那条时间/电量栏**（本轮 `06b-player-portrait` 截图为证）。
@@ -642,11 +652,67 @@ v5 的三处对应改法：指示器挪到过渡带收尾（`heroDotsRow`）；�
   所以模拟器只能验「按钮存在、点击走到 `togglePiP`、给了不支持 toast」；
   悬浮窗真伪**只能真机验**。
 
-**⑤ 回归点 / 测试坑**
+**⑤ 播放器 UI 收敛 + 手势分层 + 安全区手动让位（2026-11-26 第二批，用户三连要求）**
+
+用户原话：「播放器界面所有 UI 需要大调一下，很多功能都点不出来」/「我只希望在右下角的设置功能里面
+去切换这些杂七杂八的东西，其他内容不需要显示在播放器控件里面」/「不管是横屏还是竖屏，
+都要适配系统的导航条和菜单栏」。三件事，三个坑：
+
+**a. 「点不出来」的真因是容器手势吃掉了按钮**
+
+- 旧实现把 `.onTapGesture`（显隐控件）和 `.gesture(DragGesture)`（横滑跳转）**直接挂在 ZStack 上**，
+  而按钮也在同一个 ZStack 里。SwiftUI 的手势识别在容器上生效后，视觉在下层的按钮点击
+  会被容器抢走 → 表现为按钮时灵时不灵（用户说的「很多功能都点不出来」）。
+- ✅ 正解：**手势与控件彻底分层**。最底下铺一层 `Color.clear.contentShape(Rectangle())` 的
+  `interactionLayer`，点按 / 双击 / 横滑**只挂这一层**；控件层在上面，不挂任何容器手势。
+  层级顺序：`Color.black → videoSurface → interactionLayer → loading/error/hint → controls → AdSkipTipPill`。
+- ★`AdSkipTipPill` 旧写法 `.frame(maxWidth: .infinity, maxHeight: .infinity)` 会**整屏吃点击** ——
+  它在最上层，人在画面任意位置点一下都被它吞。改成 `.frame(..., alignment: .top)` 只占顶部一条。
+
+**b. 杂项全进右下角 `PlayerPanelSheet`**
+
+- 播放器 chrome 只剩：左上返回、标题、右侧 PiP / 横竖屏 / AirPlay、中间 快退-播放-快进、
+  底部进度条 + 定时关闭胶囊 + **右下角`slider.horizontal.3`「设置」胶囊**（`player-settings`）。
+- 面板（`presentationDetents([.large])`）依次是：选集（线路 chips + 集号网格，选中即 `dismiss()`）/
+  播放速度（0.5–2×，同步写 `store.settings.preferredRate`）/ 画幅（VLC 下 disabled + 说明）/
+  音轨 / 字幕（仅 VLC，含「关闭」）/ 定时关闭（15/30/45/60 分 + 剩余时间与取消）/
+  播放选项（自动连播 / 自动续播 / 保持屏幕常亮 三个 `SettingRow` toggle）。
+- 旧的 `EpisodePickerSheet` 与 `PlayerSettingsSheet` 两个文件**已删**，只剩 `PlayerPanelSheet`。
+- 顶栏/中间/底栏图标统一走 `iconCircle(_:size:dimmed:symbol:)`（38×38 圆底 + `black.opacity(0.35)`），
+  避免各按钮尺寸不一（旧版就是这个毛病）。
+
+**c. 横屏让位不足 —— body 里现读 `windowInsets` 不会重渲染**
+
+- ★★本轮最隐蔽的坑：旋转瞬间 SwiftUI 按**旧窗口**的安全区算一次布局，window 的 insets
+  要等转场结束才更新；而 `body` 不会因为「系统 insets 变了」重算。
+  于是横屏一直沿用竖屏的 `l=0 r=0` → `padSide` 实际只有 16pt（应为 70pt），
+  **左上返回键直接压在刘海下面**（截图实测）。
+- ✅ 正解：`@State private var safeInsets = UIEdgeInsets.zero`，
+  `refreshInsets(stage:)` 在 **`onAppear`** 与 **`onChange(of: geo.size)`** 各读一次，
+  并各自 `+0.35s` 再读一次收尾值。读的是 `OrientationManager.shared.windowInsets`（keyWindow 真实 insets）。
+- 两套让位值分开算（数字按实测 insets 定，iPhone 18 Pro Max：竖 `t=62 b=34 l=0 r=0`，
+  横 `t=0 b=20 l=62 r=62`，**横屏刘海在侧边，左右都要让**）：
+  ```swift
+  let padTop    = insets.top    + (landscape ? 6 : 7)
+  let padBottom = insets.bottom + (landscape ? 10 : 16)
+  let padSide   = (landscape ? max(insets.left, insets.right) + 8 : 16)
+  ```
+- 验收日志（四段全对，转屏来回各一次）：
+  ```
+  insets[appear]          t=62 b=34 l=0  r=0
+  insets[size 956x440]    t=0  b=20 l=62 r=62
+  insets[size 440x956]    t=62 b=34 l=0  r=0
+  insets[size 956x440]    t=0  b=20 l=62 r=62
+  ```
+- 截图判据：横屏返回键离左边缘约 70pt、右侧三个圆钮不再贴边、设置胶囊距底 ≥18pt。
+
+**⑥ 回归点 / 测试坑**
 
 `UITests` `testHomeFlow` 播放段落现在断言：
-`player-rotate` / `player-pip` / `player-back` 三个标识都存在；进播放器后窗口 `956x440`（横屏）；
-按 `player-rotate` 能切到 `440x956`；退出后回 `440x956` 且 `player-back` 消失（证明确实收起了）。
+`player-rotate` / `player-pip` / `player-back` / `player-settings` 四个标识都存在；
+进播放器后窗口 `956x440`（横屏）；按 `player-rotate` 能切到 `440x956` 再切回 `956x440`；
+按 `player-settings` 打开面板、断言面板里 ≥3 个含「×」的倍速胶囊 + `panel-episodes` 存在 +
+截图 `06f-player-panel` + 点「完成」关掉；退出后回 `440x956` 且 `player-back` 消失（证明确实收起了）。
 
 - ★★**控制条 4 秒自动隐藏，隐藏时 `player-*` 全部从无障碍树消失**。
   测试里点按钮前必须 `ensurePlayerControls()`（查不到就点一下画面叫回来）。
@@ -654,6 +720,24 @@ v5 的三处对应改法：指示器挪到过渡带收尾（`heroDotsRow`）；�
 - ★**不要为了「露出控件」去点画面**：那一下是**切换**，控件本来是显示的，点一下反而把它藏了。
   `05-player` 截图之前什么都不用点。
 - 真机额外验：PiP 悬浮窗在 App 退后台后继续播、VLC 下 PiP 按钮 toast、AirPlay。
+
+### 5.24 工程收整与保洁约定（2026-11-26）
+
+这一批只做收整，**没改功能代码**。留几条长期有效的约定：
+
+- **`scripts/clean.sh` 现在管两侧**：`soft` 只清日志/DS_Store/`swbuild.tmp.*`（**不动增量缓存**），
+  `deep` 连 `ios/build` 一起清。日常跑 `soft`，交接前跑 `deep`。★`ios/Vendor` 977MB
+  永远不自动删 —— 它是 VLCKit 二进制，重下要代理。
+- **三个 `derivedDataPath` 别混**：`build/dev`（真机）/ `build/sim`（模拟器测试）。
+  混用会互相踩缓存，出现「找不到模块」这类假故障。
+- **`ios/Tests/` 不能空**（§1.1 已详述）。git 不跟踪空目录，目录一空 `xcodegen generate` 就报
+  `missing source directory`。现在有 `Tests/PlaceholderTests.swift` 占位，`build-for-testing` 已验证可编译。
+- **`ios/build` 里只该有两个子目录**：`dev` 与 `sim`。若出现 `Build/`、`Index.noindex/`、
+  `ModuleCache.noindex/` 这类同级残留，说明曾经用 `-derivedDataPath ./build` 直接构建过（旧命令），
+  它们与 dev/sim 完全重复，可以直接删（本次清了 707M + 230M）。
+- **文档里的地址/端口要当场核实**：本轮发现两处过期事实 —— 远端仓库
+  `studyguy/rrvideo` 实为 `Rodgervvv/rrvideo`；代理端口写 `7897` 实为 `7890`
+  （且已写进仓库级 git config，不用再加环境变量）。改 git 相关文档前先跑 `git remote -v` / `nc -z`。
 
 ---
 
@@ -886,30 +970,37 @@ xcrun simctl spawn <UDID> log show --last 10m --info \
 
 ### 8.3 截图基线（已建）
 
-`docs/screenshots/ios/`，**2026-11-25 18:41 全量重刷**（iPhone 17 / iOS 27.2 模拟器，跑 §8.1.1 时截的），
-七张：`01-home`（动态媒体类型 + 两段式渐变）/ `02-media-kind-picker`（按源分类生成的子分类面板）/
-`03-kind-action` / `04-detail`（**豆瓣 8.6 + IMDb 8.4 + 烂番茄 94%/96% 四个 chip 同排**）/ `05-player` /
-`06-mine` / `07-search`。
+`docs/screenshots/ios/`，**2026-11-26 第二次刷新**（iPhone 18 Pro Max / iOS 27.2 模拟器，`scripts/rrmock` 假源），
+现为 **8 张**：
+
+| 文件 | 内容 | 状态 |
+|---|---|---|
+| `01-home.jpg` | 沉浸 Hero（1.22×/530）+ 媒体类型圆钮 + 最新影视 | 2026-11-25 旧构图（真实源），**构图已变，待重刷** |
+| `02-category.jpg` | **分类二级页**：常驻内联筛选器（类型/排序/年代/地区）+ 海报墙 | 2026-11-26 新（假源） |
+| `03-category-filtered.jpg` | 同上，选中「动作片」后的筛选结果 | 2026-11-26 新（假源） |
+| `04-detail.jpg` | 详情页（**豆瓣 8.6 + IMDb 8.4 + 烂番茄 94%/96% 四个 chip 同排**） | 2026-11-25，评分链路视觉验收基准 |
+| `05-player.jpg` | **横屏播放器**（返回 / 标题 / PiP / 转屏 / AirPlay + 中央三键 + 进度条 + 右下设置） | 2026-11-26 新（假源，1300×555 横条） |
+| `05b-player-panel.jpg` | **播放设置面板**：选集 / 倍速 / 画幅 / 定时关闭 / 播放开关 | 2026-11-26 新，「杂项全进设置」的视觉基准 |
+| `06-mine.jpg` | 我的 | 2026-11-25，仍有效 |
+| `07-search.jpg` | 搜索 | 2026-11-25，仍有效 |
 
 `04-detail` 这张是评分链路的**视觉验收基准**：四个渠道必须同时出现。
 只剩「百科 已匹配」说明该片确实匹配不上（先看 §8.1.1 的日志），不是布局问题。
 
-⚠️ **2026-11-26 分类改版后旧基线已过期**：媒体类型改为源一级分类、点进去是带筛选器的二级页，
-`02-media-kind-picker` / `03-kind-action` 两张已不存在。重刷时用 `scripts/rrmock`（本地假 CMS 源：
-扁平 class 表 + 自定 filters）跑，别用真实源 —— 公开物不能带上第三方源的内容。
+⚠️ **2026-11-26 分类改版后两张旧基线已失效并已替换**：媒体类型改为源一级分类、点进去是带筛选器的二级页，
+旧的 `02-media-kind-picker`（弹出式选择面板）/ `03-kind-action` 对应的界面**已不存在**，
+现改名为 `02-category` / `03-category-filtered`。重刷一律用 `scripts/rrmock`（本地假 CMS 源：
+扁平 class 表 + 自定 filters）跑，**别用真实源** —— 公开物不能带上第三方源的内容。
 
 ★**`scripts/rrmock` 现在也能喂出播放流**（2026-11-26 加）：`server.py` 的 `/media/*.m3u8`
 一律回 `scripts/rrmock/media/index.m3u8`（24 秒彩条 HLS，`ffmpeg` 生成）。
 这样播放器截图可以在假源上跑，不依赖真实源。产物目录（`posters/`、`media/`）已 gitignore。
 
 注意 `05-player` 的黑屏是**模拟器渲染限制**（见 §7.6），不是缺陷，别照着重构播放器。
-★**`05-player` 现在是横屏**（2026-11-26 起默认横屏），旧基线那张竖屏构图已过期；
-重刷时横屏截图需要先 `sips -r -90` 转正才能放进 `docs/`（或直接用模拟器"旋转"截图接口）。
 
-★**2026-11-26 未重刷的原因**：这一批把 Hero 压到 1.12×/500、过渡带 88pt（§5.13 v4），
-`01-home` 的构图已经变了。没有当场重拍是因为模拟器当前活动源会返回成人内容（源站问题），
-不能进 `docs/`。**公开使用前必须换一个非成人源重刷七张**，否则首页那张是过期构图。
-`04-detail` / `05-player` / `06-mine` / `07-search` 不受本批改动影响，可继续当基准。
+★**`01-home` 仍是过期构图**：Hero 已压到 1.22×/530、过渡带 56pt（§5.13 v5），旧图看着像「一张大图占首屏」。
+没重拍是因为当时活动源返回成人内容，不能进 `docs/`；现在 `scripts/rrmock` 已经能喂首页数据了，
+**下次重刷用假源**（假源海报是纯色占位图，观感不如真实源，但合规、可公开）。
 
 ---
 
@@ -931,8 +1022,9 @@ xcrun simctl spawn <UDID> log show --last 10m --info \
 
 ## 10. 已知风险
 
-1. **工程未入库**（§1.1）—— 最高优先级，一次误操作就没了。
-2. **真机只做了基础验证** —— 已装机并确认首页 CMS 列表、详情与内置源导入；VLC、代理、AirPlay 仍不确定。
+1. ~~**工程未入库**~~ —— **已解除**（2026-11-25 提交 `26c0c9b`，`ios/` 全部 130 个文件已入库）。
+   现在唯一的"不可复现依赖"是 `ios/Vendor/`（VLCKit 二进制 975MB，用 `scripts/fetch-vlckit.sh` 重下）。
+2. **真机只做了基础验证** —— 已签名安装并确认首页 CMS 列表、详情与内置源导入；VLC、代理、AirPlay 仍不确定。
    ★**系统画中画只有真机能验**：模拟器 `isPictureInPictureSupported()` 恒为 false（实测 2026-11-26），
    模拟器只能验「按钮存在 + 点击走到 `togglePiP` + 给不支持 toast」。
 3. **type3 只有本地夹具证据** —— 远程模块与五入口协议已自动验证，但尚未用真实源验收驱动兼容性。
@@ -965,26 +1057,41 @@ xcrun simctl spawn <UDID> log show --last 10m --info \
 
 ## 附：常用命令速查
 
+★**三种构建用三个独立的 derivedDataPath，不要混用**（混用会互相踩缓存、出现莫名的
+「找不到模块」）：`build/dev` 真机 / `build/sim` 模拟器测试。两者都别删，是增量编译的命脉。
+
 ```bash
 # 生成工程（改了 project.yml 或增删文件后必须跑）
 cd ios && xcodegen generate
 
-# 编译（最常用）
+# 真机构建（带签名，能装机）
 xcodebuild -project RRVideo.xcodeproj -scheme RRVideo \
   -configuration Debug -sdk iphoneos -destination 'generic/platform=iOS' \
-  -derivedDataPath ./build CODE_SIGNING_ALLOWED=NO build
+  -derivedDataPath ./build/dev -allowProvisioningUpdates build
+
+# 纯语法验证（无签名，CI 用）
+xcodebuild ... -derivedDataPath ./build/dev CODE_SIGNING_ALLOWED=NO build
 
 # 只看错误
 xcodebuild ... build 2>&1 | grep -E "error:|BUILD"
 
-# 装到真机（设备已连接）
+# 装到真机（设备已解锁、已连接）
 xcrun devicectl device install app --device <UDID> \
-  build/Build/Products/Debug-iphoneos/RRVideo.app
+  build/dev/Build/Products/Debug-iphoneos/RRVideo.app
+# ★安装成功看输出里的 `App installed:` 字样；设备锁屏时 install 仍会成功，但
+#   `process launch` 会报 `Locked`（这是设备状态，不是签名问题）
 
 # 看日志（真机）
 xcrun devicectl device process launch --console --device <UDID> com.rodger.rrvideo
 
-# 回归
-bash scripts/adfilter-probe/run.sh
-bash scripts/jse-probe/run.sh
+# 跑 UI 回归（模拟器，5 条用例约 4 分钟）
+xcodebuild test -project RRVideo.xcodeproj -scheme RRVideo \
+  -destination 'id=<SIM-UDID>' -derivedDataPath build/sim \
+  -resultBundlePath /tmp/rr.xcresult -only-testing:RRVideoUITests/HomeFlowUITests
+xcrun xcresulttool export attachments --path /tmp/rr.xcresult --output-path /tmp/shots
+
+# 七个离线回归脚本（无需模拟器/真机）
+for p in adfilter jse spider-config jsspider series classtree ratings; do
+  bash scripts/$p-probe/run.sh || echo "FAILED: $p"
+done
 ```

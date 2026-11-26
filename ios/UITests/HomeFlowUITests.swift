@@ -134,6 +134,29 @@ final class HomeFlowUITests: XCTestCase {
                     print("[ui] PiP 已退出")
                 }
 
+                // ★2026-11-26 第二批：杂项全部收进右下角「设置」，播放器本身只留
+                //   返回 / 播放暂停 / 进度 / 设置 四项。这里验面板能开、内容齐全。
+                ensurePlayerControls()
+                let settings = app.buttons["player-settings"]
+                guard settings.exists else {
+                    XCTFail("播放器右下角缺少设置入口（player-settings）")
+                    return
+                }
+                settings.tap()
+                wait(2)
+                shoot("06f-player-panel")
+                let episodeGrid = app.otherElements["panel-episodes"]
+                print("[ui] 设置面板 选集区存在=\(episodeGrid.exists) "
+                      + "倍速胶囊=\(app.buttons.matching(NSPredicate(format: "label CONTAINS '1.5×'")).count) "
+                      + "画幅胶囊=\(app.buttons.matching(NSPredicate(format: "label == '16:9'")).count)")
+                XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label CONTAINS '×'")).count >= 3,
+                              "设置面板里应该有倍速胶囊")
+                // 关掉面板：点「完成」
+                let done = app.buttons["完成"]
+                if done.exists { done.tap() } else { app.swipeDown() }
+                wait(2)
+                reportOrientation("关掉设置面板后")
+
                 // 退出全屏播放器：★左上返回是「只回 App」，不是小窗（用户明确要求两者分开）
                 ensurePlayerControls()
                 let back = app.buttons["player-back"]

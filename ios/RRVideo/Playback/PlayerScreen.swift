@@ -40,6 +40,17 @@ private struct AirPlayButton: UIViewRepresentable {
 
 // MARK: - 播放器
 
+/// 全屏播放器。
+///
+/// ★2026-11-26 第二批改版（用户要求「UI 大调」「杂项全进右下角设置」「横竖屏都要适配系统栏」）：
+/// 1. **控件只剩最常用的四项**：返回、播放/暂停、进度、右下角设置。
+///    选集 / 倍速 / 画幅 / 音轨 / 字幕 / 定时关闭 / 播放选项 全部搬进 `PlayerPanelSheet`。
+/// 2. **手势与按钮彻底分层**：点按、双击、横滑只挂在最底下那层透明 `interactionLayer` 上，
+///    控件层不挂任何容器手势。旧实现把 `.onTapGesture` / `.gesture(DragGesture)` 直接挂在
+///    ZStack 上，控件在同一个容器里 → 按钮点击经常被容器手势吃掉，表现就是「点不出来」。
+/// 3. **安全区手动让位**：根部 `.ignoresSafeArea()` 拿到整屏尺寸，再用
+///    `OrientationManager.windowInsets`（keyWindow 的真实 insets）自己算 padding。
+///    竖屏让开状态栏与 Home 指示条，横屏让开刘海与底部指示条，两套值分开算。
 struct PlayerScreen: View {
     @EnvironmentObject private var host: PlaybackHost
     @EnvironmentObject private var store: AppStore
@@ -47,33 +58,41 @@ struct PlayerScreen: View {
 
     @State private var controlsVisible = true
     @State private var hideTask: Task<Void, Never>?
-    @State private var showEpisodes = false
-    @State private var showSettings = false
+    @State private var showPanel = false
     @State private var scrubbing = false
     @State private var scrubValue: Double = 0
     @State private var hintText: String?
     @State private var hintTask: Task<Void, Never>?
-    @State private var showAudioTracks = false
-    @State private var showSubtitleTracks = false
-    /// 画中画起停由 `PiPPresenter` 回写，这里只用于换图标与 toast
-    @State private var pipError: String?
+    /// ★窗口安全区必须是 `@State`，不能在 body 里现读 `OrientationManager.shared.windowInsets`。
+    /// 原因：旋转瞬间 SwiftUI 会按**旧窗口**的安全区算一次布局，而 window 的 insets 要等
+    /// 转场结束才更新；body 不会因此重算，于是横屏一直沿用竖屏的 l/r=0 →
+    /// 左上返回键压在刘海下面（2026-11-26 截图实测：padSide 实际只有 16pt，应为 70pt）。
+    @State private var safeInsets = UIEdgeInsets.zero
 
     var body: some View {
-        // ★不再对根部 `.ignoresSafeArea()`（2026-11-26）：竖屏下要显示系统状态栏，
-        //   控件必须落在安全区内，否则标题会被状态栏压住。
-        //   黑底与画面各自 `.ignoresSafeArea()`，仍然铺满整屏。
         GeometryReader { geo in
-            let insets = geo.safeAreaInsets
-            // GeometryReader（不忽略安全区）拿到的是「扣掉刘海/状态栏」的尺寸，
-            // 画幅换算要用真实屏幕尺寸，所以自己补回去。
-            let screen = CGSize(width: geo.size.width + insets.leading + insets.trailing,
-                                height: geo.size.height + insets.top + insets.bottom)
+            // 根部忽略安全区后 geo.size 就是整屏；真正的安全区来自 `safeInsets`
+            // （在 onAppear / 旋转 / 尺寸变化时从 keyWindow 同步，见下方 refreshInsets）。
+            let insets = safeInsets
+            let screen = geo.size
             let landscape = screen.width > screen.height
+
+            // 两套让位值（竖屏 / 横屏）。数字是按实测 insets 定的：
+            //   竖屏  t=62 b=34 l=0  r=0
+            //   横屏  t=0  b=20 l=62 r=62   ← 刘海在**侧边**，左右必须让位
+            let padTop = insets.top + (landscape ? 6 : 7)
+            let padBottom = insets.bottom + (landscape ? 10 : 16)
+            let padSide = (landscape ? max(insets.left, insets.right) + 8 : 16)
 
             ZStack {
                 Color.black.ignoresSafeArea()
 
                 videoSurface(in: screen)
+
+                // ★手势层：**最底下**那层透明视图，只它吃点按/双击/横滑。
+                //   控件层在它上面，按钮因此不会被容器手势抢走。
+                interactionLayer(in: screen)
+                    .ignoresSafeArea()
 
                 if host.isLoading {
                     ProgressView()
@@ -96,41 +115,38 @@ struct PlayerScreen: View {
                 }
 
                 if controlsVisible {
-                    controls(in: screen, landscape: landscape)
+                    controls(landscape: landscape,
+                             padTop: padTop, padBottom: padBottom, padSide: padSide)
                         .transition(.opacity)
                 }
 
-                // 广告跳过胶囊：与控件显隐无关，跳过就必须让人看得见（且能撤销）
+                // 广告跳过胶囊：与控件显隐无关，跳过就必须让人看得见（且能撤销）。
+                // 只占顶部一条，不整屏吃点击。
                 AdSkipTipPill(engine: host.adSkip)
+                    .padding(.top, padTop + 46)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-                    .padding(.top, 74)
-                    .allowsHitTesting(host.adSkip.tip != nil)
             }
-            .contentShape(Rectangle())
-            .onTapGesture { toggleControls() }
-            .onTapGesture(count: 2, coordinateSpace: .local) { location in
-                guard store.settings.doubleTapSeek, host.duration > 0 else { return }
-                let forward = location.x > screen.width / 2
-                let delta = Double(forward ? store.settings.seekForward : -store.settings.seekBackward)
-                host.skip(delta)
-                showHint(forward ? "快进 \(Int(delta)) 秒" : "快退 \(Int(-delta)) 秒")
-            }
-            .gesture(
-                DragGesture(minimumDistance: 30)
-                    .onEnded { value in
-                        guard host.duration > 0 else { return }
-                        if abs(value.translation.width) > abs(value.translation.height) {
-                            // 横向滑动按屏幕宽度映射为总时长的 ±15%
-                            let ratio = value.translation.width / max(1, screen.width)
-                            host.skip(Double(ratio) * 0.3 * host.duration)
-                        }
-                    }
-            )
-            // ★竖屏显示系统状态栏 / 横屏隐藏（用户 2026-11-26 明确要求）。
-            //   用几何判断而不是 OrientationManager，避免旋转动画期间来回跳。
+            // ★竖屏显示系统状态栏 / 横屏隐藏（用户 2026-11-26 定稿）。
+            //   Home 指示条一律保留并靠 padding 让位 —— 用户要求「适配系统导航条与菜单栏」，
+            //   藏起来既不美观也会让底部控件贴着屏幕物理边缘。
             .statusBarHidden(landscape)
-            .persistentSystemOverlays(landscape ? .hidden : .visible)
+            .persistentSystemOverlays(.visible)
+            .onChange(of: geo.size) { _, newValue in
+                // 尺寸变化 = 转了屏（或分屏尺寸变了）。安全区此刻可能还没跟上，
+                // 立刻读一次 + 0.35s 后再读一次（转场结束才是最终值）。
+                refreshInsets(stage: "size \(Int(newValue.width))x\(Int(newValue.height))")
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+                    refreshInsets(stage: "size settled")
+                }
+            }
+            .onAppear {
+                refreshInsets(stage: "appear")
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+                    refreshInsets(stage: "appear settled")
+                }
+            }
         }
+        .ignoresSafeArea()
         .animation(.easeInOut(duration: 0.2), value: controlsVisible)
         .onAppear {
             scheduleHide()
@@ -138,33 +154,17 @@ struct PlayerScreen: View {
             // ★默认横屏的请求必须在**播放页已经上屏之后**发。`start()` 里发的那次
             //   会被系统拒绝（topmost VC 还是一级页面），日志原文「所有已请求的方向均不受
             //   视图控制器支持。已请求：landscapeRight；受支持：portrait」。
-            //   这里带重试地补发，直到真的转过去。
             OrientationManager.shared.ensurePlayerLandscape()
         }
         .onDisappear {
             host.saveProgress(force: true)
             UIApplication.shared.isIdleTimerDisabled = false
         }
-        .sheet(isPresented: $showEpisodes) {
-            EpisodePickerSheet()
-                .presentationDetents([.medium, .large])
-        }
-        .sheet(isPresented: $showSettings) {
-            PlayerSettingsSheet()
-                .presentationDetents([.height(430), .large])
-        }
-        .confirmationDialog("选择音轨", isPresented: $showAudioTracks, titleVisibility: .visible) {
-            ForEach(host.audioTracks, id: \.index) { track in
-                Button(track.name) { host.selectAudioTrack(track.index) }
-            }
-            Button("取消", role: .cancel) {}
-        }
-        .confirmationDialog("选择字幕", isPresented: $showSubtitleTracks, titleVisibility: .visible) {
-            Button("关闭字幕") { host.selectSubtitleTrack(-1) }
-            ForEach(host.subtitleTracks, id: \.index) { track in
-                Button(track.name) { host.selectSubtitleTrack(track.index) }
-            }
-            Button("取消", role: .cancel) {}
+        .sheet(isPresented: $showPanel) {
+            PlayerPanelSheet()
+                .presentationDetents([.large])
+                .presentationDragIndicator(.visible)
+                .preferredColorScheme(.dark)
         }
     }
 
@@ -194,51 +194,70 @@ struct PlayerScreen: View {
         }
     }
 
+    // MARK: 手势层
+
+    /// 点一下显隐控件；双击左右快进快退；横滑按屏宽映射总时长的 ±30%。
+    /// **只有这一层吃手势** —— 它铺在最底下，控件层不受影响。
+    private func interactionLayer(in size: CGSize) -> some View {
+        Color.clear
+            .contentShape(Rectangle())
+            .onTapGesture { toggleControls() }
+            .onTapGesture(count: 2, coordinateSpace: .local) { location in
+                guard store.settings.doubleTapSeek, host.duration > 0 else { return }
+                let forward = location.x > size.width / 2
+                let delta = Double(forward ? store.settings.seekForward : -store.settings.seekBackward)
+                host.skip(delta)
+                showHint(forward ? "快进 \(Int(delta)) 秒" : "快退 \(Int(-delta)) 秒")
+            }
+            .gesture(
+                DragGesture(minimumDistance: 44)
+                    .onEnded { value in
+                        guard host.duration > 0 else { return }
+                        guard abs(value.translation.width) > abs(value.translation.height) * 1.6 else { return }
+                        let ratio = value.translation.width / max(1, size.width)
+                        host.skip(Double(ratio) * 0.3 * host.duration)
+                    }
+            )
+    }
+
     // MARK: 控件
 
-    private func controls(in size: CGSize, landscape: Bool) -> some View {
+    private func controls(landscape: Bool,
+                          padTop: CGFloat, padBottom: CGFloat, padSide: CGFloat) -> some View {
         VStack(spacing: 0) {
             topBar(landscape: landscape)
-                .padding(.horizontal, 14)
-                .padding(.top, 8)
+                .padding(.horizontal, padSide)
+                .padding(.top, padTop)
 
-            Spacer()
+            Spacer(minLength: 0)
 
             centerControls
 
-            Spacer()
+            Spacer(minLength: 0)
 
-            bottomBar
-                .padding(.horizontal, 16)
-                .padding(.bottom, 12)
+            bottomBar(landscape: landscape)
+                .padding(.horizontal, padSide)
+                .padding(.bottom, padBottom)
         }
         .background(
             LinearGradient(stops: [
                 .init(color: .black.opacity(0.62), location: 0),
-                .init(color: .clear, location: 0.24),
-                .init(color: .clear, location: 0.66),
-                .init(color: .black.opacity(0.78), location: 1)
+                .init(color: .clear, location: 0.20),
+                .init(color: .clear, location: 0.70),
+                .init(color: .black.opacity(0.80), location: 1)
             ], startPoint: .top, endPoint: .bottom)
             .ignoresSafeArea()
             .allowsHitTesting(false)
         )
     }
 
-    /// 顶栏：左上**返回**（收起全屏，回竖屏迷你条），右上**画中画**（系统悬浮窗）+
-    /// 方向切换 + AirPlay。
-    /// ★2026-11-26 用户要求：「左上角返回默认不启用小窗模式，小窗模式单独在右上角放置 icon」。
-    ///   所以「播放」与「悬浮窗」是两个独立动作：返回 = `collapse()`（只回 App），
-    ///   悬浮窗 = `PiPPresenter.shared.start()`（离开 App 也是这个视频）。
+    /// 顶栏：左**返回**（只收起全屏，不进小窗）、中间标题、右**画中画 / 横竖屏 / AirPlay**。
     private func topBar(landscape: Bool) -> some View {
         HStack(spacing: 10) {
             Button {
                 collapseToApp()
             } label: {
-                Image(systemName: "chevron.left")
-                    .font(.system(size: 16, weight: .semibold))
-                    .foregroundStyle(.white)
-                    .frame(width: 38, height: 38)
-                    .background(Circle().fill(Color.black.opacity(0.35)))
+                iconCircle("chevron.left", size: 16)
             }
             .pressable(0.9)
             .accessibilityIdentifier("player-back")
@@ -256,34 +275,15 @@ struct PlayerScreen: View {
                         .lineLimit(1)
                 }
             }
-            Spacer()
+            .allowsHitTesting(false)
 
-            if let deadline = host.sleepDeadline {
-                Button {
-                    host.cancelSleepTimer()
-                    dialogs.showToast("已取消定时关闭")
-                } label: {
-                    HStack(spacing: 4) {
-                        Image(systemName: "moon.zzz.fill").font(.system(size: 10))
-                        Text(TitleMeta.durationText(deadline.timeIntervalSinceNow))
-                            .font(.system(size: AppTheme.fsBadge, weight: .semibold))
-                    }
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 5)
-                    .background(Capsule().fill(Color.black.opacity(0.4)))
-                }
-                .pressable(0.92)
-            }
+            Spacer(minLength: 8)
 
             Button {
                 togglePiP()
             } label: {
-                Image(systemName: host.isPiPActive ? "pip.exit" : "pip.enter")
-                    .font(.system(size: 15, weight: .semibold))
-                    .foregroundStyle(host.engineKind == .av ? .white : .white.opacity(0.35))
-                    .frame(width: 36, height: 36)
-                    .background(Circle().fill(Color.black.opacity(0.35)))
+                iconCircle("pip.enter", size: 15, dimmed: host.engineKind != .av,
+                           symbol: host.isPiPActive ? "pip.exit" : "pip.enter")
             }
             .pressable(0.9)
             .accessibilityIdentifier("player-pip")
@@ -293,12 +293,8 @@ struct PlayerScreen: View {
                 OrientationManager.shared.togglePlayer(currentlyLandscape: landscape)
                 scheduleHide()
             } label: {
-                Image(systemName: landscape ? "rectangle.portrait.rotate"
-                                            : "rectangle.landscape.rotate")
-                    .font(.system(size: 15, weight: .semibold))
-                    .foregroundStyle(.white)
-                    .frame(width: 36, height: 36)
-                    .background(Circle().fill(Color.black.opacity(0.35)))
+                iconCircle(landscape ? "rectangle.portrait.rotate" : "rectangle.landscape.rotate",
+                           size: 15)
             }
             .pressable(0.9)
             .accessibilityIdentifier("player-rotate")
@@ -306,113 +302,139 @@ struct PlayerScreen: View {
 
             if host.engineKind == .av {
                 AirPlayButton()
-                    .frame(width: 36, height: 36)
+                    .frame(width: 38, height: 38)
+                    .background(Circle().fill(Color.black.opacity(0.35)))
             }
         }
     }
 
+    private func iconCircle(_ fallback: String, size: CGFloat,
+                            dimmed: Bool = false, symbol: String? = nil) -> some View {
+        Image(systemName: symbol ?? fallback)
+            .font(.system(size: size, weight: .semibold))
+            .foregroundStyle(dimmed ? Color.white.opacity(0.35) : Color.white)
+            .frame(width: 38, height: 38)
+            .background(Circle().fill(Color.black.opacity(0.35)))
+            .contentShape(Circle())
+    }
+
+    /// 中间只留三个：快退 / 播放暂停 / 快进。其余全在右下角设置里。
     private var centerControls: some View {
-        HStack(spacing: 44) {
-            Button {
-                host.previousEpisode()
-                scheduleHide()
-            } label: {
-                Image(systemName: "backward.end.fill")
-                    .font(.system(size: 22))
-                    .foregroundStyle(host.canPrevious ? .white : .white.opacity(0.28))
-            }
-            .disabled(!host.canPrevious)
-
-            Button {
-                host.togglePlay()
-                scheduleHide()
-            } label: {
-                Image(systemName: host.isPlaying ? "pause.fill" : "play.fill")
-                    .font(.system(size: 30, weight: .medium))
-                    .foregroundStyle(.white)
-                    .frame(width: 68, height: 68)
-                    .background(Circle().fill(Color.black.opacity(0.32)))
-                    .overlay(Circle().strokeBorder(Color.white.opacity(0.16), lineWidth: 0.5))
-            }
-            .pressable(0.9)
-
-            Button {
-                host.nextEpisode()
-                scheduleHide()
-            } label: {
-                Image(systemName: "forward.end.fill")
-                    .font(.system(size: 22))
-                    .foregroundStyle(host.canNext ? .white : .white.opacity(0.28))
-            }
-            .disabled(!host.canNext)
+        HStack(spacing: landscapeSpacing) {
+            seekButton(forward: false)
+            playPauseButton
+            seekButton(forward: true)
         }
     }
 
-    private var bottomBar: some View {
-        VStack(spacing: 10) {
-            if host.duration > 0 {
-                scrubBar
-            } else {
-                HStack { ProgressView().controlSize(.small).tint(.white); Spacer() }
-                    .frame(height: 30)
-            }
+    private var landscapeSpacing: CGFloat { 48 }
 
-            HStack(spacing: 0) {
-                playerButton(icon: "rectangle.stack", title: "选集") {
-                    showEpisodes = true
-                }
-                playerButton(icon: "speedometer", title: rateTitle) {
-                    showSettings = true
-                }
-                playerButton(icon: "waveform", title: "音轨") {
-                    if host.engineKind == .vlc {
-                        showAudioTracks = true
-                    } else {
-                        dialogs.showToast("当前为系统内核，音轨由系统自动选择")
-                    }
-                }
-                playerButton(icon: "captions.bubble", title: "字幕") {
-                    if host.engineKind == .vlc {
-                        showSubtitleTracks = true
-                    } else {
-                        dialogs.showToast("当前为系统内核，暂不支持外挂字幕")
-                    }
-                }
-                playerButton(icon: "aspectratio", title: host.aspectMode.rawValue) {
-                    cycleAspect()
-                }
-                playerButton(icon: "gearshape", title: "设置") {
-                    showSettings = true
-                }
-            }
-        }
-    }
-
-    private func playerButton(icon: String, title: String, action: @escaping () -> Void) -> some View {
-        Button {
-            action()
+    private func seekButton(forward: Bool) -> some View {
+        let seconds = forward ? store.settings.seekForward : store.settings.seekBackward
+        return Button {
+            host.skip(Double(forward ? seconds : -seconds))
+            showHint(forward ? "快进 \(seconds) 秒" : "快退 \(seconds) 秒")
             scheduleHide()
         } label: {
-            VStack(spacing: 3) {
-                Image(systemName: icon).font(.system(size: 16, weight: .medium))
-                Text(title).font(.system(size: 9))
+            VStack(spacing: 2) {
+                Image(systemName: forward ? "goforward" : "gobackward")
+                    .font(.system(size: 21, weight: .medium))
+                Text("\(seconds)s").font(.system(size: 9, weight: .medium))
             }
-            .foregroundStyle(.white.opacity(0.9))
-            .frame(maxWidth: .infinity)
+            .foregroundStyle(.white.opacity(0.92))
+            .frame(width: 52, height: 52)
             .contentShape(Rectangle())
         }
         .pressable(0.9)
+        .accessibilityIdentifier(forward ? "player-forward" : "player-backward")
+        .accessibilityLabel(forward ? "快进 \(seconds) 秒" : "快退 \(seconds) 秒")
     }
 
-    private var rateTitle: String {
-        host.rate == 1.0 ? "倍速" : String(format: "%g×", host.rate)
+    private var playPauseButton: some View {
+        Button {
+            host.togglePlay()
+            scheduleHide()
+        } label: {
+            Image(systemName: host.isPlaying ? "pause.fill" : "play.fill")
+                .font(.system(size: 27, weight: .medium))
+                .foregroundStyle(.white)
+                .frame(width: 66, height: 66)
+                .background(Circle().fill(Color.black.opacity(0.34)))
+                .overlay(Circle().strokeBorder(Color.white.opacity(0.16), lineWidth: 0.5))
+                .contentShape(Circle())
+        }
+        .pressable(0.9)
+        .accessibilityIdentifier("player-playpause")
+        .accessibilityLabel(host.isPlaying ? "暂停" : "播放")
+    }
+
+    /// 底栏：时间 + 进度条 + 右下角**设置**（所有杂项的唯一入口）。
+    private func bottomBar(landscape: Bool) -> some View {
+        VStack(spacing: landscape ? 6 : 8) {
+            if host.duration > 0 {
+                scrubBar
+            } else {
+                HStack {
+                    ProgressView().controlSize(.small).tint(.white)
+                    Spacer()
+                }
+                .frame(height: 24)
+            }
+
+            HStack(spacing: 10) {
+                if let deadline = host.sleepDeadline {
+                    Button {
+                        host.cancelSleepTimer()
+                        dialogs.showToast("已取消定时关闭")
+                    } label: {
+                        HStack(spacing: 5) {
+                            Image(systemName: "moon.zzz.fill").font(.system(size: 10))
+                            Text(TitleMeta.durationText(deadline.timeIntervalSinceNow))
+                                .font(.system(size: AppTheme.fsBadge, weight: .semibold))
+                            Image(systemName: "xmark").font(.system(size: 9, weight: .bold))
+                        }
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 6)
+                        .background(Capsule().fill(Color.black.opacity(0.45)))
+                    }
+                    .pressable(0.92)
+                    .accessibilityLabel("取消定时关闭")
+                }
+
+                Spacer(minLength: 0)
+
+                Button {
+                    showPanel = true
+                    hideTask?.cancel()
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: "slider.horizontal.3")
+                            .font(.system(size: 14, weight: .semibold))
+                        Text("设置")
+                            .font(.system(size: AppTheme.fsLabel, weight: .semibold))
+                    }
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 9)
+                    .background(Capsule().fill(Color.black.opacity(0.45)))
+                    .overlay(Capsule().strokeBorder(Color.white.opacity(0.14), lineWidth: 0.5))
+                    .contentShape(Capsule())
+                }
+                .pressable(0.92)
+                .accessibilityIdentifier("player-settings")
+                .accessibilityLabel("播放设置")
+            }
+        }
     }
 
     private var scrubBar: some View {
-        VStack(spacing: 2) {
+        VStack(spacing: 1) {
             GeometryReader { geo in
-                let progress = host.duration > 0 ? min(1, max(0, (scrubbing ? scrubValue : host.position) / host.duration)) : 0
-                let bufferProgress = host.duration > 0 ? min(1, max(0, host.buffered / host.duration)) : 0
+                let progress = host.duration > 0
+                    ? min(1, max(0, (scrubbing ? scrubValue : host.position) / host.duration)) : 0
+                let bufferProgress = host.duration > 0
+                    ? min(1, max(0, host.buffered / host.duration)) : 0
                 ZStack(alignment: .leading) {
                     Capsule().fill(Color.white.opacity(0.2)).frame(height: 3)
                     Capsule().fill(Color.white.opacity(0.32))
@@ -421,8 +443,8 @@ struct PlayerScreen: View {
                         .frame(width: geo.size.width * progress, height: 3)
                     Circle()
                         .fill(AppTheme.accent)
-                        .frame(width: scrubbing ? 13 : 9, height: scrubbing ? 13 : 9)
-                        .offset(x: geo.size.width * progress - (scrubbing ? 6.5 : 4.5))
+                        .frame(width: scrubbing ? 14 : 10, height: scrubbing ? 14 : 10)
+                        .offset(x: geo.size.width * progress - (scrubbing ? 7 : 5))
                 }
                 .frame(height: 26)
                 .contentShape(Rectangle())
@@ -430,6 +452,7 @@ struct PlayerScreen: View {
                     DragGesture(minimumDistance: 0)
                         .onChanged { value in
                             scrubbing = true
+                            hideTask?.cancel()
                             let ratio = min(1, max(0, value.location.x / max(1, geo.size.width)))
                             scrubValue = ratio * host.duration
                         }
@@ -450,6 +473,7 @@ struct PlayerScreen: View {
             }
             .font(.system(size: AppTheme.fsBadge, weight: .medium))
             .foregroundStyle(.white.opacity(0.62))
+            .allowsHitTesting(false)
         }
     }
 
@@ -482,6 +506,7 @@ struct PlayerScreen: View {
             }
             .pressable(0.94)
         }
+        .padding(24)
     }
 
     // MARK: 交互
@@ -522,19 +547,31 @@ struct PlayerScreen: View {
 
     private func toggleControls() {
         controlsVisible.toggle()
-        if controlsVisible { scheduleHide() }
+        if controlsVisible { scheduleHide() } else { hideTask?.cancel() }
     }
 
     private func scheduleHide() {
         hideTask?.cancel()
-        guard host.isPlaying else { return }
+        guard host.isPlaying, !showPanel, !scrubbing else { return }
         hideTask = Task {
-            try? await Task.sleep(nanoseconds: 4_000_000_000)
+            try? await Task.sleep(nanoseconds: 4_500_000_000)
             guard !Task.isCancelled else { return }
             await MainActor.run {
                 withAnimation(.easeInOut(duration: 0.25)) { controlsVisible = false }
             }
         }
+    }
+
+    private func refreshInsets(stage: String) {
+        let fresh = OrientationManager.shared.windowInsets
+        if fresh != safeInsets {
+            safeInsets = fresh
+        }
+        RLog.playback.info("""
+            insets[\(stage, privacy: .public)] t=\(Int(fresh.top), privacy: .public) \
+            b=\(Int(fresh.bottom), privacy: .public) l=\(Int(fresh.left), privacy: .public) \
+            r=\(Int(fresh.right), privacy: .public)
+            """)
     }
 
     private func showHint(_ text: String) {
@@ -548,86 +585,13 @@ struct PlayerScreen: View {
             }
         }
     }
-
-    private func cycleAspect() {
-        guard host.engineKind == .av else {
-            dialogs.showToast("VLC 内核按完整画面显示")
-            return
-        }
-        let modes = PlaybackHost.AspectMode.allCases
-        guard let index = modes.firstIndex(of: host.aspectMode) else { return }
-        withAnimation(.easeInOut(duration: 0.2)) {
-            host.aspectMode = modes[(index + 1) % modes.count]
-        }
-        dialogs.showToast("画幅：\(host.aspectMode.rawValue)")
-    }
 }
 
-// MARK: - 选集
+// MARK: - 播放设置面板（所有杂项的唯一入口）
 
-struct EpisodePickerSheet: View {
-    @EnvironmentObject private var host: PlaybackHost
-    @Environment(\.dismiss) private var dismiss
-
-    var body: some View {
-        NavigationStack {
-            VStack(spacing: 0) {
-                if let req = host.request {
-                    if req.groups.count > 1 {
-                        ScrollView(.horizontal, showsIndicators: false) {
-                            HStack(spacing: 8) {
-                                ForEach(Array(req.groups.enumerated()), id: \.offset) { index, group in
-                                    ChipView(title: group.from, isSelected: req.groupIndex == index) {
-                                        host.select(groupIndex: index, episodeIndex: 0)
-                                    }
-                                }
-                            }
-                            .padding(.horizontal, 16)
-                        }
-                        .padding(.vertical, 10)
-                    }
-
-                    ScrollView {
-                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 68, maximum: 96), spacing: 8)], spacing: 8) {
-                            if let group = host.request?.currentGroup {
-                                ForEach(Array(group.episodes.enumerated()), id: \.element.id) { index, episode in
-                                    let selected = host.request?.episodeIndex == index
-                                    Button {
-                                        host.select(groupIndex: host.request?.groupIndex ?? 0, episodeIndex: index)
-                                        dismiss()
-                                    } label: {
-                                        Text(episode.name)
-                                            .font(.system(size: AppTheme.fsLabel, weight: selected ? .semibold : .regular))
-                                            .foregroundStyle(selected ? Color.white : AppTheme.text)
-                                            .lineLimit(1)
-                                            .frame(maxWidth: .infinity)
-                                            .padding(.vertical, 9)
-                                            .background(RoundedRectangle(cornerRadius: 7)
-                                                .fill(selected ? AppTheme.accent : AppTheme.surface))
-                                    }
-                                    .pressable(0.94)
-                                }
-                            }
-                        }
-                        .padding(16)
-                    }
-                } else {
-                    EmptyStateView(icon: "list.bullet", title: "没有选集", message: "当前没有可切换的剧集")
-                }
-            }
-            .background(AppTheme.background)
-            .navigationTitle("选集")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) { Button("关闭") { dismiss() } }
-            }
-        }
-    }
-}
-
-// MARK: - 播放设置侧栏
-
-struct PlayerSettingsSheet: View {
+/// 右下角「设置」弹出的面板：选集 / 倍速 / 画幅 / 音轨 / 字幕 / 定时关闭 / 播放选项。
+/// ★用户 2026-11-26 要求：「杂七杂八的东西都在右下角设置里切换，别的不要显示在播放器控件上」。
+struct PlayerPanelSheet: View {
     @EnvironmentObject private var host: PlaybackHost
     @EnvironmentObject private var store: AppStore
     @Environment(\.dismiss) private var dismiss
@@ -638,71 +602,15 @@ struct PlayerSettingsSheet: View {
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(alignment: .leading, spacing: 20) {
-                    section("倍速") {
-                        HStack(spacing: 8) {
-                            ForEach(rates, id: \.self) { rate in
-                                Button {
-                                    host.setRate(rate)
-                                    store.settings.preferredRate = rate
-                                    store.saveSettings()
-                                } label: {
-                                    Text(rate == 1.0 ? "1×" : String(format: "%g×", rate))
-                                        .font(.system(size: AppTheme.fsLabel, weight: host.rate == rate ? .semibold : .regular))
-                                        .foregroundStyle(host.rate == rate ? .white : AppTheme.secondary)
-                                        .padding(.horizontal, 12)
-                                        .padding(.vertical, 7)
-                                        .background(Capsule().fill(host.rate == rate ? AppTheme.accent : AppTheme.surfaceRaised))
-                                }
-                                .pressable(0.92)
-                            }
-                        }
+                VStack(alignment: .leading, spacing: 22) {
+                    episodeSection
+                    section("播放速度") { speedRow }
+                    section("画幅") { aspectRow }
+                    if host.engineKind == .vlc {
+                        audioSection
+                        subtitleSection
                     }
-
-                    section("画幅") {
-                        HStack(spacing: 8) {
-                            ForEach(PlaybackHost.AspectMode.allCases, id: \.self) { mode in
-                                Button {
-                                    host.aspectMode = mode
-                                } label: {
-                                    Text(mode.rawValue)
-                                        .font(.system(size: AppTheme.fsLabel, weight: host.aspectMode == mode ? .semibold : .regular))
-                                        .foregroundStyle(host.aspectMode == mode ? .white : AppTheme.secondary)
-                                        .padding(.horizontal, 13)
-                                        .padding(.vertical, 7)
-                                        .background(Capsule().fill(host.aspectMode == mode ? AppTheme.accent : AppTheme.surfaceRaised))
-                                }
-                                .pressable(0.92)
-                            }
-                        }
-                    }
-
-                    section("定时关闭") {
-                        HStack(spacing: 8) {
-                            ForEach(sleeps, id: \.self) { minutes in
-                                Button {
-                                    host.setSleepTimer(minutes: minutes)
-                                    dismiss()
-                                } label: {
-                                    Text("\(minutes) 分")
-                                        .font(.system(size: AppTheme.fsLabel))
-                                        .foregroundStyle(AppTheme.secondary)
-                                        .padding(.horizontal, 12)
-                                        .padding(.vertical, 7)
-                                        .background(Capsule().fill(AppTheme.surfaceRaised))
-                                }
-                                .pressable(0.92)
-                            }
-                            if host.sleepDeadline != nil {
-                                Button("取消") { host.cancelSleepTimer() }
-                                    .font(.system(size: AppTheme.fsLabel))
-                                    .foregroundStyle(AppTheme.red)
-                                    .padding(.horizontal, 10)
-                                    .padding(.vertical, 7)
-                            }
-                        }
-                    }
-
+                    section("定时关闭") { sleepRow }
                     section("播放") {
                         VStack(spacing: 0) {
                             SettingRow(icon: "forward.end", title: "自动连播",
@@ -722,14 +630,223 @@ struct PlayerSettingsSheet: View {
             .background(AppTheme.background)
             .navigationTitle("播放设置")
             .navigationBarTitleDisplayMode(.inline)
+            .toolbarBackground(AppTheme.background, for: .navigationBar)
             .toolbar {
-                ToolbarItem(placement: .topBarTrailing) { Button("完成") { dismiss() } }
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("完成") { dismiss() }
+                        .font(.system(size: AppTheme.fsSubtitle, weight: .semibold))
+                }
             }
             .onChange(of: store.settings) { _, _ in store.saveSettings() }
         }
     }
 
-    private func section<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
+    // MARK: 选集
+
+    private var episodeSection: some View {
+        VStack(alignment: .leading, spacing: 9) {
+            HStack {
+                Text("选集")
+                    .font(.system(size: AppTheme.fsCaption, weight: .medium))
+                    .foregroundStyle(AppTheme.tertiary)
+                Spacer()
+                if let group = host.request?.currentGroup {
+                    Text("共 \(group.episodes.count) 集")
+                        .font(.system(size: AppTheme.fsCaption))
+                        .foregroundStyle(AppTheme.tertiary)
+                }
+            }
+
+            if let req = host.request {
+                VStack(alignment: .leading, spacing: 12) {
+                    // 线路（多组时才有）
+                    if req.groups.count > 1 {
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 8) {
+                                ForEach(Array(req.groups.enumerated()), id: \.offset) { index, group in
+                                    ChipView(title: group.from, isSelected: req.groupIndex == index) {
+                                        host.select(groupIndex: index, episodeIndex: 0)
+                                    }
+                                }
+                            }
+                            .padding(.horizontal, 1)
+                        }
+                    }
+
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 68, maximum: 100), spacing: 8)],
+                              spacing: 8) {
+                        if let group = req.currentGroup {
+                            ForEach(Array(group.episodes.enumerated()), id: \.element.id) { index, episode in
+                                let selected = req.episodeIndex == index
+                                Button {
+                                    host.select(groupIndex: req.groupIndex, episodeIndex: index)
+                                    dismiss()
+                                } label: {
+                                    Text(episode.name)
+                                        .font(.system(size: AppTheme.fsLabel,
+                                                      weight: selected ? .semibold : .regular))
+                                        .foregroundStyle(selected ? Color.white : AppTheme.text)
+                                        .lineLimit(1)
+                                        .frame(maxWidth: .infinity)
+                                        .padding(.vertical, 9)
+                                        .background(RoundedRectangle(cornerRadius: 7)
+                                            .fill(selected ? AppTheme.accent : AppTheme.surface))
+                                }
+                                .pressable(0.94)
+                                .accessibilityIdentifier("panel-episode-\(index)")
+                            }
+                        }
+                    }
+                }
+                .padding(12)
+                .background(RoundedRectangle(cornerRadius: AppTheme.radius).fill(AppTheme.surfaceRaised))
+            } else {
+                Text("当前没有可切换的剧集")
+                    .font(.system(size: AppTheme.fsLabel))
+                    .foregroundStyle(AppTheme.tertiary)
+            }
+        }
+        .accessibilityIdentifier("panel-episodes")
+    }
+
+    // MARK: 倍速
+
+    private var speedRow: some View {
+        HStack(spacing: 8) {
+            ForEach(rates, id: \.self) { rate in
+                let selected = abs(host.rate - rate) < 0.001
+                Button {
+                    host.setRate(rate)
+                    store.settings.preferredRate = rate
+                    store.saveSettings()
+                } label: {
+                    Text(rate == 1.0 ? "1×" : String(format: "%g×", rate))
+                        .font(.system(size: AppTheme.fsLabel, weight: selected ? .semibold : .regular))
+                        .foregroundStyle(selected ? .white : AppTheme.secondary)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 8)
+                        .background(Capsule().fill(selected ? AppTheme.accent : AppTheme.surfaceRaised))
+                }
+                .pressable(0.92)
+            }
+        }
+    }
+
+    // MARK: 画幅
+
+    private var aspectRow: some View {
+        HStack(spacing: 8) {
+            ForEach(PlaybackHost.AspectMode.allCases, id: \.self) { mode in
+                let selected = host.aspectMode == mode
+                Button {
+                    host.aspectMode = mode
+                } label: {
+                    Text(mode.rawValue)
+                        .font(.system(size: AppTheme.fsLabel, weight: selected ? .semibold : .regular))
+                        .foregroundStyle(selected ? .white : AppTheme.secondary)
+                        .padding(.horizontal, 13)
+                        .padding(.vertical, 8)
+                        .background(Capsule().fill(selected ? AppTheme.accent : AppTheme.surfaceRaised))
+                }
+                .pressable(0.92)
+                .disabled(host.engineKind == .vlc)
+                .opacity(host.engineKind == .vlc ? 0.4 : 1)
+            }
+            if host.engineKind == .vlc {
+                Text("VLC 内核按完整画面显示")
+                    .font(.system(size: AppTheme.fsCaption))
+                    .foregroundStyle(AppTheme.tertiary)
+                    .lineLimit(1)
+            }
+        }
+    }
+
+    // MARK: 音轨 / 字幕（仅 VLC）
+
+    private var audioSection: some View {
+        section("音轨") {
+            HStack(spacing: 8) {
+                ForEach(host.audioTracks, id: \.index) { track in
+                    Button {
+                        host.selectAudioTrack(track.index)
+                    } label: {
+                        Text(track.name)
+                            .font(.system(size: AppTheme.fsLabel))
+                            .foregroundStyle(AppTheme.text)
+                            .lineLimit(1)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 8)
+                            .background(Capsule().fill(AppTheme.surfaceRaised))
+                    }
+                    .pressable(0.92)
+                }
+            }
+        }
+    }
+
+    private var subtitleSection: some View {
+        section("字幕") {
+            HStack(spacing: 8) {
+                Button {
+                    host.selectSubtitleTrack(-1)
+                } label: {
+                    Text("关闭")
+                        .font(.system(size: AppTheme.fsLabel))
+                        .foregroundStyle(AppTheme.secondary)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 8)
+                        .background(Capsule().fill(AppTheme.surfaceRaised))
+                }
+                .pressable(0.92)
+                ForEach(host.subtitleTracks, id: \.index) { track in
+                    Button {
+                        host.selectSubtitleTrack(track.index)
+                    } label: {
+                        Text(track.name)
+                            .font(.system(size: AppTheme.fsLabel))
+                            .foregroundStyle(AppTheme.text)
+                            .lineLimit(1)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 8)
+                            .background(Capsule().fill(AppTheme.surfaceRaised))
+                    }
+                    .pressable(0.92)
+                }
+            }
+        }
+    }
+
+    // MARK: 定时关闭
+
+    private var sleepRow: some View {
+        HStack(spacing: 8) {
+            ForEach(sleeps, id: \.self) { minutes in
+                Button {
+                    host.setSleepTimer(minutes: minutes)
+                    dismiss()
+                } label: {
+                    Text("\(minutes) 分")
+                        .font(.system(size: AppTheme.fsLabel))
+                        .foregroundStyle(AppTheme.secondary)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 8)
+                        .background(Capsule().fill(AppTheme.surfaceRaised))
+                }
+                .pressable(0.92)
+            }
+            if let deadline = host.sleepDeadline {
+                Text("剩余 \(TitleMeta.durationText(deadline.timeIntervalSinceNow))")
+                    .font(.system(size: AppTheme.fsCaption))
+                    .foregroundStyle(AppTheme.accent)
+                Button("取消") { host.cancelSleepTimer() }
+                    .font(.system(size: AppTheme.fsLabel))
+                    .foregroundStyle(AppTheme.red)
+            }
+        }
+    }
+
+    private func section<Content: View>(_ title: String,
+                                        @ViewBuilder content: () -> Content) -> some View {
         VStack(alignment: .leading, spacing: 9) {
             Text(title)
                 .font(.system(size: AppTheme.fsCaption, weight: .medium))
