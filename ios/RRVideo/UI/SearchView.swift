@@ -16,6 +16,7 @@ struct SearchGroup: Identifiable {
         } ?? movies[0]
     }
     var siteCount: Int { Set(movies.map(\.siteKey)).count }
+
 }
 
 enum SearchSort: String, CaseIterable {
@@ -97,6 +98,10 @@ final class SearchModel: ObservableObject {
         }
         var maxPage = append ? pageCount : 1
 
+        // 搜索排队计数：让并发探活主动让路（调度器读这个压力值）。
+        await SourceScheduler.shared.beginSearchPressure()
+        defer { Task { await SourceScheduler.shared.endSearchPressure() } }
+
         await withTaskGroup(of: (String, Result<VideoPage, Error>).self) { group in
             for site in sites {
                 group.addTask { [service] in
@@ -134,6 +139,9 @@ final class SearchModel: ObservableObject {
 
     private func refreshInBackground(keyword: String, sites: [Site], token: Int) async {
         var merged: [String: [Movie]] = [:]
+        // 后台刷新同样占搜索压力，避免和前台搜索抢预算。
+        await SourceScheduler.shared.beginSearchPressure()
+        defer { Task { await SourceScheduler.shared.endSearchPressure() } }
         await withTaskGroup(of: (String, [Movie]).self) { group in
             for site in sites {
                 group.addTask { [service] in
@@ -154,12 +162,18 @@ final class SearchModel: ObservableObject {
         var buckets: [String: [Movie]] = [:]
         for (_, movies) in siteResults {
             for movie in movies {
-                let key = TitleMeta.normalized(movie.name).isEmpty ? movie.id : TitleMeta.normalized(movie.name)
+                // 2026-11-27 十改：搜索页**不合并多季**。
+                // 基名相同但季号不同的条目各占一行；同季跨源仍合并。
+                let base = TitleKey.seriesKey(movie.name)
+                let season = max(0, TitleKey.seasonOf(movie.name))
+                let key = base.isEmpty ? movie.id : "\(base)#\(season)"
                 buckets[key, default: []].append(movie)
             }
         }
         var list = buckets.map { key, movies in
-            SearchGroup(key: key, title: movies.first?.name ?? key, movies: movies)
+            SearchGroup(key: key,
+                        title: movies.first?.name ?? key,
+                        movies: movies)
         }
         switch sort {
         case .relevance:
@@ -178,12 +192,8 @@ final class SearchModel: ObservableObject {
 }
 
 struct SearchView: View {
-    /// 作为 Tab 根页时不显示返回箭头（没有上一页可回）。
-    var isRoot: Bool = false
-
     @EnvironmentObject private var store: AppStore
     @EnvironmentObject private var router: AppRouter
-    @Environment(\.dismiss) private var dismiss
     @StateObject private var model = SearchModel()
 
     @State private var query = ""
@@ -191,7 +201,8 @@ struct SearchView: View {
     @State private var sort: SearchSort = .relevance
     /// 只在**首次进入**时自动聚焦。从详情页返回、切回 tab 都不再把键盘顶出来。
     @State private var didAutoFocus = false
-    @FocusState private var focused: Bool
+    /// 原生搜索框的呈现/聚焦状态（iOS 17 `searchable(isPresented:)`）。
+    @State private var searchPresented = false
 
     private enum Mode: String, CaseIterable {
         case grouped = "按片"
@@ -199,49 +210,50 @@ struct SearchView: View {
     }
 
     var body: some View {
-        Group {
-            if isRoot {
-                // ★一级 tab 的搜索页没有「上一页」：不挂左滑返回，否则边缘一划就误触发反馈。
-                page
-            } else {
-                page.edgeSwipeBack(haptic: store.settings.swipeBackHaptic) { dismiss() }
+        page
+            // 搜索页也统一用系统导航栏 + 系统搜索框，不再自绘搜索行。
+            .navigationTitle("搜索")
+            .navigationBarTitleDisplayMode(.inline)
+            .searchable(text: $query, isPresented: $searchPresented,
+                        placement: .navigationBarDrawer(displayMode: .always),
+                        prompt: "搜索影片、演员或导演")
+            // 提交后**保持搜索框内容可见**（用户反馈：搜完看不到自己输入了什么）。
+            // 只收键盘，不收起搜索框。
+            .onSubmit(of: .search) { hideKeyboard() }
+            .task(id: query) {
+                let keyword = query.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !keyword.isEmpty else {
+                    model.reset()
+                    return
+                }
+                try? await Task.sleep(nanoseconds: 360_000_000)
+                guard !Task.isCancelled else { return }
+                await model.search(keyword: keyword, sites: store.searchableSites)
             }
-        }
-        .task(id: query) {
-            let keyword = query.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !keyword.isEmpty else {
-                model.reset()
-                return
+            .onAppear {
+                // 只自动聚焦一次；`query` 非空（从详情页回来）时也不弹，避免挡住结果。
+                guard !didAutoFocus else { return }
+                didAutoFocus = true
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+                    guard query.isEmpty else { return }
+                    searchPresented = true
+                }
             }
-            try? await Task.sleep(nanoseconds: 360_000_000)
-            guard !Task.isCancelled else { return }
-            await model.search(keyword: keyword, sites: store.searchableSites)
-        }
-        .onAppear {
-            // 只自动聚焦一次；`query` 非空（从详情页回来）时也不弹，避免挡住结果。
-            guard !didAutoFocus else { return }
-            didAutoFocus = true
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
-                guard query.isEmpty else { return }
-                focused = true
+            // ★键盘严格跟随搜索框状态（用户 2026-11-26：「不是聚焦在搜索框就该收起键盘」）。
+            //   换展示方式 / 换排序 / 离开页面都算「不再聚焦」，一律 resign。
+            .onChange(of: mode) { _, _ in hideKeyboard() }
+            .onChange(of: sort) { _, _ in hideKeyboard() }
+            // 系统搜索框已收起但键盘偶发不跟随时，显式 resign 兜底。
+            .onChange(of: searchPresented) { _, presented in
+                guard !presented else { return }
+                UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder),
+                                                to: nil, from: nil, for: nil)
             }
-        }
-        // ★键盘严格跟随搜索框焦点（用户 2026-11-26：「不是聚焦在搜索框就该收起键盘」）。
-        //   换展示方式 / 换排序 / 离开页面都算「不再聚焦」，一律 resign。
-        .onChange(of: mode) { _, _ in focused = false }
-        .onChange(of: sort) { _, _ in focused = false }
-        // FocusState 已置 false 但键盘偶发不跟随时，显式 resign 兜底。
-        .onChange(of: focused) { _, isFocused in
-            guard !isFocused else { return }
-            UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder),
-                                            to: nil, from: nil, for: nil)
-        }
-        .onDisappear { focused = false }
+            .onDisappear { searchPresented = false }
     }
 
     private var page: some View {
         VStack(spacing: 0) {
-            searchBar
             resultsHeader
             content
         }
@@ -252,61 +264,10 @@ struct SearchView: View {
         .simultaneousGesture(
             DragGesture(minimumDistance: 12)
                 .onChanged { _ in
-                    if focused { focused = false }
+                    hideKeyboard()
                 }
         )
         .background(AppTheme.background.ignoresSafeArea())
-        .toolbar(.hidden, for: .navigationBar)
-    }
-
-    private var searchBar: some View {
-        HStack(spacing: 10) {
-            if !isRoot {
-                Button {
-                    focused = false
-                    dismiss()
-                } label: {
-                    Image(systemName: "chevron.left")
-                        .font(.system(size: 17, weight: .semibold))
-                        .foregroundStyle(AppTheme.text)
-                        .frame(width: 34, height: 34)
-                }
-                .pressable(0.9)
-            }
-
-            HStack(spacing: 7) {
-                Image(systemName: "magnifyingglass")
-                    .font(.system(size: 14, weight: .medium))
-                    .foregroundStyle(AppTheme.tertiary)
-                TextField("搜索影片、演员或导演", text: $query)
-                    .font(.system(size: AppTheme.fsSubtitle))
-                    .foregroundStyle(AppTheme.text)
-                    .focused($focused)
-                    .submitLabel(.search)
-                    .autocorrectionDisabled()
-                    .textInputAutocapitalization(.never)
-                    // 按下键盘上的「搜索」= 搜完了，收键盘看结果。
-                    .onSubmit { focused = false }
-                if !query.isEmpty {
-                    Button {
-                        query = ""
-                        // 只清内容，不强行夺回焦点：键盘收起状态点叉不该再弹出来。
-                    } label: {
-                        Image(systemName: "xmark.circle.fill")
-                            .font(.system(size: 14))
-                            .foregroundStyle(AppTheme.tertiary)
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 9)
-            .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(AppTheme.surface))
-            .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(AppTheme.divider, lineWidth: 0.5))
-        }
-        .padding(.horizontal, 14)
-        .padding(.top, isRoot ? 6 : 4)
-        .padding(.bottom, 10)
     }
 
     @ViewBuilder
@@ -343,7 +304,7 @@ struct SearchView: View {
             .padding(.horizontal, 16)
             .padding(.bottom, 10)
             // 点标题条（含两个胶囊菜单）也算离开搜索框：收键盘，但不拦菜单的点击。
-            .simultaneousGesture(TapGesture().onEnded { focused = false })
+            .simultaneousGesture(TapGesture().onEnded { hideKeyboard() })
         }
     }
 
@@ -402,7 +363,7 @@ struct SearchView: View {
                     ProgressView().tint(AppTheme.tertiary).padding(.vertical, 16)
                 } else if model.page < model.pageCount {
                     Button {
-                        focused = false
+                        hideKeyboard()
                         Task { await model.search(keyword: query, sites: store.searchableSites, append: true) }
                     } label: {
                         Text("加载更多")
@@ -429,13 +390,12 @@ struct SearchView: View {
         LazyVStack(spacing: 0) {
             ForEach(model.groups(sort: sort)) { group in
                 Button {
-                    focused = false
+                    hideKeyboard()
                     router.push(.detail(group.representative))
                 } label: {
                     SearchRow(movie: group.representative, title: group.title,
-                              badge: group.siteCount > 1 ? "\(group.siteCount) 个片源" : nil,
-                              siteName: group.siteCount == 1 ? store.site(for: group.representative.siteKey)?.name : nil,
-                              sourceTags: sourceTags(for: group.movies))
+                              sourceCount: group.siteCount,
+                              sourceNames: sourceTags(for: group.movies))
                 }
                 .buttonStyle(.plain)
                 RowDivider().padding(.leading, 92)
@@ -469,11 +429,12 @@ struct SearchView: View {
                     } else {
                         ForEach(movies) { movie in
                             Button {
-                                focused = false
+                                hideKeyboard()
                                 router.push(.detail(movie))
                             } label: {
-                                SearchRow(movie: movie, title: movie.name, badge: nil,
-                                          siteName: nil, sourceTags: [])
+                                SearchRow(movie: movie, title: movie.name,
+                                          sourceCount: 1,
+                                          sourceNames: [site.presentableName])
                             }
                             .buttonStyle(.plain)
                             RowDivider().padding(.leading, 92)
@@ -481,7 +442,7 @@ struct SearchView: View {
                     }
                 } header: {
                     HStack {
-                        Text(site.displayName)
+                        Text(site.presentableName)
                             .font(.system(size: AppTheme.fsCaption, weight: .semibold))
                             .foregroundStyle(AppTheme.secondary)
                         Text("\(movies.count)")
@@ -511,6 +472,12 @@ struct SearchView: View {
         return tags
     }
 
+    /// 只是收键盘；搜索框和已输入的关键词保持可见。
+    private func hideKeyboard() {
+        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder),
+                                        to: nil, from: nil, for: nil)
+    }
+
     private var searchLanding: some View {
         VStack(spacing: 18) {
             Spacer().frame(height: 30)
@@ -530,59 +497,31 @@ struct SearchView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .contentShape(Rectangle())
         // 空页没有可点的东西，点哪儿都算离开搜索框。
-        .onTapGesture { focused = false }
+        .onTapGesture { hideKeyboard() }
     }
 }
 
 private struct SearchRow: View {
     var movie: Movie
     var title: String
-    var badge: String?
-    var siteName: String?
-    var sourceTags: [String]
+    var sourceCount: Int
+    var sourceNames: [String]
 
     var body: some View {
         HStack(spacing: 12) {
-            PosterImage(urlString: movie.pic)
+            // 左侧只放节目本身：海报 / 名称 / 年份地区类型 / 备注
+            PosterImage(urlString: movie.pic, movie: movie)
                 .frame(width: 64, height: 90)
             VStack(alignment: .leading, spacing: 5) {
-                HStack(spacing: 6) {
-                    Text(title)
-                        .font(.system(size: AppTheme.fsSubtitle, weight: .medium))
-                        .foregroundStyle(AppTheme.text)
-                        .lineLimit(1)
-                    if let badge {
-                        Text(badge)
-                            .font(.system(size: AppTheme.fsBadge, weight: .semibold))
-                            .foregroundStyle(AppTheme.accent)
-                            .padding(.horizontal, 5)
-                            .padding(.vertical, 2)
-                            .background(Capsule().fill(AppTheme.accentSoft))
-                    }
-                }
+                Text(title)
+                    .font(.system(size: AppTheme.fsSubtitle, weight: .medium))
+                    .foregroundStyle(AppTheme.text)
+                    .lineLimit(1)
                 if !movie.metaLine.isEmpty {
                     Text(movie.metaLine)
                         .font(.system(size: AppTheme.fsCaption))
                         .foregroundStyle(AppTheme.tertiary)
                         .lineLimit(1)
-                }
-                if let siteName {
-                    Text(siteName)
-                        .font(.system(size: AppTheme.fsBadge))
-                        .foregroundStyle(AppTheme.blue)
-                }
-                if !sourceTags.isEmpty {
-                    HStack(spacing: 4) {
-                        ForEach(sourceTags, id: \.self) { tag in
-                            Text(tag)
-                                .font(.system(size: AppTheme.fsBadge))
-                                .foregroundStyle(AppTheme.secondary)
-                                .lineLimit(1)
-                                .padding(.horizontal, 5)
-                                .padding(.vertical, 2)
-                                .background(Capsule().fill(AppTheme.surfaceRaised))
-                        }
-                    }
                 }
                 if !movie.remarks.isEmpty {
                     Text(movie.remarks)
@@ -591,10 +530,31 @@ private struct SearchRow: View {
                         .lineLimit(1)
                 }
             }
-            Spacer(minLength: 4)
+
+            Spacer(minLength: 8)
+
+            // 右侧只放片源信息：数量 + 名称列表，不再挤在标题下面
+            VStack(alignment: .trailing, spacing: 3) {
+                Text("\(sourceCount) 个片源")
+                    .font(.system(size: AppTheme.fsBadge, weight: .semibold))
+                    .foregroundStyle(AppTheme.accent)
+                    .padding(.horizontal, 5)
+                    .padding(.vertical, 2)
+                    .background(Capsule().fill(AppTheme.accentSoft))
+                ForEach(Array(sourceNames.prefix(3)), id: \.self) { name in
+                    Text(name)
+                        .font(.system(size: AppTheme.fsBadge))
+                        .foregroundStyle(AppTheme.tertiary)
+                        .lineLimit(1)
+                }
+            }
+            .frame(maxWidth: 96, alignment: .trailing)
+
+            // 箭头仍固定在行尾垂直居中，源信息不占用它原来的位置。
             Image(systemName: "chevron.right")
                 .font(.system(size: 11, weight: .semibold))
                 .foregroundStyle(AppTheme.tertiary)
+                .frame(width: 12)
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 10)

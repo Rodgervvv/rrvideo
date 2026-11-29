@@ -82,7 +82,11 @@ enum CMSJSONParser {
         movie.typeId = object.string("type_id")
         movie.actor = HTMLText.plain(object.string("vod_actor"))
         movie.director = HTMLText.plain(object.string("vod_director"))
-        movie.content = HTMLText.plain(object.string("vod_content"))
+        // 红牛等源的正片简介放在 `vod_blurb`，`vod_content` 可能是空的；
+        // 详情页简介优先取 content，空则回退 blurb，避免整个简介区消失。
+        let content = object.string("vod_content")
+        let blurb = object.string("vod_blurb")
+        movie.content = HTMLText.plain(!content.isEmpty ? content : blurb)
         movie.playFrom = object.string("vod_play_from")
         movie.playUrl = object.string("vod_play_url")
         movie.updateMs = MovieMeta.timeMs(object.string("vod_time"))
@@ -140,7 +144,7 @@ final class CMSXMLParser: NSObject, XMLParserDelegate {
 
     private let fieldTags: Set<String> = [
         "id", "name", "pic", "note", "actor", "director", "year", "area",
-        "type", "state", "last", "pubdate", "content"
+        "type", "state", "last", "pubdate", "content", "blurb", "des"
     ]
 
     static func parse(_ text: String, siteKey: String) throws -> VideoPage {
@@ -296,6 +300,7 @@ final class CMSXMLParser: NSObject, XMLParserDelegate {
         case "last": movie.updateMs = MovieMeta.timeMs(value)
         case "pubdate": movie.pubMs = MovieMeta.timeMs(value)
         case "content": movie.content = HTMLText.plain(value)
+        case "blurb", "des": if movie.content.isEmpty { movie.content = HTMLText.plain(value) }
         default: break
         }
     }

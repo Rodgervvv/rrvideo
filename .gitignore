@@ -1,5 +1,7 @@
-# RR影视 版本控制忽略规则（2026-10-16 工程整理新增）
+# RR影视 版本控制忽略规则（2026-10-16 新增，2026-11-28 目录收整）
 # 目的：只把「源码 + 文档 + 配置」纳入版本管理，构建产物/IDE/凭据一律不入库。
+# 布局：entry/ = 鸿蒙工程根（hvigor 要求）；harmony/ = 鸿蒙文档与工具；ios/ = iOS 工程；
+#       docs/ = 文档（ios/ harmony/ archive/ brand/ screenshots/）；scripts/ 只留跨平台的 clean.sh。
 
 # ---- 构建产物与增量缓存（可再生；交接或打包时用 scripts/clean.sh deep）----
 /entry/build/

@@ -86,7 +86,9 @@ static void expect(const char *name, int cond, const char *detail) {
 int main(void) {
     rr_qjs_set_host(http_fn, log_fn, read_fn, write_fn, exists_fn, now_fn);
     char *source = host_js();
-    void *engine = rr_qjs_create(source);
+    // files_dir 传当前进程的临时目录：probe 只验 host.js 能起来、原语能被调用，
+    // 不关心 local 存储落到哪；真实路径由 JSEngine.ensureReady() 传入。
+    void *engine = rr_qjs_create(source, "/tmp/rr_jse_probe/jsdata");
     free(source);
     if (!engine) {
         fprintf(stderr, "❌ 引擎创建失败（host.js 初始化异常）\n");

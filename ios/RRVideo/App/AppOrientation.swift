@@ -1,11 +1,10 @@
 import UIKit
 import OSLog
 
-/// 方向管理：浏览页锁竖屏；播放器**默认横屏**，同时允许手动横竖切换。
+/// 方向管理：浏览页锁竖屏；播放器**只允许横屏**（2026-11-26 五改，竖屏播放已移除）。
 ///
-/// ★2026-11-26 用户要求：「点击播放默认横屏，且自带横竖屏切换按钮，竖屏下需要显示系统状态栏」。
-///   所以 supported mask 在播放器里放开成 `.allButUpsideDown`（否则手动转屏和切换按钮都会被拒），
-///   但进入播放时**主动请求** `.landscapeRight` —— 只放开 mask 而不请求，iPhone 会一直保持竖屏。
+/// ★进入播放时 mask 收紧到 `.landscape` 并**主动请求** `.landscapeRight`；
+///   只放开 mask 不请求，iPhone 会一直保持竖屏。退出播放回 `.portrait`。
 final class OrientationManager {
     static let shared = OrientationManager()
 
@@ -26,7 +25,8 @@ final class OrientationManager {
     /// 表现就是「点了播放还是竖屏」。请求要等播放页真正上屏后由
     /// `ensurePlayerLandscape()` 发——见 `PlayerScreen.onAppear`。
     func enterPlayer() {
-        mask = .allButUpsideDown
+        // 2026-11-26 五改：竖屏播放已移除，播放器只允许横屏。
+        mask = .landscape
         forced = .landscapeRight
         RLog.playback.info("enterPlayer mask=\(self.mask.rawValue, privacy: .public) (defer request)")
     }
@@ -34,11 +34,6 @@ final class OrientationManager {
     /// 离开播放：回竖屏浏览。
     func exitPlayer() {
         apply(.portrait, forced: .portrait)
-    }
-
-    /// 播放器里的「横竖屏切换」按钮。
-    func togglePlayer(currentlyLandscape: Bool) {
-        apply(.allButUpsideDown, forced: currentlyLandscape ? .portrait : .landscapeRight)
     }
 
     /// 播放页上屏后调用：把「默认横屏」真正落地。
@@ -49,13 +44,12 @@ final class OrientationManager {
 
     // MARK: - 安全区
 
-    /// 播放器整屏 `ignoresSafeArea`，SwiftUI 给不出 insets，但竖屏要显示系统状态栏、
-    /// 横屏要躲开刘海 —— 只能自己去窗口上读。
+    /// 播放器整屏 `ignoresSafeArea`，SwiftUI 给不出 insets；横屏要躲开刘海 —— 只能自己去窗口上读。
     var windowInsets: UIEdgeInsets {
         Self.activeScene?.keyWindow?.safeAreaInsets ?? .zero
     }
 
-    /// 当前是否横屏（播放器用它决定要不要藏状态栏）。
+    /// 当前是否横屏（用于日志/兜底判断）。
     var isLandscape: Bool {
         (Self.activeScene?.interfaceOrientation ?? .portrait).isLandscape
     }

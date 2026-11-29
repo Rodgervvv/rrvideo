@@ -14,7 +14,7 @@ OUT="$(mktemp -d)"
 trap 'rm -rf "$OUT"' EXIT
 
 # 这几个文件都只 import Foundation（TitleKey / SeriesMerge 特意不碰 SwiftUI，就是为了能这样跑）
-for f in Models.swift TextUtils.swift TitleMeta.swift TitleKey.swift SeriesMerge.swift; do
+for f in Models.swift TextUtils.swift TitleMeta.swift TitleKey.swift SeriesMerge.swift SeriesSeasons.swift; do
   cp "$ROOT/RRVideo/Core/$f" "$OUT/$f"
 done
 cp "$HERE/main.swift" "$OUT/main.swift"

@@ -33,7 +33,10 @@ void rr_qjs_set_host(rr_http_fn http, rr_log_fn log, rr_read_fn read,
 
 /// 创建引擎并立即执行 host.js 预置脚本。
 /// 返回 NULL 表示初始化失败（内存不足 / host.js 语法错误）。
-void *rr_qjs_create(const char *host_js);
+// files_dir：host.js 在求值时就会读 `globalThis.__filesDir` 来定 local 存储路径
+// （见 Resources/js/host.js 的 storePath）。所以必须在求值 host.js **之前**注入，
+// 否则 local.get/set 会写 "undefined/spider_store.json"。传 NULL 时回落到空串。
+void *rr_qjs_create(const char *host_js, const char *files_dir);
 
 void rr_qjs_destroy(void *handle);
 

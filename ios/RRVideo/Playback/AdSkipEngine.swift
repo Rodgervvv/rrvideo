@@ -40,6 +40,10 @@ final class AdSkipEngine: ObservableObject {
     /// 由 `PlaybackHost` 注入：真正执行 seek。
     var onSeek: ((Double) -> Void)?
 
+    /// 用户正在拖动进度条时禁止自动跳广告（HarmonyOS `seekDragging/previewShow` 的等价物）。
+    private var userSeeking = false
+    func setUserSeeking(_ value: Bool) { userSeeking = value }
+
     private var intervals: [AdFilter.AdRange] = []
     private var handled: [Bool] = []
     private var suppressed: [Bool] = []
@@ -55,6 +59,7 @@ final class AdSkipEngine: ObservableObject {
     func reset() {
         intervals = []
         handled = []
+        userSeeking = false
         suppressed = []
         cooldownUntil = .distantPast
         seekCount = 0
@@ -82,7 +87,10 @@ final class AdSkipEngine: ObservableObject {
                 mediaURL = AdFilter.resolveUri(variant, base: url)
                 media = try await NetworkClient.shared.fetchText(urlString: mediaURL, site: site)
             }
-            let result = AdFilter.filter(media, baseUrl: mediaURL)
+            // 清单可能几 MB：解析放到后台，避免卡住主线程（对齐 HarmonyOS TaskPool）。
+            let result = await Task.detached(priority: .utility) {
+                AdFilter.filter(media, baseUrl: mediaURL)
+            }.value
             cache[url] = result.ads
             intervals = result.ads
             arm(now: now)
@@ -116,7 +124,7 @@ final class AdSkipEngine: ObservableObject {
 
     /// 播放中驱动：命中广告区间就返回前跳目标，否则 nil。
     func maybeSkip(current: Double) -> Double? {
-        guard !disabled, !intervals.isEmpty else { return nil }
+        guard !disabled, !intervals.isEmpty, !userSeeking else { return nil }
         guard Date() >= cooldownUntil else { return nil }
         for (i, a) in intervals.enumerated() where !handled[i] && !suppressed[i] {
             guard current >= a.startSeconds - Self.skipAhead else { continue }

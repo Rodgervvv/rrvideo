@@ -31,8 +31,11 @@ extension EnvironmentValues {
 
 struct PosterImage: View {
     @Environment(\.hdPosterEnabled) private var hdPosterEnabled
+    @Environment(\.displayScale) private var displayScale
 
     var urlString: String
+    /// 可选影片上下文：加载到非竖屏图时用它向 CoverApi 找一张竖屏高清替换。
+    var movie: Movie? = nil
     var cornerRadius: CGFloat = AppTheme.posterRadius
     /// 取高清池（1200px 降采样）而不是普通池（640px）
     var hd: Bool = false
@@ -50,11 +53,16 @@ struct PosterImage: View {
     @State private var image: UIImage?
     @State private var failed = false
     @State private var loadedURL: String = ""
+    @State private var portraitURL: String?
+    @State private var portraitTask: Task<Void, Never>?
     @State private var sweep = false
     @State private var sweepX: CGFloat = -80
 
     /// 调用点意图与用户开关同时为真才取高清池。
     private var useHD: Bool { hd && hdPosterEnabled }
+
+    /// 自动替换成竖屏高清后的地址；没有时仍用调用方给的 urlString。
+    private var effectiveURL: String { portraitURL ?? urlString }
 
     /// 全屏大图上，横图（16:9 之类的剧照）用 Cover 会被夸张放大 → 切模糊衬底 + 完整呈现
     private var isLandscapeShot: Bool {
@@ -66,9 +74,17 @@ struct PosterImage: View {
     /// Cover 的放大倍率是 max(cw/w, ch/h)，实际像素比就是它的倒数取 min；Contain 反之取 max。
     /// 判定输入不可用时一律不算低清 —— 误判会导致本来清晰的图被反复请求高清。
     private func isLowRes(_ img: UIImage, drawn: CGSize) -> Bool {
-        guard drawn.width > 1, drawn.height > 1, img.size.width > 0, img.size.height > 0 else { return false }
-        let sx = img.size.width / drawn.width
-        let sy = img.size.height / drawn.height
+        guard drawn.width > 1, drawn.height > 1 else { return false }
+        // ★必须比「屏幕物理像素」而不是「点」：`geo.size` 是 pt，`UIImage.size` 对远程图
+        //   基本等于像素；3x 机上一张 640px 的图铺 440pt 时，按 pt 算 640/440=1.45 会误判清晰，
+        //   实际 640/(440×3)=0.48 已经发虚。旧实现正是踩了这个单位差，
+        //   只有 270px 左右的小图才会触发升清（用户反馈「高清化好像没生效」）。
+        let pixelWidth = CGFloat(img.cgImage?.width ?? Int(img.size.width * img.scale))
+        let pixelHeight = CGFloat(img.cgImage?.height ?? Int(img.size.height * img.scale))
+        guard pixelWidth > 0, pixelHeight > 0 else { return false }
+        let scale = max(1, displayScale)
+        let sx = pixelWidth / (drawn.width * scale)
+        let sy = pixelHeight / (drawn.height * scale)
         let ratio = contentMode == .fit ? max(sx, sy) : min(sx, sy)
         return ratio < 0.62
     }
@@ -167,16 +183,16 @@ struct PosterImage: View {
     }
 
     private func taskID(_ size: CGSize) -> String {
-        "\(urlString)|\(useHD)|\(heroMode)|\(Int(size.width))x\(Int(size.height))|\(alts.first ?? "")"
+        "\(effectiveURL)|\(useHD)|\(heroMode)|\(Int(size.width))x\(Int(size.height))|\(alts.first ?? "")"
     }
 
     private func load(drawn: CGSize) async {
         // 内存命中直接上屏，不播任何占位动画
-        if let cached = PosterStore.shared.memoryImage(urlString, hd: useHD) {
+        if let cached = PosterStore.shared.memoryImage(effectiveURL, hd: useHD) {
             image = cached
-            loadedURL = urlString
+            loadedURL = effectiveURL
             failed = false
-            announce(cached, url: urlString, drawn: drawn)
+            announce(cached, url: effectiveURL, drawn: drawn)
             return
         }
 
@@ -192,7 +208,7 @@ struct PosterImage: View {
         defer { sweepTask.cancel() }
 
         var candidates: [String] = []
-        if !urlString.isEmpty { candidates.append(urlString) }
+        if !effectiveURL.isEmpty { candidates.append(effectiveURL) }
         for alt in alts.prefix(3) where !alt.isEmpty && !candidates.contains(alt) {
             candidates.append(alt)
         }
@@ -225,6 +241,34 @@ struct PosterImage: View {
         onLoadedSize(url, img.size.width, img.size.height)
         if reportLowRes, isLowRes(img, drawn: drawn) {
             onLowRes(url)
+        }
+        // 所有海报位置统一：非竖屏图自动向 CoverApi 找一张竖屏版本再替换。
+        promotePortraitIfNeeded(img)
+    }
+
+    private func promotePortraitIfNeeded(_ img: UIImage) {
+        guard let movie, portraitURL == nil, portraitTask == nil else { return }
+        guard img.size.width > 1, img.size.height > 1,
+              img.size.width > img.size.height * 1.05 else { return }
+        portraitTask = Task {
+            defer { portraitTask = nil }
+            if let hit = CoverApi.cached(siteKey: movie.siteKey, vodId: movie.vodId) {
+                if !Task.isCancelled { portraitURL = hit.url }
+                return
+            }
+            var tried = Set<String>()
+            for _ in 0..<5 {
+                guard !Task.isCancelled else { return }
+                guard let candidate = await CoverApi.next(movie, tried: &tried) else { return }
+                let resolved = await CoverApi.materialize(movie, candidate,
+                                                          requirePortrait: true,
+                                                          minWidth: 300)
+                guard !Task.isCancelled else { return }
+                if !resolved.isEmpty {
+                    portraitURL = resolved
+                    return
+                }
+            }
         }
     }
 

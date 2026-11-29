@@ -11,10 +11,11 @@
 已完成真机目标编译，并已签名安装到 iPhone 15 Pro Max；首页、内置 CMS 源列表与详情页已目验：
 
 - 工程与构建：XcodeGen、iPhone-only、个人 Team 持久化、无第三方 UI 依赖、App 图标/启动背景、ATS 放开、Local Network 权限声明。
-- 适配：首页无顶栏，Hero 顶到状态栏下（按宽高比算高，顶部蒙层恒黑）；搜索/我的走原生 TabView 三页签；片源胶囊浮在 Hero 左上角；详情/搜索支持左缘右滑返回；海报图强制裁进卡片边界。
+- 适配：**原生共享导航栏**（标题/返回/工具项由系统导航栏管理，固定屏幕位置、转场时由系统刷新；首页片源入口是系统工具项；搜索页使用原生 `.searchable`；系统边缘返回手势）；Hero 整体下沉 28pt 并用顶部 alpha 遮罩从纯黑淡入（按宽高比算高）；搜索/我的走原生 TabView 三页签；海报图强制裁进卡片边界。
+- 首页推荐：横幅不是取列表前几张，而是按更新/年份/豆瓣缓存热度/评分/连载状态打分，按系列去重、按类型限量混排（移植鸿蒙 `buildHeroPicks`，见 `Core/HomeHeroPicker.swift`）；媒体类型圆钮只保留类型色底 + 图标，不再叠海报。
 - 数据层：CMS JSON/XML 内容嗅探、type3 JS 蜘蛛（QuickJS 五入口 / 远程模块 / `parses`）、分类/列表/详情/搜索、播放串解析、Emby（稳定 DeviceId / 400ms 限频 / DirectStreamUrl）、配置解析（明文 / Base64 / AES-ECB）、多仓选择、Keychain、本地快照持久化。
-- 页面：Splash、沉浸首页（Hero 轮播/继续观看/媒体类型/分页/下拉刷新/换源）、聚合首页（多源并发 + 按片名归一去重）、搜索（并发 + 按片聚合 + 按源视图 + 排序 + 分页）、详情（多线路/选集/续播/收藏/换源/相似推荐）、我的、收藏与历史、设置四类页面、配置管理（TVBox/CMS/Emby）。
-- 播放：AVPlayer + MobileVLCKit 3.7.5 双内核，按扩展名选路、AVPlayer 失败自动回退 VLC；播放/暂停/seek/倍速/画幅/选集/上下集/睡眠定时/自动连播/续播/断点保存/锁屏播控/应用内迷你条；VLC 路径支持音轨与字幕轨选择。2026-11-26 新增：失败自动原地重试并切下一线路、8 秒断流 watchdog、耳机拔出/来电中断处理、AV 路径拖动预览、VLC 睡眠定时修复。
+- 页面：Splash、沉浸首页（Hero 轮播/继续观看/媒体类型/分页/下拉刷新/换源）、聚合首页（多源并发 + 按片名归一去重）、分类二级页（单行独立原生下拉筛选：类型/排序/年代/地区等，iOS 26+ 为系统 Liquid Glass，选中后显示当前值，无卡片底色）、搜索（并发 + 按片聚合 + 按源视图 + 排序 + 分页）、详情（多线路/选集/续播/相似推荐）、我的、收藏与历史、设置四类页面、配置管理（TVBox/CMS/Emby）。
+- 播放：AVPlayer + MobileVLCKit 3.7.5 双内核，按扩展名选路、AVPlayer 失败自动回退 VLC；播放/暂停/seek/倍速/画幅/选集/上下集/睡眠定时/自动连播/续播/断点保存/锁屏播控；VLC 路径支持音轨与字幕轨选择。2026-11-26 新增：失败自动原地重试并切下一线路、8 秒断流 watchdog、耳机拔出/来电中断处理、AV 路径拖动预览、VLC 睡眠定时修复；播放器控件改为顶栏 Liquid Glass 按钮 + 底部原生进度条，双击暂停/播放，返回即退出播放（不再后台续播）。
 - 广告过滤（两层）：本机 HLS 代理改写播放清单，广告分片不下发（`Core/HLSAdProxy.swift` + `Core/AdFilter.swift`）；代理异常自动回退上游直连，并用运行时兜底 seek 兜住漏网广告，跳过时有可撤销提示。
 - JS 运行时：QuickJS 2024-01-13 编入 App，`host.js` 原样运行，`req/pdfh/pdfa/pd/local` 等生态全局可用；type3 五个入口与播放头已接入，HTTP 驱动及相对模块按 URL 哈希缓存。
 - 数据：备份导出（可选是否含 Emby 凭据）与导入；配置支持相机扫码 / 相册识别二维码。
@@ -58,7 +59,7 @@ ios/
   RRVideo/
     App/                      App 入口、路由、全局弹层、AppStore
     Core/                     模型、网络、CMS/Emby、配置、缓存、持久化、元数据
-    Playback/                 播放宿主、AVPlayer/VLC 桥、播放器 UI、迷你条
+    Playback/                 播放宿主、AVPlayer/VLC 桥、播放器 UI
     UI/                       首页/搜索/详情/分类/我的/设置/主题
     Resources/                Info.plist、Assets、VLC 许可证
   RRVideo/Core/JSEngine/      QuickJS 宿主桥（C）+ Swift 封装

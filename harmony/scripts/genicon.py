@@ -2,7 +2,7 @@
 # TVBox 鸿蒙版 APP 图标生成器（纯代码绘制，无外部素材）
 # 设计：橙色渐变圆角方块 + 白色圆角屏幕框 + 框内左下的投屏波纹
 # 用法：python3 -m venv /tmp/iconenv && /tmp/iconenv/bin/pip install numpy
-#       /tmp/iconenv/bin/python scripts/genicon.py <输出目录>
+#       /tmp/iconenv/bin/python harmony/scripts/genicon.py <输出目录>
 # 输出：icon.png / startIcon.png（1024×1024 RGBA，需拷贝到
 #       entry/src/main/resources/base/media/ 与 AppScope/resources/base/media/app_icon.png）
 import math

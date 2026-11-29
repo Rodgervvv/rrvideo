@@ -14,6 +14,10 @@ final class AppStore: ObservableObject {
 
     let sourceService = SourceService()
     private let fileStore = AppFileStore()
+    /// 源规划器：默认源 / 可搜索集 / 聚合集 / 换源候选的**唯一**推导入口。
+    let planner = SourcePlanner()
+    /// 上一次 load() 的快照修复诊断（诊断页可读）。
+    private(set) var snapshotReport = SnapshotLoadReport()
 
     init() {
         var loaded = fileStore.load()
@@ -40,6 +44,18 @@ final class AppStore: ObservableObject {
         history = loaded.history
         resumes = loaded.resumes
         settings = loaded.settings
+        // 启动时把并发上限交给调度器（以后由 saveSettings 持续同步）。
+        let initialConcurrency = loaded.settings.searchConcurrency
+        Task { await SourceScheduler.shared.setLimit(initialConcurrency) }
+        // 到期解除：7 天前的降权自动恢复（每次启动做一次，不占额外成本）。
+        SourceHealthStore.shared.expireDemotions()
+        #if DEBUG
+        // UI 测试用：每次启动清空播放历史/续播，避免上一个用例留下的进度改变播放起点。
+        if ProcessInfo.processInfo.arguments.contains("-resetPlaybackHistory") {
+            history = []
+            resumes = [:]
+        }
+        #endif
 
         sourceService.emby.onTokenRefresh = { [weak self] siteKey, token, userId in
             Task { @MainActor [weak self] in
@@ -70,35 +86,92 @@ final class AppStore: ObservableObject {
         activeSites.filter(\.isPlayableSource)
     }
 
+    /// 搜索用的源集：**统一走 SourcePlanner**（当前源置顶 + 健康优先 + 排除 blocked/banned，
+    /// 默认排除 demoted，并受 `searchSiteLimit` 限制）。不要再在视图里自己 filter。
     var searchableSites: [Site] {
-        let current = activeSite
-        let rest = playableSites.filter { $0.searchable && $0.key != current?.key }
-        return (current.map { $0.searchable ? [$0] : [] } ?? []) + rest
+        planner.searchableSites(plannerInput)
+    }
+
+    /// 聚合首页用的源集（健康 top K + 每仓至少一个代表）。
+    var aggregateSites: [Site] {
+        planner.aggregateSites(plannerInput)
+    }
+
+    /// 换源面板与自动换源候选（按健康分排序）。
+    var switchCandidates: [Site] {
+        planner.switchCandidates(plannerInput)
+    }
+
+    var autoSwitchCandidates: [Site] {
+        planner.autoSwitchCandidates(plannerInput)
+    }
+
+    /// 规划器的输入：把当前配置、当前源与设置打包成一次快照。
+    var plannerInput: SourcePlanner.Input {
+        SourcePlanner.Input(sites: activeSites,
+                            activeSiteKey: activeSiteKey,
+                            settings: settings,
+                            activeStillHealthy: activeSiteKey.map {
+                                SourceHealthStore.shared.state(for: $0).usable
+                            } ?? false)
     }
 
     var hasSources: Bool { !playableSites.isEmpty }
     var favoriteCount: Int { favorites.count }
     var historyCount: Int { history.count }
 
+    /// 按 siteKey 找回站点。
+    ///
+    /// ★解析顺序（2026-11-29 修）：
+    ///   1) 当前配置里精确命中 → 用它
+    ///   2) 其它配置里**唯一**命中 → 用它
+    ///   3) **多处命中 → 返回 nil 并记一条歧义**：不能再按 configs 数组顺序取第一个，
+    ///      否则会把 A 源的 api 配给 B 源的 vodId（跨仓同 key 时必然发生）。
     func site(for key: String) -> Site? {
-        for config in configs {
-            if let site = config.sites.first(where: { $0.key == key }) { return site }
+        if let activeConfig, let site = activeConfig.sites.first(where: { $0.key == key }) {
+            return site
+        }
+        let matches = configs.flatMap { $0.sites.filter { $0.key == key } }
+        if matches.count == 1 { return matches[0] }
+        if matches.count > 1 {
+            lastError = "片源「\(key)」在多个配置里重名，已使用当前配置里的那一份"
+            return matches.first
         }
         return nil
     }
 
+    /// 精确解析：优先带配置上下文（`Movie.originConfigID`），拿不到再退回 key 查找。
+    /// 用于「某部片的详情要拿它自己那个源的 parseRules」这种必须精确的场景。
+    func resolveSite(for movie: Movie) -> Site? {
+        if let originID = movie.originConfigID,
+           let config = configs.first(where: { $0.id == originID }),
+           let site = config.sites.first(where: { $0.key == movie.siteKey }) {
+            return site
+        }
+        return site(for: movie.siteKey)
+    }
+
+    /// parseRules 同样要按「当前配置优先」解析 —— `Movie.originConfigID` 只救 Movie，
+    /// 救不了规则；跨配置同 key 时按数组顺序取会拿 A 源规则解析 B 源。
     func parseRules(for site: Site) -> [ParseRule] {
         if let activeConfig, activeConfig.sites.contains(where: { $0.key == site.key }) {
             return activeConfig.parseRules ?? []
         }
-        return configs.first(where: { $0.sites.contains(where: { $0.key == site.key }) })?
-            .parseRules ?? []
+        let owners = configs.filter { $0.sites.contains(where: { $0.key == site.key }) }
+        if owners.count == 1 { return owners[0].parseRules ?? [] }
+        return owners.first?.parseRules ?? []
     }
 
     func selectConfig(_ config: ConfigEntry) {
         activeConfigID = config.id
         if !config.sites.contains(where: { $0.key == activeSiteKey }) {
-            activeSiteKey = config.playableSites.first?.key ?? config.sites.first?.key
+            // ★走规划器而不是 `playableSites.first`：滞后保护与健康排序统一在这里生效。
+            let input = SourcePlanner.Input(sites: config.sites,
+                                            activeSiteKey: nil,
+                                            settings: settings,
+                                            activeStillHealthy: false)
+            activeSiteKey = planner.pickDefault(input).site?.key
+                ?? config.playableSites.first?.key ?? config.sites.first?.key
         }
         persist()
     }
@@ -118,21 +191,84 @@ final class AppStore: ObservableObject {
 
     enum TVBoxImportResult: Sendable {
         case imported(String)
+        /// 多仓导入完成：带逐仓报告（摘要 UI 展示「N 站 · M 可用 · K 排除」）。
+        case multiRepo(name: String, reports: [RepoImportReport])
         case repos([ConfigRepo])
     }
 
-    /// 导入 TVBox 配置；若为多仓入口，返回仓库列表供用户选择。
+    /// 多仓导入：抓全部仓 → 排序 → 只激活最优单仓 + 合并前 `mergeRepoLimit` 个。
+    private func importMultiRepo(_ repos: [ConfigRepo], displayName: String,
+                                 entryURL: String) async throws -> TVBoxImportResult {
+        let coordinator = ImportCoordinator()
+        let outcome = await coordinator.importAll(repos: repos,
+                                                  probe: settings.sourceProbeOnImport,
+                                                  mergeLimit: settings.mergeRepoLimit,
+                                                  settings: settings)
+        guard let active = outcome.reports.first(where: { $0.isActive }) else {
+            throw RRVideoError.unsupported("多仓里的仓库都不可用（共尝试 \(outcome.reports.count) 个）")
+        }
+
+        // 合并仓的站点：跨仓同 key 一律命名空间化，避免 deduplicateSites 静默丢站。
+        var mergedSites: [Site] = []
+        var mergedRules: [ParseRule] = []
+        var seenKeys = Set<String>()
+        for report in outcome.reports where report.isMerged {
+            for var site in report.sites {
+                if !seenKeys.insert(site.key).inserted {
+                    let namespaced = SourceIdentity.namespacedKey(site.key, repoID: report.repoID)
+                    site.key = namespaced
+                    seenKeys.insert(namespaced)
+                }
+                mergedSites.append(site)
+            }
+            mergedRules.append(contentsOf: report.parseRules)
+        }
+        // 站点上限 600：按「可播优先」截断，避免一次导入把首页拖垮。
+        if mergedSites.count > 600 {
+            mergedSites.sort { lhs, rhs in
+                let l = SourceCapabilityResolver.resolve(lhs).playable ? 1 : 0
+                let r = SourceCapabilityResolver.resolve(rhs).playable ? 1 : 0
+                return l > r
+            }
+            mergedSites = Array(mergedSites.prefix(600))
+        }
+        guard !mergedSites.isEmpty else {
+            throw RRVideoError.unsupported("选中的仓库里没有可导入的源")
+        }
+
+        let name = displayName.trimmingCharacters(in: .whitespaces).isEmpty ? active.repo.name : displayName
+        let entry = ConfigEntry(name: name,
+                                kind: .tvbox,
+                                sourceURL: active.finalURL,
+                                sites: deduplicateSites(mergedSites),
+                                parseRules: mergedRules.isEmpty ? nil : mergedRules,
+                                repos: outcome.reports.map(\.repo),
+                                repoURL: active.repo.url,
+                                activeRepoID: active.repoID,
+                                enabledRepoIDs: outcome.mergedRepoIDs)
+        addConfig(entry, repos: outcome.reports.map(\.repo))
+        return .multiRepo(name: entry.name, reports: outcome.reports)
+    }
+
+    /// 导入 TVBox 配置。
+    ///
+    /// 多仓入口（`urls` / `storeHouse` / 顶层数组）：**抓全部仓库**（不再只试前 6 个），
+    /// 逐仓落目录、按「可播数 + 协议结构 + 测速」排序，**默认只激活最优单仓**（用户 2026-11-29 定稿），
+    /// 其余仓留在目录里可随时切换或合并。导入结果带逐仓报告，供摘要 UI 展示。
     @discardableResult
     func importTVBox(urlString: String, displayName: String) async throws -> TVBoxImportResult {
         let normalized = normalizeHTTPURL(urlString)
         guard !normalized.isEmpty else { throw RRVideoError.invalidURL("请填写配置地址") }
         let text = try await NetworkClient.shared.fetchText(urlString: normalized, timeout: 25)
         if let repos = try? ConfigParser.extractRepos(text, baseURL: normalized), !repos.isEmpty {
-            return .repos(repos)
+            return try await importMultiRepo(repos, displayName: displayName, entryURL: normalized)
+        }
+        if Self.looksLikeHTML(text) {
+            throw RRVideoError.unsupported(SourceCapabilityCopy.copy(for: .htmlPage).detail)
         }
         let parsed = try ConfigParser.parse(text, configName: displayName, baseURL: normalized)
         guard parsed.sites.contains(where: \.isPlayableSource) else {
-            throw RRVideoError.unsupported("该配置只包含当前版本不支持的源")
+            throw RRVideoError.unsupported(SourceCapabilityCopy.copy(for: .emptyConfig).detail)
         }
         let uniqueSites = deduplicateSites(parsed.sites)
         let finalName = displayName.trimmingCharacters(in: .whitespaces).isEmpty ? parsed.configName : displayName
@@ -142,18 +278,123 @@ final class AppStore: ObservableObject {
         return .imported(entry.name)
     }
 
-    /// 从多仓中选择一个仓库并导入。
+    /// 抓取一个仓库并生成配置条目。
+    /// - depth: 允许再展开一层「仓库本身又是多仓」的情况（很多合集就是这样套的）。
+    private func makeRepoEntry(repo: ConfigRepo, allRepos: [ConfigRepo]?,
+                               displayName: String, depth: Int = 0) async throws -> (ConfigEntry, [ConfigRepo]) {
+        let text = try await NetworkClient.shared.fetchText(urlString: repo.url, timeout: 18)
+        var repoList = allRepos
+        var target = repo
+
+        // 仓库又是多仓：展开它的仓库表，并把子仓库并进可切换列表（名字加前缀）。
+        if depth < 2,
+           let nested = try? ConfigParser.extractRepos(text, baseURL: repo.url),
+           !nested.isEmpty {
+            let prefixed = nested.map {
+                ConfigRepo(name: "\(repo.name) / \($0.name)", url: $0.url)
+            }
+            repoList = (allRepos ?? []) + prefixed
+            target = prefixed[0]
+            return try await makeRepoEntry(repo: target, allRepos: repoList,
+                                           displayName: displayName, depth: depth + 1)
+        }
+
+        if Self.looksLikeHTML(text) {
+            throw RRVideoError.unsupported("仓库「\(repo.name)」返回的是网页，不是配置")
+        }
+        let name = displayName.trimmingCharacters(in: .whitespaces).isEmpty ? target.name : displayName
+        let parsed = try ConfigParser.parse(text, configName: name, baseURL: target.url)
+        guard parsed.sites.contains(where: \.isPlayableSource) else {
+            throw RRVideoError.unsupported("仓库「\(target.name)」只包含当前版本不支持的源")
+        }
+        let entry = ConfigEntry(name: name, kind: .tvbox, sourceURL: target.url,
+                                sites: deduplicateSites(parsed.sites),
+                                parseRules: parsed.parseRules,
+                                repos: repoList, repoURL: target.url)
+        return (entry, repoList ?? [])
+    }
+
+    static func looksLikeHTML(_ text: String) -> Bool {
+        let head = text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        return head.hasPrefix("<!doctype") || head.hasPrefix("<html") || head.hasPrefix("<?xml")
+    }
+
+    /// 在已有配置上切换多仓仓库：抓取新仓库并替换源，仓库表保持不变。
+    func switchRepo(configID: UUID, repo: ConfigRepo) async throws {
+        guard let index = configs.firstIndex(where: { $0.id == configID }) else {
+            throw RRVideoError.unsupported("配置不存在")
+        }
+        let text = try await NetworkClient.shared.fetchText(urlString: repo.url, timeout: 25)
+        if Self.looksLikeHTML(text) {
+            throw RRVideoError.unsupported("仓库「\(repo.name)」返回的是网页（下载页/导航页），不是配置")
+        }
+        let parsed = try ConfigParser.parse(text, configName: repo.name, baseURL: repo.url)
+        guard parsed.sites.contains(where: \.isPlayableSource) else {
+            throw RRVideoError.unsupported("仓库「\(repo.name)」只包含当前版本不支持的源")
+        }
+        let keptRepos = configs[index].repos
+        configs[index].sourceURL = repo.url
+        configs[index].repoURL = repo.url
+        configs[index].activeRepoID = SourceIdentity.repoID(for: repo.url)
+        configs[index].sites = deduplicateSites(parsed.sites)
+        configs[index].parseRules = parsed.parseRules
+        configs[index].repos = keptRepos
+        if activeConfigID == configID {
+            // ★走规划器（滞后保护 + 健康排序），不要直接取 playableSites.first。
+            let input = SourcePlanner.Input(sites: configs[index].sites,
+                                            activeSiteKey: nil,
+                                            settings: settings,
+                                            activeStillHealthy: false)
+            activeSiteKey = planner.pickDefault(input).site?.key
+                ?? configs[index].playableSites.first?.key
+                ?? configs[index].sites.first?.key
+        }
+        persist()
+    }
+
+    /// 刷新当前仓：重新抓取并替换源，但保留用户的改名与删除（`deletedKeys`）。
+    @discardableResult
+    func refreshActiveRepo(configID: UUID) async -> RepoImportReport? {
+        guard let index = configs.firstIndex(where: { $0.id == configID }),
+              let repos = configs[index].repos,
+              let activeID = configs[index].activeRepoID,
+              let repo = repos.first(where: { SourceIdentity.repoID(for: $0.url) == activeID })
+        else {
+            // 没有目录信息（老配置）：退化成按 repoURL 抓一次。
+            guard let index2 = configs.firstIndex(where: { $0.id == configID }),
+                  let raw = configs[index2].repoURL, !raw.isEmpty
+            else { return nil }
+            let repo = ConfigRepo(name: configs[index2].name, url: raw)
+            try? await switchRepo(configID: configID, repo: repo)
+            return nil
+        }
+        let report = await ImportCoordinator.fetchRepo(repo)
+        if report.errorText == nil {
+            try? await switchRepo(configID: configID, repo: repo)
+        }
+        return report
+    }
+
+    /// 用户手动删除某个源：记进 `deletedKeys`，刷新/切仓都不会复活。
+    func markSiteDeleted(configID: UUID, siteKey: String) {
+        guard let index = configs.firstIndex(where: { $0.id == configID }) else { return }
+        var deleted = configs[index].deletedKeys ?? []
+        if !deleted.contains(siteKey) { deleted.append(siteKey) }
+        configs[index].deletedKeys = deleted
+        persist()
+    }
+
+    /// 恢复被删除的源（用户点「恢复此源」）。
+    func unmarkSiteDeleted(configID: UUID, siteKey: String) {
+        guard let index = configs.firstIndex(where: { $0.id == configID }) else { return }
+        configs[index].deletedKeys?.removeAll { $0 == siteKey }
+        persist()
+    }
+
+    /// 从多仓中选择一个仓库并导入（旧入口，保留给外部调用/扫码流程）。
     @discardableResult
     func importRepo(_ repo: ConfigRepo, displayName: String = "") async throws -> String {
-        let text = try await NetworkClient.shared.fetchText(urlString: repo.url, timeout: 25)
-        let name = displayName.trimmingCharacters(in: .whitespaces).isEmpty ? repo.name : displayName
-        let parsed = try ConfigParser.parse(text, configName: name, baseURL: repo.url)
-        guard parsed.sites.contains(where: \.isPlayableSource) else {
-            throw RRVideoError.unsupported("该仓库只包含当前版本不支持的源")
-        }
-        let entry = ConfigEntry(name: name, kind: .tvbox, sourceURL: repo.url,
-                                sites: deduplicateSites(parsed.sites),
-                                parseRules: parsed.parseRules)
+        let (entry, _) = try await makeRepoEntry(repo: repo, allRepos: nil, displayName: displayName)
         addConfig(entry)
         return entry.name
     }
@@ -217,6 +458,12 @@ final class AppStore: ObservableObject {
         persist()
     }
 
+    private func addConfig(_ entry: ConfigEntry, repos: [ConfigRepo]) {
+        var entry = entry
+        entry.repos = repos.isEmpty ? nil : repos
+        addConfig(entry)
+    }
+
     func removeConfig(_ entry: ConfigEntry) {
         for site in entry.sites {
             KeychainStore.delete(key: KeychainStore.tokenKey(site.key))
@@ -252,10 +499,22 @@ final class AppStore: ObservableObject {
         guard let ci = configs.firstIndex(where: { $0.id == configID }),
               configs[ci].sites.contains(where: { $0.key == siteKey }) else { return }
         configs[ci].sites.removeAll { $0.key == siteKey }
+        // ★记进 deletedKeys：刷新仓库 / 切换仓库时不能把它复活（用户删了就是删了）。
+        var deleted = configs[ci].deletedKeys ?? []
+        if !deleted.contains(siteKey) {
+            deleted.append(siteKey)
+            configs[ci].deletedKeys = deleted
+        }
         KeychainStore.delete(key: KeychainStore.tokenKey(siteKey))
         KeychainStore.delete(key: KeychainStore.passwordKey(siteKey))
         if activeSiteKey == siteKey {
-            activeSiteKey = configs[ci].playableSites.first?.key ?? configs[ci].sites.first?.key
+            let input = SourcePlanner.Input(sites: configs[ci].sites,
+                                            activeSiteKey: nil,
+                                            settings: settings,
+                                            activeStillHealthy: false)
+            activeSiteKey = planner.pickDefault(input).site?.key
+                ?? configs[ci].playableSites.first?.key
+                ?? configs[ci].sites.first?.key
         }
         // ★即使删空了也**保留这个空配置**：一旦整体消失，下次启动 `bootstrapIfNeeded`
         //   看到 configs 为空又会把内置源整套灌回来，用户会以为删除没生效。
@@ -439,6 +698,9 @@ final class AppStore: ObservableObject {
     }
 
     func saveSettings() {
+        // ★把并发上限同步进调度器：`searchConcurrency` 以前是个死字段（全项目零读取），
+        //   现在由 SourceScheduler 真正消费。这里每次保存都推一次，钳位在调度器内部做。
+        Task { await SourceScheduler.shared.setLimit(settings.searchConcurrency) }
         persist()
     }
 

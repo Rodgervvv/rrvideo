@@ -110,7 +110,12 @@ final class JSEngine: @unchecked Sendable {
             installed = true
         }
         guard let hostJS = JSResources.hostScript() else { return false }
-        handle = hostJS.withCString { rr_qjs_create($0) }
+        // ★files_dir 必须在求值 host.js 之前交到 C 层（host.js 的 IIFE 里就要读它）。
+        handle = hostJS.withCString { hostPtr in
+            sandbox.path.withCString { pathPtr in
+                rr_qjs_create(hostPtr, pathPtr)
+            }
+        }
         return handle != nil
     }
 

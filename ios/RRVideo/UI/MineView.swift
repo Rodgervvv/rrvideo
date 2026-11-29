@@ -22,7 +22,8 @@ struct MineView: View {
         }
         .navigationTitle("我的")
         .navigationBarTitleDisplayMode(.inline)
-        .toolbarBackground(AppTheme.background, for: .navigationBar)
+        .toolbarBackground(.hidden, for: .navigationBar)
+        .immersiveScrollEdge()
     }
 
     private var profileHeader: some View {
@@ -166,7 +167,8 @@ struct MyListView: View {
         }
         .navigationTitle(mode.title)
         .navigationBarTitleDisplayMode(.inline)
-        .toolbarBackground(AppTheme.background, for: .navigationBar)
+        .toolbarBackground(.hidden, for: .navigationBar)
+        .immersiveScrollEdge()
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 if !items.isEmpty {
@@ -218,7 +220,7 @@ struct MyListView: View {
                     router.push(.detail(item.movie))
                 } label: {
                     HStack(spacing: 12) {
-                        PosterImage(urlString: item.movie.pic)
+                        PosterImage(urlString: item.movie.pic, movie: item.movie)
                             .frame(width: 64, height: 90)
                         VStack(alignment: .leading, spacing: 5) {
                             Text(item.movie.name)
@@ -240,6 +242,9 @@ struct MyListView: View {
                                 .frame(height: 3)
                                 .padding(.top, 2)
                             }
+                            Text(historyProgressText(item))
+                                .font(.system(size: AppTheme.fsBadge, weight: .medium))
+                                .foregroundStyle(AppTheme.accent)
                             Text(Self.relative(item.updatedAt))
                                 .font(.system(size: AppTheme.fsBadge))
                                 .foregroundStyle(AppTheme.tertiary)
@@ -253,7 +258,7 @@ struct MyListView: View {
                                     .font(.system(size: 15))
                                     .foregroundStyle(AppTheme.red)
                                     .frame(width: 38, height: 38)
-                                    .background(Circle().fill(AppTheme.red.opacity(0.1)))
+                                    .modifier(GlassCircleChrome())
                             }
                             .buttonStyle(.plain)
                         } else {
@@ -271,6 +276,15 @@ struct MyListView: View {
             }
         }
         .padding(.top, 8)
+    }
+
+    /// 历史记录显示「已看到第几集，mm:ss」；不再显示百分比。
+    private func historyProgressText(_ item: HistoryItem) -> String {
+        let seconds = max(0, item.positionMs / 1000)
+        let positionText = TitleMeta.durationText(seconds)
+        let episode = item.episodeName.trimmingCharacters(in: .whitespacesAndNewlines)
+        let episodeText = episode.isEmpty ? "第 \(item.episodeIndex + 1) 集" : episode
+        return "已看到\(episodeText)，\(positionText)"
     }
 
     static func relative(_ date: Date) -> String {
@@ -309,6 +323,42 @@ struct SettingsView: View {
                                    subtitle: "合并所有可用片源的首页内容",
                                    accessory: .toggle($store.settings.aggregateEnabled))
                     }
+                    SettingsGroup(title: "源与体检",
+                                  footer: "体检会在导入、回前台与打开片源面板时复检陈旧源；失效源只置底不删除，可随时手动重新检测。") {
+                        SettingRow(icon: "bolt.horizontal", title: "导入时测速",
+                                   subtitle: "抽样播放测吞吐，按实测速度排序后再选默认源",
+                                   accessory: .toggle($store.settings.sourceProbeOnImport))
+                        RowDivider()
+                        SettingRow(icon: "arrow.clockwise.heart", title: "回前台复检",
+                                   subtitle: "冷启动或回到前台时复检陈旧的源",
+                                   accessory: .toggle($store.settings.sourceProbeOnForeground))
+                        RowDivider()
+                        SettingRow(icon: "wifi", title: "仅 Wi-Fi 下测速",
+                                   subtitle: "蜂窝网络只做轻量延迟探测，不下载分片",
+                                   accessory: .toggle($store.settings.probeOnWiFiOnly))
+                        RowDivider()
+                        SettingRow(icon: "arrow.triangle.branch", title: "播放失败自动换源",
+                                   subtitle: "失败时自动切到其它健康源，最多试 3 个",
+                                   accessory: .toggle($store.settings.autoSourceFallback))
+                        RowDivider()
+                        SettingRow(icon: "list.number", title: "搜索源数量",
+                                   subtitle: "一次最多并发检索的源（当前 \(store.settings.searchSiteLimit) 个）",
+                                   accessory: .value("\(store.settings.searchSiteLimit) 个")) {
+                            editSearchSiteLimit()
+                        }
+                        RowDivider()
+                        SettingRow(icon: "square.stack.3d.up.fill", title: "聚合源数量",
+                                   subtitle: "聚合首页使用的源数上限（当前 \(store.settings.aggregateSiteLimit) 个）",
+                                   accessory: .value("\(store.settings.aggregateSiteLimit) 个")) {
+                            editAggregateSiteLimit()
+                        }
+                        RowDivider()
+                        SettingRow(icon: "arrow.triangle.2.circlepath", title: "并发检索数",
+                                   subtitle: "全局同时在飞的源请求上限（当前 \(store.settings.searchConcurrency)）",
+                                   accessory: .value("\(store.settings.searchConcurrency)")) {
+                            editSearchConcurrency()
+                        }
+                    }
                     // 豆瓣 / IMDb / 烂番茄都是直连公开数据，无需凭据；
                     // 只有 Trakt 官方 API 要 client_id，属选填 —— 填了才在详情页多一颗 chip。
                     SettingsGroup(title: "评分来源",
@@ -340,7 +390,8 @@ struct SettingsView: View {
         }
         .navigationTitle("设置")
         .navigationBarTitleDisplayMode(.inline)
-        .toolbarBackground(AppTheme.background, for: .navigationBar)
+        .toolbarBackground(.hidden, for: .navigationBar)
+        .immersiveScrollEdge()
         .onChange(of: store.settings) { _, _ in store.saveSettings() }
     }
 
@@ -361,12 +412,57 @@ struct SettingsView: View {
                               icon: value.isEmpty ? nil : "checkmark")
         }
     }
+
+    private func editSearchSiteLimit() {
+        dialogs.showPrompt(
+            title: "搜索源数量",
+            message: "一次搜索最多并发检索多少个源（1–40）。源很多时调小可以省流量、更快出结果。",
+            placeholder: "例如 12",
+            initial: "\(store.settings.searchSiteLimit)",
+            confirmTitle: "保存"
+        ) { value in
+            let number = max(1, min(40, Int(value) ?? store.settings.searchSiteLimit))
+            store.settings.searchSiteLimit = number
+            store.saveSettings()
+            dialogs.showToast("搜索源数量：\(number)", icon: "checkmark")
+        }
+    }
+
+    private func editAggregateSiteLimit() {
+        dialogs.showPrompt(
+            title: "聚合源数量",
+            message: "聚合首页最多使用多少个源（1–30）。设大更丰富，但首页会更慢。",
+            placeholder: "例如 10",
+            initial: "\(store.settings.aggregateSiteLimit)",
+            confirmTitle: "保存"
+        ) { value in
+            let number = max(1, min(30, Int(value) ?? store.settings.aggregateSiteLimit))
+            store.settings.aggregateSiteLimit = number
+            store.saveSettings()
+            dialogs.showToast("聚合源数量：\(number)", icon: "checkmark")
+        }
+    }
+
+    private func editSearchConcurrency() {
+        dialogs.showPrompt(
+            title: "并发检索数",
+            message: "全局同时在飞的源请求上限（2–16）。调低更省流量，调高搜索更快但更容易被源站限流。",
+            placeholder: "例如 8",
+            initial: "\(store.settings.searchConcurrency)",
+            confirmTitle: "保存"
+        ) { value in
+            let number = max(2, min(16, Int(value) ?? store.settings.searchConcurrency))
+            store.settings.searchConcurrency = number
+            store.saveSettings()
+            Task { await SourceScheduler.shared.setLimit(number) }
+            dialogs.showToast("并发检索数：\(number)", icon: "checkmark")
+        }
+    }
 }
 
 struct PlaybackSettingsView: View {
     @EnvironmentObject private var store: AppStore
 
-    private let seekOptions = [5, 10, 15, 30]
     private let rateOptions: [Float] = [0.5, 0.75, 1.0, 1.25, 1.5, 2.0]
 
     var body: some View {
@@ -395,24 +491,6 @@ struct PlaybackSettingsView: View {
                                    accessory: .toggle($store.settings.autoPlayOnDetail))
                     }
 
-                    SettingsGroup(title: "进度与手势") {
-                        SettingRow(icon: "gobackward", title: "快退步长", accessory: .value("\(store.settings.seekBackward) 秒")) {
-                            cycleBackward()
-                        }
-                        RowDivider()
-                        SettingRow(icon: "goforward", title: "快进步长", accessory: .value("\(store.settings.seekForward) 秒")) {
-                            cycleForward()
-                        }
-                        RowDivider()
-                        SettingRow(icon: "hand.tap", title: "双击快进/快退", subtitle: "左侧快退，右侧快进",
-                                   accessory: .toggle($store.settings.doubleTapSeek))
-                        RowDivider()
-                        // 只有二级页才有左滑返回；一级 tab 根页不挂这个手势（见 EdgeSwipeBack 注释）。
-                        SettingRow(icon: "hand.draw", title: "左滑返回震动",
-                                   subtitle: "从屏幕左边缘右滑返回时轻震一下",
-                                   accessory: .toggle($store.settings.swipeBackHaptic))
-                    }
-
                     // ★2026-11-26 用户要求：改成 iPhone 原生的多选项选择器（点开弹菜单），
                     //   不再用「六个平铺行 + 已选择」这种纯页面展示。
                     SettingsGroup(title: "默认倍速") {
@@ -434,7 +512,8 @@ struct PlaybackSettingsView: View {
         }
         .navigationTitle("播放设置")
         .navigationBarTitleDisplayMode(.inline)
-        .toolbarBackground(AppTheme.background, for: .navigationBar)
+        .toolbarBackground(.hidden, for: .navigationBar)
+        .immersiveScrollEdge()
         .onChange(of: store.settings) { _, _ in store.saveSettings() }
     }
 
@@ -456,17 +535,6 @@ struct PlaybackSettingsView: View {
         .tint(AppTheme.secondary)
     }
 
-    private func cycleBackward() {
-        guard let index = seekOptions.firstIndex(of: store.settings.seekBackward) else { return }
-        store.settings.seekBackward = seekOptions[(index + 1) % seekOptions.count]
-        store.saveSettings()
-    }
-
-    private func cycleForward() {
-        guard let index = seekOptions.firstIndex(of: store.settings.seekForward) else { return }
-        store.settings.seekForward = seekOptions[(index + 1) % seekOptions.count]
-        store.saveSettings()
-    }
 }
 
 struct DataSettingsView: View {
@@ -546,7 +614,8 @@ struct DataSettingsView: View {
         }
         .navigationTitle("数据管理")
         .navigationBarTitleDisplayMode(.inline)
-        .toolbarBackground(AppTheme.background, for: .navigationBar)
+        .toolbarBackground(.hidden, for: .navigationBar)
+        .immersiveScrollEdge()
         .task { refreshSize() }
         .confirmationDialog("导出备份", isPresented: $showExportOptions, titleVisibility: .visible) {
             Button("包含登录凭据") { exportBackup(includeCredentials: true) }
@@ -653,7 +722,7 @@ struct DiagnosticsView: View {
                     SettingsGroup(title: "运行状态") {
                         infoRow("应用版本", AppInfo.version)
                         RowDivider()
-                        infoRow("当前片源", store.activeSite?.displayName ?? "未选择")
+                        infoRow("当前片源", store.activeSite?.presentableName ?? "未选择")
                         RowDivider()
                         infoRow("片源类型", store.activeSite?.sourceLabel ?? "—")
                         RowDivider()
@@ -695,7 +764,8 @@ struct DiagnosticsView: View {
         }
         .navigationTitle("诊断")
         .navigationBarTitleDisplayMode(.inline)
-        .toolbarBackground(AppTheme.background, for: .navigationBar)
+        .toolbarBackground(.hidden, for: .navigationBar)
+        .immersiveScrollEdge()
         .task {
             let bytes = await Task.detached { PosterStore.shared.diskUsage() }.value
             cacheSize = ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file)
@@ -816,7 +886,8 @@ struct AboutView: View {
         }
         .navigationTitle("关于")
         .navigationBarTitleDisplayMode(.inline)
-        .toolbarBackground(AppTheme.background, for: .navigationBar)
+        .toolbarBackground(.hidden, for: .navigationBar)
+        .immersiveScrollEdge()
     }
 }
 

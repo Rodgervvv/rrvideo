@@ -125,5 +125,26 @@ let allShort = SeriesMerge.merge([make("三", site: "a", vod: "1"), make("四", 
                                  currentSiteKey: nil)
 check("不可聚合内容一条不丢", allShort.count == 2, "\(allShort.count)")
 
+print("== 搜索/详情多季拆组 ==")
+let seasonPool = [
+    make("纸牌屋 第一季", site: "a", vod: "1", pic: "p1", year: "2013"),
+    make("纸牌屋 第二季", site: "a", vod: "2", pic: "p2", year: "2014"),
+    make("纸牌屋 第三季", site: "b", vod: "3", pic: "p3", year: "2015"),
+    make("纸牌屋 第二季", site: "b", vod: "22", year: "2014"),
+    make("纸牌屋 第四季", site: "a", vod: "4", year: "2016")
+]
+let seasonRefs = SeriesSeasons.refs(from: seasonPool,
+                                    seriesKey: key("纸牌屋"),
+                                    preferredSiteKey: "b")
+check("识别出 4 季", seasonRefs.map(\.season) == [1, 2, 3, 4],
+      "\(seasonRefs.map(\.season))")
+check("季标签", seasonRefs.map(\.label) == ["第1季", "第2季", "第3季", "第4季"],
+      "\(seasonRefs.map(\.label))")
+check("同季优先当前源", seasonRefs.first { $0.season == 2 }?.movie.siteKey == "b",
+      seasonRefs.first { $0.season == 2 }?.movie.siteKey ?? "nil")
+check("非本系列条目被过滤",
+      SeriesSeasons.refs(from: seasonPool + [make("另一部剧", site: "a", vod: "9")],
+                         seriesKey: key("纸牌屋")).count == 4)
+
 print(failures == 0 ? "\n全部通过" : "\n\(failures) 项失败")
 exit(failures == 0 ? 0 : 1)

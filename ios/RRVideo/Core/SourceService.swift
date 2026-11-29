@@ -1,53 +1,93 @@
 import Foundation
 
+/// 取数派发层。**所有源侧取数都必须经过这里**，这样调度预算与健康记录只有一个落点。
 final class SourceService: @unchecked Sendable {
     let cms = CMSClient()
     let emby = EmbyService()
     let js = JSSpider.shared
 
+    /// 离线判定：离线时失败**不计数**，避免「用户断网 = 所有源被降权」。
+    private var isOnline: Bool { NetworkMonitor.shared.isOnline }
+
     func fetchClasses(site: Site, fresh: Bool = false) async throws -> [TypeClass] {
-        switch site.kind {
-        case .emby: return try await emby.fetchClasses(site: site)
-        case .jsSpider: return try await js.classes(site: site)
-        default: return await cms.fetchClasses(site: site, fresh: fresh)
+        try await scheduled(site, isProbe: false) {
+            switch site.kind {
+            case .emby: return try await self.emby.fetchClasses(site: site)
+            case .jsSpider: return try await self.js.classes(site: site)
+            default: return await self.cms.fetchClasses(site: site, fresh: fresh)
+            }
         }
     }
 
     func list(site: Site, typeID: String, page: Int, filters: [String: String] = [:],
               fresh: Bool = false) async throws -> VideoPage {
-        switch site.kind {
-        case .emby: return try await emby.list(site: site, typeID: typeID, page: page, filters: filters)
-        case .jsSpider: return try await js.list(site: site, typeID: typeID,
-                                                 page: page, filters: filters)
-        default: return try await cms.list(site: site, typeID: typeID, page: page, filters: filters, fresh: fresh)
+        try await scheduled(site, isProbe: false) {
+            switch site.kind {
+            case .emby:
+                return try await self.emby.list(site: site, typeID: typeID, page: page, filters: filters)
+            case .jsSpider:
+                return try await self.js.list(site: site, typeID: typeID, page: page, filters: filters)
+            default:
+                return try await self.cms.list(site: site, typeID: typeID, page: page,
+                                               filters: filters, fresh: fresh)
+            }
         }
     }
 
     func detail(site: Site, id: String, fresh: Bool = false) async throws -> Movie? {
-        switch site.kind {
-        case .emby: return try await emby.detail(site: site, id: id)
-        case .jsSpider: return try await js.detail(site: site, id: id)
-        default: return try await cms.detail(site: site, id: id, fresh: fresh)
+        try await scheduled(site, isProbe: false) {
+            switch site.kind {
+            case .emby: return try await self.emby.detail(site: site, id: id)
+            case .jsSpider: return try await self.js.detail(site: site, id: id)
+            default: return try await self.cms.detail(site: site, id: id, fresh: fresh)
+            }
         }
     }
 
     func search(site: Site, keyword: String, page: Int = 1) async throws -> VideoPage {
-        switch site.kind {
-        case .emby: return try await emby.search(site: site, keyword: keyword, page: page)
-        case .jsSpider: return try await js.search(site: site, keyword: keyword, page: page)
-        default: return try await cms.search(site: site, keyword: keyword, page: page)
+        try await scheduled(site, isProbe: false) {
+            switch site.kind {
+            case .emby: return try await self.emby.search(site: site, keyword: keyword, page: page)
+            case .jsSpider: return try await self.js.search(site: site, keyword: keyword, page: page)
+            default: return try await self.cms.search(site: site, keyword: keyword, page: page)
+            }
         }
     }
 
     func filters(site: Site, typeID: String) async -> [FilterGroup] {
-        switch site.kind {
-        case .emby: return await emby.fetchFilters(site: site, parentID: typeID)
-        case .jsSpider: return (try? await js.filters(site: site, typeID: typeID)) ?? []
-        default: return await cms.filters(site: site, typeID: typeID)
+        let result: [FilterGroup]? = try? await scheduled(site, isProbe: false) {
+            switch site.kind {
+            case .emby: return await self.emby.fetchFilters(site: site, parentID: typeID)
+            case .jsSpider: return (try? await self.js.filters(site: site, typeID: typeID)) ?? []
+            default: return await self.cms.filters(site: site, typeID: typeID)
+            }
+        }
+        return result ?? []
+    }
+
+    /// 走调度预算 + 记录健康。
+    ///
+    /// 健康记录的两条纪律：
+    ///   - 成功一次即清零（`recordSuccess`）
+    ///   - **直链 404 / 播放内容失败不算站点失败**（那属于播放层，由 PlaybackHost 用
+    ///     `isContentFailure: true` 单独上报）
+    private func scheduled<T: Sendable>(_ site: Site, isProbe: Bool,
+                                        _ work: @escaping @Sendable () async throws -> T) async throws -> T {
+        let started = Date()
+        do {
+            let value = try await SourceScheduler.run(site: site, isProbe: isProbe) { try await work() }
+            let latency = Int(Date().timeIntervalSince(started) * 1000)
+            SourceHealthStore.shared.recordSuccess(key: site.key, latencyMs: latency)
+            return value
+        } catch {
+            let failureClass = (error as? RRVideoError)?.failureClass ?? "net"
+            SourceHealthStore.shared.recordFailure(key: site.key,
+                                                   failureClass: failureClass,
+                                                   isOnline: isOnline)
+            throw error
         }
     }
 }
-
 /// type3 `parse:1` 的二次解析。优先使用返回的 `jx` 同名规则，否则取第一条 JSON 规则。
 final class ParseRuleResolver: @unchecked Sendable {
     private let network = NetworkClient.shared

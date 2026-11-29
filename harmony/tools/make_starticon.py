@@ -5,14 +5,14 @@
 替代原先的橙色圆角方块（方块在浅灰/深黑启动窗底色上显得笨重）。
 4x 超采样绘制后 LANCZOS 缩回 1024，保证边缘与圆角抗锯齿。
 
-用法: python tools/make_starticon.py
+用法: python harmony/tools/make_starticon.py
 输出: entry/src/main/resources/base/media/startIcon.png
 """
 from pathlib import Path
 
 from PIL import Image, ImageChops, ImageDraw
 
-ROOT = Path(__file__).resolve().parent.parent
+ROOT = Path(__file__).resolve().parent.parent.parent  # ★仓库根（脚本在 harmony/tools/）
 OUT = ROOT / "entry/src/main/resources/base/media/startIcon.png"
 
 S = 4096  # 4x of 1024

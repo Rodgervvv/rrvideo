@@ -38,7 +38,8 @@ import ssl
 for _k in ('http_proxy', 'https_proxy', 'HTTP_PROXY', 'HTTPS_PROXY', 'all_proxy', 'ALL_PROXY'):
     os.environ.pop(_k, None)
 
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+# ★仓库根：脚本在 harmony/tools/，往上三层
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 CACHE = '/tmp/ad_cache'
 POOL = '/tmp/m3u8_list.json'
 UA = 'Mozilla/5.0 (Linux, Android 12) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36'

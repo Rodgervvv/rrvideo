@@ -7,6 +7,40 @@ enum SiteKind: Int, Codable, Sendable {
     case emby = 4
 }
 
+/// TVBox 站点里「我们以前丢掉、但会影响播放/搜索/换源」的字段。
+/// ★整个结构体的属性**全部 Optional**：Swift 合成 `Decodable` 对非 Optional 属性走 `decode`，
+///   即使写了属性默认值，键缺失也会抛 `keyNotFound` —— 而 `AppFileStore.load()` 是整份快照解码，
+///   一个字段抛错就会把用户的收藏/历史/续播全部清空。
+struct SiteExtras: Codable, Hashable, Sendable {
+    /// TVBox `site.header`：Referer / Origin / 自定义请求头。
+    var header: [String: String]? = nil
+    /// 仅记录，不伪造搜索语义（本项目搜索一律走 searchable）。
+    var quickSearch: Bool? = nil
+    var filterable: Bool? = nil
+    /// FongMi 语义：该站是否允许被「换源」逻辑选中。0 = 不允许。
+    var changeable: Bool? = nil
+    /// 仅用于默认源/聚合排序，**不从列表隐藏**（用户要能看到配置里写了什么）。
+    var hide: Bool? = nil
+    /// 生态原始 type（2 / 4 / 未知值），用于能力判定与文案。
+    var rawType: Int? = nil
+    var jar: String? = nil
+    /// 协议分类：cmsJSON / cmsXML / cmsJSONLegacy / drpy2 / jsClass / emby / jarDex / cspJava / python。
+    /// ★能力判定一律按它而不是 rawType：`SiteKind` 把 type 4 映射 `.emby`，
+    ///   但 TVBox 配置里的 type4 多数只是普通 CMS 接口，直接当 Emby 会污染搜索与换源。
+    var protocolClass: String? = nil
+    /// 多仓来源。repoID = sha256(url).prefix(12)。
+    var repoID: String? = nil
+    var repoName: String? = nil
+    /// 用户手动屏蔽（随快照与备份走）。
+    var bannedByUser: Bool? = nil
+    /// 站点级播放器标记（playUrl / playurl / playerType / click / homePage 等），
+    /// 出现这些字段的站会以「外站播放器」方式失败，导入时应标 degraded 而不是静默算可用。
+    var playUrl: String? = nil
+    var playerType: Int? = nil
+    var click: String? = nil
+    var homePage: String? = nil
+}
+
 struct Site: Identifiable, Codable, Hashable, Sendable {
     var key: String = ""
     var name: String = ""
@@ -26,9 +60,37 @@ struct Site: Identifiable, Codable, Hashable, Sendable {
     var timeoutMs: Int = 0
     var ua: String = ""
 
+    /// ★只在尾部追加且必须 Optional —— 见 `SiteExtras` 注释。
+    var extras: SiteExtras? = nil
+
     var id: String { key }
     var kind: SiteKind { SiteKind(rawValue: type) ?? .cmsJSON }
     var isEmby: Bool { kind == .emby }
+
+    /// 唯一超时访问器。TVBox 配置里的 `timeout` 是**秒**，本项目内部一律毫秒。
+    /// - 0 → 按协议给缺省（CMS 20s / JS 25s / Emby 30s）
+    /// - 1..999 → 视为旧快照把「秒」原样存进了 timeoutMs
+    /// - ≥1000 → 毫秒
+    /// 最终夹到 5–60 秒：低于 5s 的源几乎必然超时，高于 60s 会拖死整轮搜索。
+    var effectiveTimeoutSec: Int {
+        let raw = timeoutMs
+        let seconds: Int
+        if raw <= 0 {
+            switch kind {
+            case .jsSpider: seconds = 25
+            case .emby: seconds = 30
+            default: seconds = 20
+            }
+        } else if raw < 1000 {
+            seconds = raw
+        } else {
+            seconds = raw / 1000
+        }
+        return max(5, min(60, seconds))
+    }
+
+    var effectiveTimeoutMs: Int { effectiveTimeoutSec * 1000 }
+
     var isPlayableSource: Bool {
         runnable && (kind == .cmsJSON || kind == .cmsXML || kind == .jsSpider || kind == .emby)
     }
@@ -97,6 +159,9 @@ struct Movie: Codable, Hashable, Identifiable, Sendable {
     var year: String = ""
     var updateMs: Double = 0
     var pubMs: Double = 0
+    /// 来源配置。★必须 Optional：老记录没有这个键，加上后仍要能解码。
+    /// 仅新记录写入；老记录读取时回退到「按 siteKey 全局查找」的旧路径。
+    var originConfigID: UUID? = nil
     var area: String = ""
     var typeName: String = ""
     var typeId: String = ""
@@ -165,6 +230,17 @@ struct ConfigEntry: Codable, Identifiable, Hashable, Sendable {
     var sites: [Site] = []
     var parseRules: [ParseRule]? = nil
     var createdAt: Date = Date()
+    /// 多仓入口里可选的仓库列表；单仓配置为 nil。用于事后「切换仓库」。
+    var repos: [ConfigRepo]? = nil
+    /// 当前实际使用的仓库地址（多仓时非空）；单仓为 nil。
+    var repoURL: String? = nil
+
+    /// 目录层（S2）：当前激活的仓 ID（repoID = sha256(url).prefix(12)）。
+    var activeRepoID: String? = nil
+    /// 目录层：额外被合并进当前源表的仓。nil = 只用 activeRepoID（旧行为）。
+    var enabledRepoIDs: [String]? = nil
+    /// 用户显式删除的源 key。刷新/切仓时不得复活，只有用户点「恢复此源」才解禁。
+    var deletedKeys: [String]? = nil
 
     var playableSites: [Site] { sites.filter(\.isPlayableSource) }
 }
@@ -225,6 +301,28 @@ struct AppSettings: Codable, Hashable, Sendable {
     var preferredAudioLanguage: String = ""
     var preferredSubtitleLanguage: String = ""
 
+    // MARK: 源层（S4/S6：体检、搜索集、聚合、自动换源）
+    /// 导入时抽样测速，把仓/代表源按速度排序后再决定默认仓。
+    var sourceProbeOnImport: Bool = true
+    /// 回前台 / 冷启动时复检陈旧源。
+    var sourceProbeOnForeground: Bool = true
+    /// 源体检结果多久算陈旧（小时）。
+    var probeFreshHours: Int = 12
+    /// 全局搜索最多同时打多少个源（首批）。
+    var searchSiteLimit: Int = 12
+    /// 聚合首页最多用多少个源。
+    var aggregateSiteLimit: Int = 10
+    /// 聚合是否跨仓取源（否则只取当前仓）。
+    var aggregateAcrossRepos: Bool = true
+    /// 多仓导入时最多合并几个仓进当前源表。
+    var mergeRepoLimit: Int = 3
+    /// 是否把被降权的源也纳入搜索（默认不纳入）。
+    var includeDemotedInSearch: Bool = false
+    /// 跨源自动兜底：播放失败时自动换到其它健康源。
+    var autoSourceFallback: Bool = true
+    /// 只在 Wi-Fi 下做抽样播放探测（蜂窝只做轻量延迟探测）。
+    var probeOnWiFiOnly: Bool = false
+
     /// 多评分渠道：Trakt 官方 API 的 client_id（选填）。
     /// 空 = 不请求、不显示 Trakt 分数。其余渠道（豆瓣/IMDb/烂番茄）都是直连公开数据，无需凭据。
     var traktClientId: String = ""
@@ -240,6 +338,10 @@ struct AppSettings: Codable, Hashable, Sendable {
         case showResumeToast, autoPlayOnDetail, hdPoster, aggregateEnabled
         case searchConcurrency, preferredAudioLanguage, preferredSubtitleLanguage, verboseLog
         case doubleTapSeek, traktClientId, swipeBackHaptic
+        // 源层（S4/S6）
+        case sourceProbeOnImport, sourceProbeOnForeground, probeFreshHours
+        case searchSiteLimit, aggregateSiteLimit, aggregateAcrossRepos, mergeRepoLimit
+        case includeDemotedInSearch, autoSourceFallback, probeOnWiFiOnly
     }
 
     init(from decoder: Decoder) throws {
@@ -263,10 +365,24 @@ struct AppSettings: Codable, Hashable, Sendable {
         verboseLog = (try? container.decodeIfPresent(Bool.self, forKey: .verboseLog)) ?? false
         traktClientId = (try? container.decodeIfPresent(String.self, forKey: .traktClientId)) ?? ""
         swipeBackHaptic = (try? container.decodeIfPresent(Bool.self, forKey: .swipeBackHaptic)) ?? true
+        // 源层（S4/S6）
+        sourceProbeOnImport = (try? container.decodeIfPresent(Bool.self, forKey: .sourceProbeOnImport)) ?? true
+        sourceProbeOnForeground = (try? container.decodeIfPresent(Bool.self, forKey: .sourceProbeOnForeground)) ?? true
+        probeFreshHours = (try? container.decodeIfPresent(Int.self, forKey: .probeFreshHours)) ?? 12
+        searchSiteLimit = (try? container.decodeIfPresent(Int.self, forKey: .searchSiteLimit)) ?? 12
+        aggregateSiteLimit = (try? container.decodeIfPresent(Int.self, forKey: .aggregateSiteLimit)) ?? 10
+        aggregateAcrossRepos = (try? container.decodeIfPresent(Bool.self, forKey: .aggregateAcrossRepos)) ?? true
+        mergeRepoLimit = (try? container.decodeIfPresent(Int.self, forKey: .mergeRepoLimit)) ?? 3
+        includeDemotedInSearch = (try? container.decodeIfPresent(Bool.self, forKey: .includeDemotedInSearch)) ?? false
+        autoSourceFallback = (try? container.decodeIfPresent(Bool.self, forKey: .autoSourceFallback)) ?? true
+        probeOnWiFiOnly = (try? container.decodeIfPresent(Bool.self, forKey: .probeOnWiFiOnly)) ?? false
     }
 }
 
 struct AppSnapshot: Codable, Sendable {
+    /// 快照 schema 版本。新写 = 2；旧文件缺这个键 = 1（Optional → decodeIfPresent，解码不受影响）。
+    /// 只在「需要按版本做迁移」时读取，读取方一律按 `schemaVersion ?? 1` 处理。
+    var schemaVersion: Int? = nil
     var configs: [ConfigEntry] = []
     var activeConfigID: UUID?
     var activeSiteKey: String?
@@ -304,7 +420,10 @@ struct ConfigRepo: Codable, Hashable, Identifiable, Sendable {
     var name: String
     var url: String
 
-    var id: String { url }
+    /// ★不能用 url 做 id：多仓里常有「两个名字同一个地址」（DC.txt 的
+    /// 🚀小盒子 / 菜妮丝线路 都是 tv.菜妮丝.top），重复 id 会让 ForEach 渲染错乱、
+    /// 点击落到别的行、切换后打勾也不更新。
+    var id: String { "\(name)|\(url)" }
 }
 
 enum RRVideoError: LocalizedError, Sendable {
@@ -315,6 +434,12 @@ enum RRVideoError: LocalizedError, Sendable {
     case parse(String)
     case noPlayableURL
     case playback(String)
+    /// 地址返回的是网页（下载页 / 导航页 / 被拦截页），不是配置。
+    /// ★单独成一个 case 是为了让导入摘要能给出「换一个配置地址」这种可行动的结论，
+    ///   而不是笼统的「数据解析失败」——实测目标源 27 仓里有 5 个是这种。
+    case htmlPage(String)
+    /// 传输层错误（超时 / DNS / TLS / 断网），保留 URLError.Code 便于归因与健康记录。
+    case transport(Int, String)
 
     var errorDescription: String? {
         switch self {
@@ -332,6 +457,27 @@ enum RRVideoError: LocalizedError, Sendable {
             return "没有解析到可播放的 m3u8 / mp4 地址"
         case .playback(let message):
             return "播放失败：\(message)"
+        case .htmlPage(let hint):
+            return hint.isEmpty
+                ? "这个地址返回的是网页（下载页 / 导航页），不是配置文件"
+                : "这个地址返回的是网页：\(hint)"
+        case .transport(let code, let message):
+            return message.isEmpty ? "网络连接失败（\(code)）" : "网络连接失败：\(message)"
+        }
+    }
+
+    /// 给健康记录用的粗分类。UI 文案走 `errorDescription`，这一层只用于统计与降权。
+    var failureClass: String {
+        switch self {
+        case .invalidURL: return "config"
+        case .http(let code, _): return (code == 401 || code == 403) ? "blocked" : "net"
+        case .emptyResponse: return "empty"
+        case .unsupported: return "unsupported"
+        case .parse: return "parse"
+        case .noPlayableURL: return "play"
+        case .playback: return "play"
+        case .htmlPage: return "html"
+        case .transport: return "net"
         }
     }
 }

@@ -4,8 +4,8 @@ import SwiftUI
 
 /// 结构：沉浸 Hero → 继续观看 → 媒体类型 → 最新影视。
 ///
-/// 顶部不再有任何悬浮控件：搜索与「我的」沉到底部浮动坞，片源胶囊也是坞里的第一项。
-/// 所以这里没有顶栏、没有滚动渐变的玻璃条，Hero 直接顶到状态栏下面。
+/// 顶部不再有任何悬浮控件：搜索与「我的」是系统 TabView 的两个页签，片源胶囊浮在 Hero 左上角。
+/// 所以这里没有顶栏、没有滚动渐变的玻璃条；Hero 顶部让出 28pt，再从上往下淡入。
 struct HomeView: View {
     @EnvironmentObject private var store: AppStore
     @EnvironmentObject private var router: AppRouter
@@ -16,12 +16,22 @@ struct HomeView: View {
     @State private var heroIndex = 0
     @State private var heroTimer: Timer?
     @State private var heroMeta: MetaBundle?
+    /// 当前 Hero 的多平台评分（豆瓣/IMDb/烂番茄/Trakt），与详情页同一套 `RatingsApi`。
+    @State private var heroRatings: RatingsInfo?
+    /// 本次会话的评分内存缓存：来回轮播不重复请求。
+    @State private var heroRatingsCache: [String: RatingsInfo] = [:]
+    /// 评分在途任务。**不随 heroIndex 取消**：评分查询要 9–14 秒，
+    /// 而轮播 5 秒就换一张；若跟着 heroKey 取消，永远查不完、也写不进缓存。
+    @State private var heroRatingsTasks: [String: Task<Void, Never>] = [:]
     @State private var resolvingHistoryID: String?
     @State private var showSourceSheet = false
-    /// Hero 升清后的高清封面（按影片 id 记住，划回来还在）
-    @State private var heroCoverURL = ""
-    @State private var heroCoverMovieID = ""
-    @State private var heroCoverTask: Task<Void, Never>?
+    /// Hero 升清后的高清封面：**按影片 id 逐张记**（对齐鸿蒙 `heroCover` map）。
+    /// 旧实现只有一组单变量，轮播换页会互相覆盖，「划走再划回来又变糊」。
+    @State private var heroCovers: [String: String] = [:]
+    /// 每张图自己的在途任务；取消后允许重新发起（旧实现取消后 id 卡住，本次会话不再重试）。
+    @State private var heroCoverTasks: [String: Task<Void, Never>] = [:]
+    /// 主动预取预算（当前页 + 前后各一张，每次进首页/换片单 3 张）。
+    @State private var heroUpgradeBudget = 3
 
     private var site: Site? { store.activeSite }
 
@@ -32,7 +42,7 @@ struct HomeView: View {
 
                 ScrollView(showsIndicators: false) {
                     VStack(spacing: 0) {
-                        heroSection(width: geo.size.width, topInset: geo.safeAreaInsets.top)
+                        heroSection(width: geo.size.width)
                         // ★顺序必须是「Hero → 过渡带 → 指示器 → 继续观看 → 媒体类型」：
                         //   过渡带是纯黑单调衰减到透明，它自己占一段固定高度，
                         //   放在继续观看**之后**会把那一整段黑色压到卡片下方，看起来像一条黑带。
@@ -54,36 +64,102 @@ struct HomeView: View {
                 }
                 .ignoresSafeArea(edges: .top)
             }
-            .onAppear(perform: startHeroTimer)
-            .onDisappear { heroTimer?.invalidate(); heroTimer = nil }
-            .onChange(of: model.heroMovies.count) { _, _ in heroIndex = 0 }
+            .onAppear {
+                startHeroTimer()
+                heroUpgradeBudget = 3
+                seedHeroCovers()
+                enqueueVisibleHeroCovers()
+            }
+            .onDisappear {
+                heroTimer?.invalidate()
+                heroTimer = nil
+                heroCoverTasks.values.forEach { $0.cancel() }
+                heroCoverTasks.removeAll()
+            }
+            // 片单换代（含评分缓存到齐后的重排）都回到第一张；只比 count 会漏掉
+            // 「数量没变、顺序变了」的情况，导致指示器/标题和当前海报对不上。
+            .onChange(of: model.heroMovies.map(\.id)) { _, _ in
+                heroIndex = 0
+                heroUpgradeBudget = 3
+                seedHeroCovers()
+                enqueueVisibleHeroCovers()
+            }
+            // 切到新一张（自动轮播或手动滑）：先补缓存，再把当前/邻位插队。
+            .onChange(of: heroIndex) { _, _ in
+                seedHeroCovers()
+                enqueueVisibleHeroCovers()
+            }
             .task(id: "\(site?.key ?? "none")|\(store.settings.aggregateEnabled)") {
                 guard let site else { return }
                 heroIndex = 0
                 await model.start(site: site, allSites: store.playableSites,
                                   aggregate: store.settings.aggregateEnabled)
+                // 首屏数据到位后立即吃一轮缓存 + 预取，别等低清上报。
+                seedHeroCovers()
+                enqueueVisibleHeroCovers()
             }
             .task(id: heroKey) {
                 guard let movie = model.heroMovies[safe: heroIndex] else {
                     heroMeta = nil
+                    heroRatings = nil
                     return
                 }
-                // ★轮播只用**只读缓存**，不在首页发起豆瓣匹配。
+                // ★豆瓣仍然只用**只读缓存**，不在首页发起豆瓣匹配。
                 //   轮播每 5 秒换一张，十几张全去查 → 匿名配额十几秒内被打满
                 //   （宿主机实测连打 6 次就返回 `[]`），详情页的豆瓣分就跟着一起消失。
                 //   鸿蒙版同样是这个分工：首页 `cachedOnly` / 详情页才真匹配。
-                //   没命中就先空着，等用户点进详情页时再补 —— 那时是一次性的、串行的。
-                if let cached = await MetaService.shared.cached(movie) {
-                    heroMeta = cached
+                let cachedMeta = await MetaService.shared.cached(movie)
+                guard !Task.isCancelled else { return }
+                heroMeta = cachedMeta
+
+                // 首屏评分行：豆瓣用上面的缓存，IMDb/烂番茄/Trakt 走 RatingsApi 的 7 天缓存。
+                // 已经有内存/磁盘结果时立即出；没有才发一次网络，每张片只查一次。
+                // 只有内存里有才立即显示；没有就启动一个**不随轮播取消**的后台任务。
+                if let cached = heroRatingsCache[movie.id] {
+                    heroRatings = cached
                 } else {
-                    heroMeta = nil
+                    heroRatings = nil
+                    startHeroRatingsFetch(movie: movie, meta: cachedMeta)
                 }
             }
         }
         .background(AppTheme.background)
+        // 首页片源入口交给系统导航栏（固定屏幕位置，转场时由系统刷新）。
+        .toolbar {
+            ToolbarItem(placement: .topBarLeading) {
+                sourceToolbarButton
+            }
+        }
         .sheet(isPresented: $showSourceSheet) {
             SourcePickerSheet()
         }
+    }
+
+    private var sourceToolbarButton: some View {
+        Button {
+            if store.playableSites.isEmpty {
+                router.push(.configs)
+            } else {
+                showSourceSheet = true
+            }
+        } label: {
+            HStack(spacing: 6) {
+                Circle()
+                    .fill(site == nil ? AppTheme.tertiary : AppTheme.green)
+                    .frame(width: 6, height: 6)
+                Text(sourceToolbarTitle)
+                    .font(.system(size: 13, weight: .medium))
+                    .lineLimit(1)
+            }
+            .foregroundStyle(AppTheme.glassText)
+        }
+        .accessibilityLabel("选择片源")
+    }
+
+    /// 顶栏片源按钮文案：单源显示当前源；聚合模式显示「全源聚合」。
+    private var sourceToolbarTitle: String {
+        let name = model.aggregate ? "全源聚合" : (site?.presentableName ?? "选择片源")
+        return name.count > 10 ? String(name.prefix(10)) + "…" : name
     }
 
     // MARK: Hero
@@ -99,7 +175,7 @@ struct HomeView: View {
         return douban.rating
     }
 
-    private func heroSection(width: CGFloat, topInset: CGFloat) -> some View {
+    private func heroSection(width: CGFloat) -> some View {
         // ★2026-11-26 二次调整（用户反馈「海报要整体往下挪，高度上尽量显示完整」）：
         //   1.32 倍/560 会把「媒体类型」顶到 76%（用户此前抱怨过），1.12 倍又让竖版海报
         //   上下各被裁掉一大截。取 1.22 倍、上限 530：430pt 宽的机器上是 525pt，
@@ -107,34 +183,51 @@ struct HomeView: View {
         //   同时「媒体类型」仍留在屏高约 63% 处，首屏能露出海报网格。
         //   不要再往上加到 1.3+：那就回到「首屏只有一张大图」的老问题。
         let height = min(530, max(360, width * 1.22))
+        // ★2026-11-26 用户反馈「海报位置还是偏上」：整块往下让 28pt，上方留出的空隙
+        //   就是页面背景（纯黑）；再给海报本身加一层顶部 alpha 遮罩，让图从黑里淡入，
+        //   而不是在状态栏下直接切出一条图片硬边。
+        let topShift: CGFloat = 28
         // ★统一夜间模式（2026-11-26）：顶部蒙层固定压黑，不再按 colorScheme 切白蒙层。
         let topTint: Color = .black
-        let topAlpha: Double = 0.50
+        let topAlpha: Double = 0.30
 
         return ZStack(alignment: .bottom) {
-            if model.heroMovies.isEmpty {
-                heroPlaceholder(height: height)
-            } else {
-                TabView(selection: $heroIndex) {
-                    ForEach(Array(model.heroMovies.enumerated()), id: \.element.id) { index, movie in
-                        heroPage(movie: movie, width: width, height: height)
-                            .tag(index)
+            Group {
+                if model.heroMovies.isEmpty {
+                    heroPlaceholder(height: height)
+                } else {
+                    TabView(selection: $heroIndex) {
+                        ForEach(Array(model.heroMovies.enumerated()), id: \.element.id) { index, movie in
+                            heroPage(movie: movie, width: width, height: height)
+                                .tag(index)
+                        }
                     }
+                    .tabViewStyle(.page(indexDisplayMode: .never))
+                    .frame(width: width, height: height)
                 }
-                .tabViewStyle(.page(indexDisplayMode: .never))
-                .frame(width: width, height: height)
             }
+            // 顶部过渡遮罩：图片承担的是「从纯黑淡入」这一段，遮的是图而不是页面，
+            // 所以滚动时它跟图一起走，不会在页面上留一条固定的黑带。
+            .mask(
+                LinearGradient(stops: [
+                    .init(color: .clear, location: 0),
+                    .init(color: .black.opacity(0.22), location: 0.06),
+                    .init(color: .black.opacity(0.62), location: 0.16),
+                    .init(color: .black, location: 0.30)
+                ], startPoint: .top, endPoint: .bottom)
+            )
+            .padding(.top, topShift)
 
             // 海报 → 页面背景的过渡，分两段：
             //   ① 这一段只把海报底部压到**纯黑**（给信息层白字垫底，也把源站水印压掉）；
-            //   ② 出图之后的 `heroFadeBand` 再从纯黑化进页面背景（背景也是纯黑），共 56pt。
+            //   ② 出图之后的 `heroFadeBand` 再从纯黑化进页面背景（背景也是纯黑），现在收到 28pt。
             // 为什么不在一段渐变里收成背景色：那样过渡只能挤在最后几个百分点里，
             //   看起来就是一道硬边（2026-11-25 用户反馈「渐变特别矮、很丑」）。
             LinearGradient(stops: [
                 .init(color: topTint.opacity(topAlpha), location: 0),
-                .init(color: topTint.opacity(topAlpha * 0.42), location: 0.10),
-                .init(color: .clear, location: 0.26),
-                // ★2026-11-26：压黑起点从 0.44 提前到 0.38（配合图外过渡带收短到 56pt）。
+                .init(color: topTint.opacity(topAlpha * 0.30), location: 0.10),
+                .init(color: .clear, location: 0.24),
+                // ★2026-11-26：压黑起点从 0.44 提前到 0.38（配合图外过渡带收短到 28pt）。
                 //   图内的渐变不占额外高度，把它拉长是"免费"的加长渐变；
                 //   图外那段是纯占位，越长越像一段空档（用户反馈"上移后中间空了一大块"）。
                 .init(color: .clear, location: 0.38),
@@ -164,32 +257,15 @@ struct HomeView: View {
             if let movie = heroMovie {
                 heroInfo(movie, height: height)
             }
-
-            // 片源胶囊回到 Hero 左上角（参考图的位置），跟着 Hero 一起滚走。
-            VStack {
-                HStack {
-                    SourcePill(site: site) {
-                        if store.playableSites.isEmpty {
-                            router.push(.configs)
-                        } else {
-                            showSourceSheet = true
-                        }
-                    }
-                    Spacer(minLength: 0)
-                }
-                Spacer(minLength: 0)
-            }
-            .padding(.horizontal, 14)
-            .padding(.top, topInset + 6)
         }
-        .frame(width: width, height: height)
+        .frame(width: width, height: height + topShift)
         .clipped()
     }
 
     /// 信息层居中：片名 → 评分 / 年份 / 类型 → 三行简介 → 豆瓣徽标 → 指示器。
     /// 与参考图一致，不放「立即播放 / 详情」按钮，整张图点进详情。
     private func heroInfo(_ movie: Movie, height: CGFloat) -> some View {
-        VStack(spacing: 9) {
+        VStack(spacing: 7) {
             Text(movie.name)
                 .font(.system(size: AppTheme.fsHero, weight: .heavy))
                 .foregroundStyle(.white)
@@ -227,14 +303,17 @@ struct HomeView: View {
                     .padding(.horizontal, 4)
             }
 
-            if heroRating > 0 {
+            if let ratings = heroRatings, ratings.hasAny() {
+                heroRatingsRow(ratings).padding(.top, 2)
+            } else if heroRating > 0 {
+                // 评分还在路上时先用豆瓣缓存兜底，避免这一块突然空一截。
                 doubanBadge(heroRating).padding(.top, 2)
             }
             // ★指示器不在这里（2026-11-26 移出）：它现在由 `heroDotsRow` 画在过渡带收尾处。
             //   留在图内的话，图底 22pt 留白 + 图外 88pt 渐变带 = 112pt 空档，浅色背景上很明显。
         }
         .padding(.horizontal, 30)
-        .padding(.bottom, 22)
+        .padding(.bottom, 8)
         .frame(maxWidth: .infinity)
         .frame(height: height, alignment: .bottom)
         // ★这一层必须**不参与命中测试**（2026-11-26 用户反馈「整个海报墙无法滑动」）。
@@ -242,6 +321,30 @@ struct HomeView: View {
         //   都变成可点击区域，压在 TabView 上面 → 横滑手势被这层截走，轮播再也划不动。
         //   点击进详情由 `heroPage` 自己的 onTapGesture 负责，这里不需要再挂一次。
         .allowsHitTesting(false)
+    }
+
+    /// Hero 的多平台评分行：豆瓣用文字徽标，IMDb / 烂番茄 / Trakt 用图标小药丸。
+    /// 与详情页 `titleBlock` 同一套组件；全空时调用方不渲染，不占位。
+    private func heroRatingsRow(_ ratings: RatingsInfo) -> some View {
+        HStack(spacing: 5) {
+            if !ratings.douban.isEmpty {
+                RatingBadge(label: "豆瓣", value: ratings.douban, tint: AppTheme.green)
+            }
+            if !ratings.imdb.isEmpty {
+                RatingChip(brand: .imdb, value: ratings.imdb)
+            }
+            if !ratings.rtCritics.isEmpty {
+                RatingChip(brand: .rtCritics, value: ratings.rtCritics)
+            }
+            if !ratings.rtAudience.isEmpty {
+                RatingChip(brand: .rtAudience, value: ratings.rtAudience)
+            }
+            if !ratings.trakt.isEmpty {
+                RatingChip(brand: .trakt, value: ratings.trakt)
+            }
+        }
+        .lineLimit(1)
+        .minimumScaleFactor(0.85)
     }
 
     private func doubanBadge(_ rating: Double) -> some View {
@@ -266,21 +369,18 @@ struct HomeView: View {
     }
 
     private func heroPage(movie: Movie, width: CGFloat, height: CGFloat) -> some View {
-        let useHD = heroCoverMovieID == movie.id && !heroCoverURL.isEmpty
+        let cover = heroCovers[movie.id] ?? ""
+        let useHD = !cover.isEmpty
         return ZStack {
-            PosterImage(urlString: useHD ? heroCoverURL : movie.pic,
+            PosterImage(urlString: useHD ? cover : movie.pic, movie: movie,
                         cornerRadius: 0,
                         hd: true,
                         heroMode: true,
                         reportLowRes: true,
                         onLowRes: { _ in promoteHero(movie) })
                 .frame(width: width, height: height)
-            // 只压顶部（给左上角胶囊和状态栏垫底）。底部交给外层那条长渐变，
-            // 这里再压一次会和它叠成一道黑带。
-            LinearGradient(stops: [
-                .init(color: .black.opacity(0.24), location: 0),
-                .init(color: .clear, location: 0.34)
-            ], startPoint: .top, endPoint: .bottom)
+            // ★顶部压黑已上移到 `heroSection` 的 mask + 公共渐变：
+            //   在这里再压一次会和它叠成一条深色带（多页轮播各画一遍还会不均匀）。
         }
         .frame(width: width, height: height)
         .clipped()
@@ -303,30 +403,71 @@ struct HomeView: View {
         return parts.joined(separator: "，")
     }
 
-    /// 首屏大图发现源图偏小 → 走封面链补高清，**先落盘再换 URL**（换上去是瞬时的）。
-    /// 一个影片只跑一轮；全链失败就把标记清掉，下次进首页还能再试。
-    private func promoteHero(_ movie: Movie) {
-        guard heroCoverMovieID != movie.id else { return }
-        heroCoverMovieID = movie.id
-        heroCoverTask?.cancel()
-        heroCoverTask = Task {
+    /// 启动当前 Hero 的评分查询。任务按影片 id 去重、不随 heroIndex 取消：
+    /// `RatingsApi` 要访问 IMDb/烂番茄/Trakt，单次 9–14 秒，而 Hero 5 秒换一张；
+    /// 旧写法直接挂在 `.task(id: heroKey)` 上，轮播一换就取消，永远刷不出非豆瓣评分。
+    private func startHeroRatingsFetch(movie: Movie, meta: MetaBundle?) {
+        guard heroRatingsCache[movie.id] == nil, heroRatingsTasks[movie.id] == nil else { return }
+        heroRatingsTasks[movie.id] = Task {
+            let info = await RatingsApi.lookup(movie, douban: meta?.douban,
+                                               traktClientId: store.settings.traktClientId)
+            guard !Task.isCancelled else { return }
+            heroRatingsCache[movie.id] = info
+            heroRatingsTasks[movie.id] = nil
+            if heroMovie?.id == movie.id {
+                heroRatings = info
+            }
+        }
+    }
+
+    /// 把 `cover_v1|` 里已解析过的高清 URL **同步**灌进 map（零网络）。
+    /// 这是「打开 App 就是高清」的关键：上次会话解析成功并落盘后，本次首帧直接命中本地文件。
+    private func seedHeroCovers() {
+        guard !model.heroMovies.isEmpty else { return }
+        var next = heroCovers
+        for movie in model.heroMovies where next[movie.id] == nil {
             if let hit = CoverApi.cached(siteKey: movie.siteKey, vodId: movie.vodId) {
-                if !Task.isCancelled { heroCoverURL = hit.url }
+                next[movie.id] = hit.url
+            }
+        }
+        if next != heroCovers { heroCovers = next }
+    }
+
+    /// 主动预取：当前页 + 前后各一张（与鸿蒙 `enqueueVisibleCovers` 对齐）。
+    /// 只消耗预算，不等 `PosterImage` 报低清 —— 低清上报仍会单独触发一次。
+    private func enqueueVisibleHeroCovers() {
+        guard !model.heroMovies.isEmpty else { return }
+        for index in [heroIndex, heroIndex + 1, heroIndex - 1] {
+            guard index >= 0, index < model.heroMovies.count else { continue }
+            let movie = model.heroMovies[index]
+            guard heroCovers[movie.id] == nil, heroCoverTasks[movie.id] == nil else { continue }
+            guard heroUpgradeBudget > 0 else { break }
+            heroUpgradeBudget -= 1
+            promoteHero(movie)
+        }
+    }
+
+    /// 首屏大图发现源图偏小 → 走封面链补高清，**先落盘再换 URL**（换上去是瞬时的）。
+    /// 按影片逐张跑、逐张记；取消/失败只清任务位，允许下次重新发起。
+    private func promoteHero(_ movie: Movie) {
+        guard heroCovers[movie.id] == nil, heroCoverTasks[movie.id] == nil else { return }
+        heroCoverTasks[movie.id] = Task {
+            defer { heroCoverTasks[movie.id] = nil }
+
+            if let hit = CoverApi.cached(siteKey: movie.siteKey, vodId: movie.vodId) {
+                if !Task.isCancelled { heroCovers[movie.id] = hit.url }
                 return
             }
             var tried = Set<String>()
             for _ in 0..<5 {
                 guard !Task.isCancelled else { return }
-                guard let candidate = await CoverApi.next(movie, tried: &tried) else { break }
-                let resolved = await CoverApi.materialize(movie, candidate)
+                guard let candidate = await CoverApi.next(movie, tried: &tried) else { return }
+                let resolved = await CoverApi.materialize(movie, candidate, requirePortrait: true, minWidth: 700)
+                guard !Task.isCancelled else { return }
                 if !resolved.isEmpty {
-                    if !Task.isCancelled { heroCoverURL = resolved }
+                    heroCovers[movie.id] = resolved
                     return
                 }
-            }
-            if !Task.isCancelled {
-                heroCoverMovieID = ""
-                heroCoverURL = ""
             }
         }
     }
@@ -373,7 +514,7 @@ struct HomeView: View {
             if model.heroMovies.count > 1 {
                 heroDots
                     // 压进过渡带尾部 6pt，视觉上像"渐变收在指示器上"，不留一条发白的窄缝。
-                    .padding(.top, -6)
+                    .padding(.top, -4)
                     // 到下一个区块统一留 8pt：`continueWatching` 自己还有 4pt 上边距，
                     // `mediaTypeSection` 是 4pt —— 两种情况都是 12pt，不会一边挤一边松。
                     .padding(.bottom, 8)
@@ -458,7 +599,7 @@ struct HomeView: View {
                     router.push(.detail(item.movie))
                 } label: {
                     ZStack(alignment: .bottom) {
-                        PosterImage(urlString: item.movie.pic, cornerRadius: 12, hd: true)
+                        PosterImage(urlString: item.movie.pic, movie: item.movie, cornerRadius: 12, hd: true)
                             .frame(width: width, height: height)
                         LinearGradient(colors: [.black.opacity(0.30), .clear, .black.opacity(0.55)],
                                        startPoint: .top, endPoint: .bottom)
@@ -598,11 +739,11 @@ struct HomeView: View {
             .init(color: .black.opacity(0), location: 1)
         ], startPoint: .top, endPoint: .bottom)
         // 过渡带是**纯占位**：里面没有内容，太长就等于在首屏挖一个黑洞。
-        // ★2026-11-26 从 88 收到 56（用户反馈「海报区域上移后，指示条与媒体类型之间一大段间隙」）：
+        // ★2026-11-26 从 88 收到 32（用户反馈「海报区域上移后，指示条与媒体类型之间一大段间隙」）：
         //   这 88pt 里画面已经全黑，只剩从黑雾化到背景 —— 在浅色主题下就是一块明显的空档。
-        //   收短的同时把 Hero 内部压黑的起点从 44% 提到 38%，渐变总长反而更长了（图内那段不占高度）。
-        //   再往下调要重新验接缝：曲线是单调递减的，任何长度都连续，但太短会显成一道快速褪色的边。
-        .frame(height: 56)
+        //   2026-11-26 六改：信息层下面要放一行多平台评分，过渡带再收到 32pt，避免评分与圆点之间空一大块。
+        //   曲线仍是单调递减；再短要重新验接缝。
+        .frame(height: 28)
         .padding(.top, -1)
         .allowsHitTesting(false)
     }
@@ -680,7 +821,7 @@ struct HomeView: View {
                                                 title: entry.name)))
         } label: {
             VStack(spacing: 8) {
-                MediaTypeCover(kind: entry.kind, posterURL: entry.poster(in: model.movies))
+                MediaTypeCover(kind: entry.kind)
                 Text(entry.name)
                     .font(.system(size: AppTheme.fsLabel))
                     .foregroundStyle(AppTheme.secondary)

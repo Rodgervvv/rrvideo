@@ -94,6 +94,13 @@ struct MediaTypeEntry: Identifiable {
 
     var id: String { typeId }
 
+    /// 与首页推荐流语义重复的源侧分类名（移植自鸿蒙 `NewHomeView.RECOMMEND_ALIASES`）。
+    /// 源站常把「推荐/精选/首页」也做成一级分类，点进去和首页 Feed 是同一批内容，
+    /// 留着只会让圆钮行出现两个意思一样的入口。
+    private static let recommendAliases: Set<String> = [
+        "推荐", "精选", "首页", "精选推荐", "热门推荐", "最新推荐"
+    ]
+
     /// 直接从源分类表生成：先恢复两级结构，再取一级分类。
     ///
     /// 分类表为空（启动瞬间 / 接口失败）时返回空数组 —— 首页这一块整体不渲染，
@@ -101,7 +108,10 @@ struct MediaTypeEntry: Identifiable {
     static func build(from classes: [TypeClass]) -> [MediaTypeEntry] {
         let normalized = ClassTree.normalized(classes)
         // Emby 的「最近添加」是首页 Feed 本身（typeId=latest），不是媒体类型
-        return ClassTree.topLevel(normalized).filter { $0.typeId != "latest" }.map { item in
+        return ClassTree.topLevel(normalized).filter { item in
+            item.typeId != "latest"
+                && !recommendAliases.contains(item.typeName.trimmingCharacters(in: .whitespaces))
+        }.map { item in
             MediaTypeEntry(typeId: item.typeId,
                            name: item.typeName,
                            children: ClassTree.children(of: item.typeId, in: normalized),
@@ -109,47 +119,27 @@ struct MediaTypeEntry: Identifiable {
         }
     }
 
-    /// 圆钮封面：取当前 Feed 里属于该分类（含子分类）的第一张海报。
-    func poster(in movies: [Movie]) -> String? {
-        var ids = Set(children.map(\.typeId))
-        ids.insert(typeId)
-        return movies.first { movie in
-            guard !movie.pic.isEmpty else { return false }
-            if !movie.typeId.isEmpty, ids.contains(movie.typeId) { return true }
-            // 少数源列表不带 typeId，只能用类名兜
-            return !movie.typeName.isEmpty && movie.typeName == name
-        }?.pic
-    }
 }
 
 // MARK: - 圆形封面
 
-/// 媒体类型圆钮的封面：类型色渐变打底，叠一张该类型的真实海报（模糊 + 染色），再压图标。
-/// 海报缺失时只剩渐变 + 图标，观感与有海报时同一套语言，不会一半像图一半像按钮。
+/// 媒体类型圆钮：类型色渐变打底 + 图标。
+/// ★2026-11-26 用户定稿：不再叠该类型的真实海报，只要图标和带颜色的底色。
 struct MediaTypeCover: View {
     var kind: MediaKind
-    var posterURL: String?
     var isActive: Bool = false
 
     var body: some View {
         ZStack {
-            LinearGradient(colors: kind.colors, startPoint: .topLeading, endPoint: .bottomTrailing)
-
-            if let posterURL, !posterURL.isEmpty {
-                // 只留极轻的模糊把源站压缩噪声抹平，主体清晰可见。
-                PosterImage(urlString: posterURL, cornerRadius: 0)
-                    .blur(radius: 0.6)
-                    .opacity(0.96)
-                LinearGradient(colors: [kind.colors[0].opacity(0.22), kind.colors[1].opacity(0.10)],
-                               startPoint: .topLeading, endPoint: .bottomTrailing)
+            if #available(iOS 26.0, *) {
+                Color.clear
+            } else {
+                LinearGradient(colors: kind.colors, startPoint: .topLeading, endPoint: .bottomTrailing)
             }
 
             RadialGradient(colors: [.white.opacity(0.22), .clear],
                            center: UnitPoint(x: 0.28, y: 0.14),
                            startRadius: 0, endRadius: 48)
-
-            LinearGradient(colors: [.clear, .black.opacity(0.34)],
-                           startPoint: .center, endPoint: .bottom)
 
             Image(systemName: kind.symbol)
                 .font(.system(size: 26, weight: .semibold))
@@ -157,6 +147,7 @@ struct MediaTypeCover: View {
                 .shadow(color: .black.opacity(0.42), radius: 6, y: 1)
         }
         .frame(width: 74, height: 74)
+        .modifier(MediaTypeGlass(kind: kind))
         .clipShape(Circle())
         .overlay {
             Circle().strokeBorder(isActive ? AppTheme.accent : Color.white.opacity(0.18),
@@ -170,5 +161,20 @@ struct MediaTypeCover: View {
             }
         }
         .animation(.easeOut(duration: 0.18), value: isActive)
+    }
+}
+
+/// 媒体类型圆钮也走系统 Liquid Glass（iOS 26+），用类型色做 tint 保留分类识别；
+/// 低版本仍用原来的双色渐变（在 MediaTypeCover 内）。
+private struct MediaTypeGlass: ViewModifier {
+    var kind: MediaKind
+
+    func body(content: Content) -> some View {
+        if #available(iOS 26.0, *) {
+            content.glassEffect(.regular.tint(kind.colors[0].opacity(0.55)).interactive(),
+                                in: Circle())
+        } else {
+            content
+        }
     }
 }

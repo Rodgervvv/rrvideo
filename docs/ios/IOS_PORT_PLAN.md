@@ -1,7 +1,7 @@
 # RR影视 iOS 原生移植 · 盘点与实施方案
 
 > 状态：**Phase 0–5、广告过滤（代理 + 兜底）、QuickJS 运行时、备份、扫码已落地并通过 iPhoneOS 编译；剩 type3 协议层、XBPQ、真机验收**
-> **接手工程请直接读 [`../ios/HANDOFF.md`](../ios/HANDOFF.md)** —— 本文是「为什么这么设计」的方案书，那份是「怎么接手」的作业手册。
+> **接手工程请直接读 [`../../ios/HANDOFF.md`](../../ios/HANDOFF.md)** —— 本文是「为什么这么设计」的方案书，那份是「怎么接手」的作业手册。
 > 代码基线：`/Users/Rodger/Desktop/Project/RRVideo` 当前工作区（以代码实况为准，不以 README 为准）
 > 目标设备：iPhone 15 Pro Max（430 × 932 pt，3×，Dynamic Island），同时支持横屏；最低 iOS 17.0
 > 原 HarmonyOS 工程保持不动，iOS 工程独立放在 `ios/`
@@ -30,7 +30,7 @@
 | 第二层：运行时兜底 seek | `Playback/AdSkipEngine.swift`（提前量 500ms、落点 +200ms、收益不足 1s 不回跳、单集 30 次上限、1.5s 冷却、可撤销） | 只是漏跳，不影响播放 |
 
 > 原工程把第一层停用过（鸿蒙 AVPlayer 不接受 `http://127.0.0.1` 媒体源）；iOS 的 AVPlayer 无此限制，
-> 但仍保留第二层作为安全网。规则回归：`bash ios/scripts/adfilter-probe/run.sh`。
+> 但仍保留第二层作为安全网。规则回归：`bash ios/scripts/adfilter-probe/run.sh`（若在仓库根执行）。
 
 ## 决策记录（2026-11-23）
 
@@ -180,7 +180,7 @@
 
 - 不采用 JavaScriptCore 重写，避免宿主 API/doc/atob/GBK/同步 `req()` 语义偏差。
 - 方案：把原 `thirdparty/quickjs` C 源码编成 iOS arm64 静态库，保留原 `js_engine.cpp` 的“独立 JS 线程 + 阻塞式 HTTP + 模块缓存”架构，用 Objective-C++ 替换 napi 胶水。
-- 先在 macOS 复用原 `tools/jshost_test` 的 6 个用例做黄金测试，再上 iOS；可完整保留 CDN ESM、drpy2、`__jsEvalReturn` 三类驱动。
+- 先在 macOS 复用原鸿蒙测试台 `harmony/tools/jshost_test.cpp` 的 6 个用例做黄金测试，再上 iOS；可完整保留 CDN ESM、drpy2、`__jsEvalReturn` 三类驱动。
 - 这是高工作量模块，但**不需要牺牲功能**；只需确认是否纳入首版最终验收。
 
 ### 3.7 画中画与后台

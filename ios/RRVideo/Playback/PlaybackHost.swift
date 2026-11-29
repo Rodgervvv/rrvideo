@@ -4,7 +4,7 @@ import AVKit
 import Combine
 import MediaPlayer
 
-/// 全局播放会话：唯一 AVPlayer，实例在全屏播放器与迷你条之间共享。
+/// 全局播放会话：唯一 AVPlayer，实例在全屏播放器与系统画中画之间共享。
 /// 后续 VLC 兜底会以同一套状态接口接入（PlaybackEngine）。
 @MainActor
 final class PlaybackHost: ObservableObject {
@@ -205,6 +205,8 @@ final class PlaybackHost: ObservableObject {
     func select(groupIndex: Int, episodeIndex: Int) {
         guard var req = request, req.groups.indices.contains(groupIndex),
               req.groups[groupIndex].episodes.indices.contains(episodeIndex) else { return }
+        // Picker 菜单打开/刷新时可能重复写同一个 selection；不拦会反复重载整集并导致菜单闪烁。
+        guard groupIndex != req.groupIndex || episodeIndex != req.episodeIndex else { return }
         req.groupIndex = groupIndex
         req.episodeIndex = episodeIndex
         request = req
@@ -542,9 +544,14 @@ final class PlaybackHost: ObservableObject {
                     self.buffered = range.start.seconds + range.duration.seconds
                 }
                 self.isPlaying = self.player.timeControlStatus == .playing
-                // 广告兜底 seek：命中区间就前跳（内部有 1.5s 冷却与次数上限，不会打风暴）
-                if !self.proxyActive, self.isPlaying, let target = self.adSkip.maybeSkip(current: self.position) {
+                // 广告兜底 seek：命中区间就前跳（内部有 1.5s 冷却与次数上限，不会打风暴）。
+                // 运行时读开关：用户播到一半关掉「自动跳过广告」要立刻撤防。
+                let skipAd = self.store?.settings.skipAd ?? true
+                if skipAd, !self.proxyActive, self.isPlaying,
+                   let target = self.adSkip.maybeSkip(current: self.position) {
                     self.seek(to: target, precise: true)
+                } else if !skipAd, self.adSkip.intervalCount > 0 {
+                    self.adSkip.reset()
                 }
                 if Date().timeIntervalSince(self.lastSavedAt) > 12 {
                     self.saveProgress()
@@ -560,8 +567,12 @@ final class PlaybackHost: ObservableObject {
                 self.position = pos
                 self.noteProgress(pos)
                 if dur > 0 { self.duration = dur }
-                if !self.proxyActive, self.isPlaying, let target = self.adSkip.maybeSkip(current: pos) {
+                let skipAd = self.store?.settings.skipAd ?? true
+                if skipAd, !self.proxyActive, self.isPlaying,
+                   let target = self.adSkip.maybeSkip(current: pos) {
                     self.vlc.seek(to: target)
+                } else if !skipAd, self.adSkip.intervalCount > 0 {
+                    self.adSkip.reset()
                 }
                 if Date().timeIntervalSince(self.lastSavedAt) > 12 {
                     self.saveProgress()

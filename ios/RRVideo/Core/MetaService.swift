@@ -54,7 +54,9 @@ actor MetaService {
 
     private var cache: [String: (bundle: MetaBundle, at: Date)] = [:]
     private var limitedUntil = Date.distantPast
-    private let minimumGap: TimeInterval = 0.38
+    /// 豆瓣匿名接口对请求节奏敏感；0.38s 连续十几部就会触发软限流。
+    /// 放宽到 1.2s：详情页串行补元数据可接受，首页不会在这里联网。
+    private let minimumGap: TimeInterval = 1.2
 
     // MARK: - 串行闸门
     //
@@ -193,8 +195,8 @@ actor MetaService {
             //   探测一个必定存在的长青剧，它也空 → 判定限流，进入静默期，本次结果不可信。
             let alive = await canaryAlive()
             if !alive {
-                limitedUntil = Date().addingTimeInterval(3 * 60)
-                RLog.meta.info("douban canary empty \(movie.name, privacy: .public) -> soft throttle, silence 3min")
+                limitedUntil = Date().addingTimeInterval(5 * 60)
+                RLog.meta.info("douban canary empty \(movie.name, privacy: .public) -> soft throttle, silence 5min")
                 return .unavailable
             }
             return .miss
@@ -355,7 +357,7 @@ actor MetaService {
             let (data, response) = try await session.data(for: request)
             guard let http = response as? HTTPURLResponse else { return nil }
             if http.statusCode == 403 || http.statusCode == 418 {
-                limitedUntil = Date().addingTimeInterval(3 * 60)
+                limitedUntil = Date().addingTimeInterval(5 * 60)
                 return nil
             }
             guard (200..<300).contains(http.statusCode) else { return nil }
@@ -371,7 +373,8 @@ actor MetaService {
         return value.addingPercentEncoding(withAllowedCharacters: allowed)
     }
 
-    private func searchNames(_ name: String) -> [String] {        var values: [String] = []
+    private func searchNames(_ name: String) -> [String] {
+        var values: [String] = []
         func push(_ value: String) {
             let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
             guard trimmed.count >= 2, !values.contains(trimmed) else { return }
@@ -384,7 +387,9 @@ actor MetaService {
         let series = name.replacingOccurrences(of: #"\s*第[一二三四五六七八九十百0-9]+季.*$"#, with: "", options: .regularExpression)
             .trimmingCharacters(in: .whitespaces)
         push(series)
-        return Array(values.prefix(3))
+        // `S02 / Season 2 / 第二部` 等写法也要剥掉；季名检索漏主条目时用基名兜底。
+        push(TitleKey.displayBase(name))
+        return Array(values.prefix(4))
     }
 
     private func containsChinese(_ text: String) -> Bool {

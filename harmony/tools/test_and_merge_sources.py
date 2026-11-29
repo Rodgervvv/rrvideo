@@ -12,7 +12,7 @@
    3 次重试（429/超时/瞬时错误）；
 6. 产物 rawfile/merged.json（仅保留可用源）+ repo.json 重写为两类（合并源 + R18 原样）。
 
-用法: python tools/test_and_merge_sources.py
+用法: python harmony/tools/test_and_merge_sources.py
 """
 import json
 import io
@@ -24,7 +24,7 @@ import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent.parent
+ROOT = Path(__file__).resolve().parent.parent.parent  # ★仓库根（脚本在 harmony/tools/）
 OUT_MERGED = ROOT / "entry/src/main/resources/rawfile/merged.json"
 OUT_REPO = ROOT / "entry/src/main/resources/rawfile/repo.json"
 TMP = ROOT.parent / ".zcode_tmp/repos"

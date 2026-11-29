@@ -31,7 +31,8 @@ struct ConfigListView: View {
         }
         .navigationTitle("片源与配置")
         .navigationBarTitleDisplayMode(.inline)
-        .toolbarBackground(AppTheme.background, for: .navigationBar)
+        .toolbarBackground(.hidden, for: .navigationBar)
+        .immersiveScrollEdge()
         .sheet(isPresented: $showTVBox) { TVBoxConfigSheet(initialURL: scannedURL) }
         .sheet(isPresented: $showCMS) { CMSConfigSheet() }
         .sheet(isPresented: $showEmby) { EmbyConfigSheet() }
@@ -87,8 +88,7 @@ struct ConfigListView: View {
         }
     }
 
-    private func configRow(_ config: ConfigEntry) -> some View {
-        let active = config.id == store.activeConfigID
+    private func configRow(_ config: ConfigEntry) -> some View {        let active = config.id == store.activeConfigID
         return HStack(spacing: 8) {
             // 点主体 = 切换到这个配置；点右侧箭头 = 进片源清单（改名/删源/恢复内置源）。
             // 两件事都要常用，所以拆成并排两个按钮，而不是让其中一个藏进长按菜单。
@@ -242,6 +242,28 @@ private struct ConfigFormShell<Content: View>: View {
     }
 }
 
+private struct FormErrorBanner: View {
+    var text: String
+    var body: some View {
+        HStack(alignment: .top, spacing: 8) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .font(.system(size: 13))
+                .foregroundStyle(AppTheme.yellow)
+            Text(text)
+                .font(.system(size: AppTheme.fsCaption))
+                .foregroundStyle(AppTheme.text.opacity(0.92))
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 10, style: .continuous)
+            .fill(AppTheme.yellow.opacity(0.12)))
+        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous)
+            .strokeBorder(AppTheme.yellow.opacity(0.28), lineWidth: 0.5))
+    }
+}
+
 private struct FormField: View {
     var label: String
     var placeholder: String
@@ -306,7 +328,7 @@ private struct TVBoxConfigSheet: View {
     @State private var name = ""
     @State private var url = ""
     @State private var loading = false
-    @State private var repos: [ConfigRepo] = []
+    @State private var errorText = ""
 
     init(initialURL: String = "") {
         // 扫码进来的地址直接预填，省掉"扫完还要再粘一次"这一跳
@@ -315,58 +337,16 @@ private struct TVBoxConfigSheet: View {
 
     var body: some View {
         ConfigFormShell(title: "TVBox 订阅") {
-            if repos.isEmpty {
-                FormField(label: "配置地址", placeholder: "https://example.com/config.json", text: $url)
-                FormField(label: "备注名称（可选）", placeholder: "例如：主力源", text: $name)
-                SubmitButton(title: "导入配置", loading: loading,
-                             enabled: !url.trimmingCharacters(in: .whitespaces).isEmpty) {
-                    Task { await submit() }
-                }
-                Text("支持明文、Base64 编码与 AES 加密（key 在地址参数中）的 TVBox 配置；多仓入口会让你选择具体仓库。")
-                    .font(.system(size: AppTheme.fsCaption))
-                    .foregroundStyle(AppTheme.tertiary)
-            } else {
-                Text("该地址包含 \(repos.count) 个仓库，请选择要导入的一个：")
-                    .font(.system(size: AppTheme.fsBody))
-                    .foregroundStyle(AppTheme.secondary)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                VStack(spacing: 0) {
-                    ForEach(Array(repos.enumerated()), id: \.element.id) { index, repo in
-                        Button {
-                            Task { await importRepo(repo) }
-                        } label: {
-                            HStack {
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(repo.name)
-                                        .font(.system(size: AppTheme.fsBody, weight: .medium))
-                                        .foregroundStyle(AppTheme.text)
-                                    Text(repo.url)
-                                        .font(.system(size: AppTheme.fsBadge))
-                                        .foregroundStyle(AppTheme.tertiary)
-                                        .lineLimit(1)
-                                }
-                                Spacer()
-                                if loading {
-                                    ProgressView().controlSize(.small)
-                                } else {
-                                    Image(systemName: "chevron.right")
-                                        .font(.system(size: 11, weight: .semibold))
-                                        .foregroundStyle(AppTheme.tertiary)
-                                }
-                            }
-                            .padding(.horizontal, 14)
-                            .padding(.vertical, 12)
-                            .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        if index < repos.count - 1 { RowDivider() }
-                    }
-                }
-                .background(RoundedRectangle(cornerRadius: AppTheme.radius).fill(AppTheme.surface))
-                Button("重新输入地址") { repos = [] }
-                    .font(.system(size: AppTheme.fsLabel))
-                    .foregroundStyle(AppTheme.tertiary)
+            FormField(label: "配置地址", placeholder: "https://example.com/config.json", text: $url)
+            FormField(label: "备注名称（可选）", placeholder: "例如：主力源", text: $name)
+            SubmitButton(title: "导入配置", loading: loading,
+                         enabled: !url.trimmingCharacters(in: .whitespaces).isEmpty) {
+                Task { await submit() }
             }
+            if !errorText.isEmpty { FormErrorBanner(text: errorText) }
+            Text("支持明文、Base64 编码与 AES 加密的 TVBox 配置；多仓入口会自动使用第一个可用仓库，之后可在片源列表里切换。")
+                .font(.system(size: AppTheme.fsCaption))
+                .foregroundStyle(AppTheme.tertiary)
         }
     }
 
@@ -377,25 +357,25 @@ private struct TVBoxConfigSheet: View {
             let result = try await store.importTVBox(urlString: url, displayName: name)
             switch result {
             case .imported(let configName):
-                dialogs.showToast("已导入 \(configName)", icon: "checkmark.circle")
+                // 先收起 sheet，再把 toast 提到根视图，否则提示会被 sheet 挡住。
                 dismiss()
-            case .repos(let list):
-                repos = list
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
+                    dialogs.showToast("已导入 \(configName)", icon: "checkmark.circle")
+                }
+            case .multiRepo(let configName, let reports):
+                // 多仓：收起表单后弹逐仓摘要（几仓可用、几仓协议不支持、几仓是网页）。
+                dismiss()
+                let name = configName
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
+                    let okCount = reports.filter { $0.succeeded }.count
+                    dialogs.showToast("已导入 \(name) · \(reports.count) 个仓库中 \(okCount) 个可用",
+                                      icon: "checkmark.circle")
+                }
+            case .repos:
+                break
             }
         } catch {
-            dialogs.showAlert(title: "导入失败", message: error.localizedDescription)
-        }
-    }
-
-    private func importRepo(_ repo: ConfigRepo) async {
-        loading = true
-        defer { loading = false }
-        do {
-            let configName = try await store.importRepo(repo, displayName: name.isEmpty ? repo.name : name)
-            dialogs.showToast("已导入 \(configName)", icon: "checkmark.circle")
-            dismiss()
-        } catch {
-            dialogs.showAlert(title: "导入失败", message: error.localizedDescription)
+            errorText = error.localizedDescription
         }
     }
 }
@@ -407,6 +387,7 @@ private struct CMSConfigSheet: View {
 
     @State private var name = ""
     @State private var url = ""
+    @State private var errorText = ""
 
     var body: some View {
         ConfigFormShell(title: "CMS 接口") {
@@ -416,12 +397,15 @@ private struct CMSConfigSheet: View {
                          enabled: !url.trimmingCharacters(in: .whitespaces).isEmpty) {
                 do {
                     try store.addCMSSource(name: name, apiURL: url)
-                    dialogs.showToast("片源已添加", icon: "checkmark.circle")
                     dismiss()
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
+                        dialogs.showToast("片源已添加", icon: "checkmark.circle")
+                    }
                 } catch {
-                    dialogs.showAlert(title: "添加失败", message: error.localizedDescription)
+                    errorText = error.localizedDescription
                 }
             }
+            if !errorText.isEmpty { FormErrorBanner(text: errorText) }
             Text("自动识别 JSON / XML 接口；若接口需要特殊请求头，可在添加后于配置中调整。")
                 .font(.system(size: AppTheme.fsCaption))
                 .foregroundStyle(AppTheme.tertiary)
@@ -442,6 +426,7 @@ private struct EmbyConfigSheet: View {
     @State private var password = ""
     @State private var deviceID = ""
     @State private var loading = false
+    @State private var errorText = ""
 
     var body: some View {
         ConfigFormShell(title: "Emby 服务器") {
@@ -454,6 +439,7 @@ private struct EmbyConfigSheet: View {
                          enabled: !host.isEmpty && !account.isEmpty) {
                 Task { await submit() }
             }
+            if !errorText.isEmpty { FormErrorBanner(text: errorText) }
             Text("Emby 密码仅保存在本机 Keychain。播放使用服务器返回的 DirectStreamUrl，不做转码。")
                 .font(.system(size: AppTheme.fsCaption))
                 .foregroundStyle(AppTheme.tertiary)
@@ -466,10 +452,12 @@ private struct EmbyConfigSheet: View {
         do {
             try await store.addEmby(name: name, host: host, account: account,
                                     password: password, deviceIDOverride: deviceID)
-            dialogs.showToast("Emby 已连接", icon: "checkmark.circle")
             dismiss()
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
+                dialogs.showToast("Emby 已连接", icon: "checkmark.circle")
+            }
         } catch {
-            dialogs.showAlert(title: "连接失败", message: error.localizedDescription)
+            errorText = error.localizedDescription
         }
     }
 }

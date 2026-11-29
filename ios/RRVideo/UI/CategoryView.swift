@@ -70,7 +70,7 @@ final class CategoryModel: ObservableObject {
         let sourceFilters = await filterTask.value
         guard token == generation else { return }
         groups = CategoryFilters.build(typeID: typeID, classes: classes,
-                                       kind: site.kind, source: sourceFilters)
+                                       source: sourceFilters)
     }
 
     func pick(_ key: String, value: String, site: Site, typeID: String) async {
@@ -226,87 +226,88 @@ struct CategoryView: View {
     private var site: Site? { store.site(for: route.siteKey) ?? store.activeSite }
 
     var body: some View {
-        ZStack {
-            AppTheme.background.ignoresSafeArea()
+        GeometryReader { geo in
+            let top = geo.safeAreaInsets.top
+            ZStack(alignment: .top) {
+                AppTheme.background.ignoresSafeArea()
 
-            ScrollView(showsIndicators: false) {
-                VStack(spacing: 14) {
-                    filterPanel
+                ScrollView(showsIndicators: false) {
+                    VStack(spacing: 14) {
+                        filterPanel
 
-                    if model.isLoading && model.movies.isEmpty {
-                        LazyVGrid(columns: columns, spacing: 16) {
-                            ForEach(0..<9, id: \.self) { _ in SkeletonPoster(width: 112) }
-                        }
-                        .padding(.horizontal, 16)
-                        .padding(.top, 2)
-                    } else if let error = model.errorText, model.movies.isEmpty {
-                        ErrorStateView(title: "加载失败", message: error) {
-                            guard let site else { return }
-                            Task { await model.refresh(site: site, typeID: route.typeId) }
-                        }
-                        .padding(.top, 20)
-                    } else if model.movies.isEmpty {
-                        EmptyStateView(icon: "popcorn", title: "暂无内容", message: "换个筛选条件试试")
+                        if model.isLoading && model.movies.isEmpty {
+                            LazyVGrid(columns: columns, spacing: 16) {
+                                ForEach(0..<9, id: \.self) { _ in SkeletonPoster(width: 112) }
+                            }
+                            .padding(.horizontal, 16)
+                            .padding(.top, 2)
+                        } else if let error = model.errorText, model.movies.isEmpty {
+                            ErrorStateView(title: "加载失败", message: error) {
+                                guard let site else { return }
+                                Task { await model.refresh(site: site, typeID: route.typeId) }
+                            }
                             .padding(.top, 20)
-                    } else {
-                        LazyVGrid(columns: columns, spacing: 16) {
-                            ForEach(model.movies) { movie in
-                                PosterCard(movie: movie, width: 112) {
-                                    router.push(.detail(movie))
-                                }
-                                .onAppear {
-                                    if movie.id == model.movies.last?.id, let site {
-                                        Task { await model.loadMore(site: site, typeID: route.typeId) }
+                        } else if model.movies.isEmpty {
+                            EmptyStateView(icon: "popcorn", title: "暂无内容", message: "换个筛选条件试试")
+                                .padding(.top, 20)
+                        } else {
+                            LazyVGrid(columns: columns, spacing: 16) {
+                                ForEach(model.movies) { movie in
+                                    PosterCard(movie: movie, width: 112) {
+                                        router.push(.detail(movie))
+                                    }
+                                    .onAppear {
+                                        if movie.id == model.movies.last?.id, let site {
+                                            Task { await model.loadMore(site: site, typeID: route.typeId) }
+                                        }
                                     }
                                 }
                             }
-                        }
-                        .padding(.horizontal, 16)
+                            .padding(.horizontal, 16)
 
-                        if model.isLoadingMore {
-                            ProgressView().tint(AppTheme.tertiary).padding(.vertical, 14)
-                        } else if !model.hasMore {
-                            Text("已经到底了")
-                                .font(.system(size: AppTheme.fsCaption))
-                                .foregroundStyle(AppTheme.tertiary)
-                                .padding(.vertical, 16)
+                            if model.isLoadingMore {
+                                ProgressView().tint(AppTheme.tertiary).padding(.vertical, 14)
+                            } else if !model.hasMore {
+                                Text("已经到底了")
+                                    .font(.system(size: AppTheme.fsCaption))
+                                    .foregroundStyle(AppTheme.tertiary)
+                                    .padding(.vertical, 16)
+                            }
                         }
                     }
+                    .padding(.top, top + 12)
+                    .padding(.bottom, 40)
                 }
-                .padding(.top, 8)
-                .padding(.bottom, 40)
-            }
-            .refreshable {
-                guard let site else { return }
-                await model.refresh(site: site, typeID: route.typeId)
+                .ignoresSafeArea(edges: .top)
+                .immersiveScrollEdge()
+                .refreshable {
+                    guard let site else { return }
+                    await model.refresh(site: site, typeID: route.typeId)
+                }
             }
         }
         .navigationTitle(route.title)
         .navigationBarTitleDisplayMode(.inline)
-        .toolbarBackground(AppTheme.background, for: .navigationBar)
         .task {
             guard let site else { return }
             await model.start(site: site, typeID: route.typeId)
         }
     }
 
-    /// 二级筛选器：每个维度一行（标签 + 横向胶囊），全部常驻在页面上方。
-    /// 维度来自源（或兜底），所以不同源、不同分类看到的行数不一样。
+    /// 二级筛选器（2026-11-26 用户二次定稿）：
+    /// **所有维度排在同一行**，每个维度是一个 iOS 原生 `Menu` 下拉；
+    /// 平时只显示维度名，选中后显示「维度 · 当前值」，不再把所有选项铺在页面上。
+    /// 维度多时整行横向滚动，避免挤成两行或把标签压扁。
     @ViewBuilder
     private var filterPanel: some View {
         if !model.groups.isEmpty {
-            VStack(spacing: 8) {
-                ForEach(model.groups) { group in
-                    CategoryFilterRow(
-                        group: group,
-                        selected: model.selected[group.key] ?? ""
-                    ) { value in
-                        guard let site else { return }
-                        Task {
-                            await model.pick(group.key, value: value, site: site, typeID: route.typeId)
-                        }
-                    }
+            VStack(spacing: 10) {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    filterButtonRow
+                        .padding(.horizontal, 2)
+                        .padding(.vertical, 1)
                 }
+                .scrollBounceBehavior(.basedOnSize)
 
                 HStack(spacing: 8) {
                     Text(model.total > 0 ? "共 \(model.total) 部" : " ")
@@ -328,20 +329,43 @@ struct CategoryView: View {
                         }
                         .buttonStyle(.plain)
                         .pressable(0.9)
+                        .accessibilityLabel("重置筛选")
                     }
                 }
-                .padding(.top, 2)
+                .padding(.top, -2)
+                .padding(.horizontal, 2)
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 10)
-            .background(
-                RoundedRectangle(cornerRadius: 16, style: .continuous).fill(AppTheme.surface)
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 16, style: .continuous)
-                    .strokeBorder(AppTheme.divider, lineWidth: 0.5)
-            )
+            // ★2026-11-26 用户定稿：筛选按钮独立浮在页面上，不再套一层卡片底色。
             .padding(.horizontal, 14)
+        }
+    }
+
+    /// iOS 26 起用 `GlassEffectContainer` 让相邻玻璃按钮能自然融合；
+    /// 低版本直接排 HStack（按钮内部各有兜底胶囊底色）。
+    @ViewBuilder
+    private var filterButtonRow: some View {
+        if #available(iOS 26.0, *) {
+            GlassEffectContainer(spacing: 8) {
+                filterButtons
+            }
+        } else {
+            filterButtons
+        }
+    }
+
+    private var filterButtons: some View {
+        HStack(spacing: 8) {
+            ForEach(model.groups) { group in
+                CategoryFilterMenu(
+                    group: group,
+                    selected: model.selected[group.key] ?? ""
+                ) { value in
+                    guard let site else { return }
+                    Task {
+                        await model.pick(group.key, value: value, site: site, typeID: route.typeId)
+                    }
+                }
+            }
         }
     }
 
@@ -350,50 +374,96 @@ struct CategoryView: View {
     }
 }
 
-/// 一行筛选：`类型 | 全部 动作片 喜剧片 …`（横向可滑，超量时回弹）
-private struct CategoryFilterRow: View {
+/// 一个筛选维度 = 一颗原生下拉按钮。
+///
+/// 用 `Menu` + 内联 `Picker` 而不是自绘弹层：菜单的展开/收起、选中勾、动态字体、
+/// 深色外观与无障碍都由 UIKit 负责，和系统其它筛选入口是同一套交互。
+/// ⚠️ 展开后的选项由系统 UIMenu 接管，**不会继承 SwiftUI 的 accessibilityIdentifier**
+/// （实测 AX 树里选项只有 label）。UI 测试要按 label / 打开前后的新增项定位，
+/// 不要再给 Picker 里的 `Text` 挂 `filter-键-值` 标识然后指望能查到。
+private struct CategoryFilterMenu: View {
     var group: FilterGroup
     var selected: String
     var onPick: (String) -> Void
 
-    var body: some View {
-        HStack(spacing: 10) {
-            Text(group.name)
-                .font(.system(size: AppTheme.fsCaption))
-                .foregroundStyle(AppTheme.tertiary)
-                .lineLimit(1)
-                .frame(width: 34, alignment: .leading)
-
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 8) {
-                    chip("全部", isOn: selected.isEmpty, value: "")
-                    ForEach(group.values) { value in
-                        chip(value.n, isOn: selected == value.v, value: value.v)
-                    }
-                }
-                .padding(.vertical, 1)
-                .padding(.trailing, 2)
-            }
-            .scrollBounceBehavior(.basedOnSize)
-        }
+    private var selectedName: String {
+        group.values.first { $0.v == selected }?.n ?? ""
     }
 
-    private func chip(_ title: String, isOn: Bool, value: String) -> some View {
-        Button {
+    private var title: String {
+        selectedName.isEmpty ? group.name : "\(group.name) · \(selectedName)"
+    }
+
+    private var selection: Binding<String> {
+        Binding(get: { selected }, set: { value in
+            guard value != selected else { return }
             onPick(value)
+        })
+    }
+
+    var body: some View {
+        Menu {
+            Picker(group.name, selection: selection) {
+                Text("全部")
+                    .tag("")
+                ForEach(group.values) { item in
+                    Text(item.n)
+                        .tag(item.v)
+                }
+            }
+            .pickerStyle(.inline)
         } label: {
-            Text(title)
-                .font(.system(size: AppTheme.fsLabel, weight: isOn ? .semibold : .regular))
-                .foregroundStyle(isOn ? Color.white : AppTheme.secondary)
-                .lineLimit(1)
-                .padding(.horizontal, 11)
-                .padding(.vertical, 5)
+            HStack(spacing: 4) {
+                Text(title)
+                    .lineLimit(1)
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 8, weight: .bold))
+                    .foregroundStyle(AppTheme.tertiary)
+            }
+            .font(.system(size: AppTheme.fsLabel, weight: selected.isEmpty ? .medium : .semibold))
+            .foregroundStyle(selected.isEmpty ? AppTheme.secondary : AppTheme.text)
+            .padding(.horizontal, 13)
+            .padding(.vertical, 8)
+            .modifier(FilterGlassCapsule(isActive: !selected.isEmpty))
+            .contentShape(Capsule())
+        }
+        .menuOrder(.fixed)
+        .accessibilityIdentifier("filter-menu-\(group.key)")
+        .accessibilityLabel("\(group.name)，\(selectedName.isEmpty ? "全部" : selectedName)")
+        .accessibilityHint("双击展开筛选")
+    }
+}
+
+/// 筛选按钮的胶囊外观。
+///
+/// iOS 26 起用系统 **Liquid Glass**（`glassEffect`）：材质、折射、按下互动与深浅色都由系统给，
+/// 这是「原生流体玻璃」而不是自绘半透明。低版本保留原来的实色胶囊兜底。
+/// 选中态给玻璃加一点 accent 染色 + 描边，保证在纯黑页面上也分得清当前筛选。
+private struct FilterGlassCapsule: ViewModifier {
+    var isActive: Bool
+
+    func body(content: Content) -> some View {
+        if #available(iOS 26.0, *) {
+            content
+                .glassEffect(
+                    isActive ? .regular.tint(AppTheme.accent.opacity(0.30)).interactive()
+                             : .regular.interactive(),
+                    in: Capsule()
+                )
+                .overlay {
+                    if isActive {
+                        Capsule().strokeBorder(AppTheme.accent.opacity(0.55), lineWidth: 0.8)
+                    }
+                }
+        } else {
+            content
                 .background(
-                    Capsule().fill(isOn ? AppTheme.accent : AppTheme.surfaceRaised)
+                    Capsule().fill(isActive ? AppTheme.accent.opacity(0.16) : AppTheme.surfaceRaised)
+                )
+                .overlay(
+                    Capsule().strokeBorder(isActive ? AppTheme.accent.opacity(0.45) : AppTheme.divider,
+                                           lineWidth: 0.6)
                 )
         }
-        .buttonStyle(.plain)
-        .pressable(0.92)
-        .accessibilityIdentifier("filter-\(group.key)-\(value.isEmpty ? "all" : value)")
     }
 }

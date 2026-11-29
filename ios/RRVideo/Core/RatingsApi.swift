@@ -54,7 +54,7 @@ enum RatingsApi {
 
     private static let cachePrefix = "ratings_v1|"
     private static let ttlFull: TimeInterval = 7 * 24 * 3600
-    private static let ttlPartial: TimeInterval = 6 * 3600
+    private static let ttlPartial: TimeInterval = 30 * 60
     /// 全空结果的短 TTL：多半是临时限流/超时，存 6 小时会让「豆瓣软限流一次 → 这部片一整天没评分」
     private static let ttlEmpty: TimeInterval = 30 * 60
 
@@ -72,31 +72,30 @@ enum RatingsApi {
     static func lookup(_ movie: Movie, douban: DoubanInfo?,
                        traktClientId: String = "") async -> RatingsInfo {
         let key = "\(cachePrefix)\(movie.siteKey)|\(movie.vodId)"
+
         if var hit = MetaCache.value(key, as: RatingsInfo.self),
            Date().timeIntervalSince1970 - hit.storedAt < ttl(for: hit) {
-            // 豆瓣由既有链路提供，取最新值覆盖
-            hit.douban = doubanText(douban)
-            // ★缓存键里不含 client_id（它是可选凭据，随时可能后填）。
-            //   后填之后若这次命中缓存就永远拿不到 Trakt 分，所以这里补一枪：
-            //   有 client_id、有 tt ID、但缓存里 trakt 为空 → 只补 Trakt，其余沿用缓存。
-            if !traktClientId.isEmpty, hit.trakt.isEmpty, !hit.imdbId.isEmpty {
-                let imdbHit = ImdbHit(id: hit.imdbId, title: hit.enTitle, year: 0, isTV: hit.isTV)
-                if let value = await fetchTrakt(imdbHit, clientId: traktClientId) {
-                    hit.trakt = value
-                    hit.storedAt = Date().timeIntervalSince1970
-                    MetaCache.store(key, hit)
-                }
+            // 豆瓣由既有链路提供；有新的就覆盖，没有就保留缓存里的旧值。
+            if let douban, douban.rating > 0 {
+                hit.douban = doubanText(douban)
+                MetaCache.store(key, hit)
             }
+            // ★缓存命中就直接用，不在每次打开详情时重查缺失渠道。
+            //   部分结果 30 分钟内有效；到期后自然重试，避免「一进详情就全渠道再打一遍」。
             return hit
         }
 
         var out = RatingsInfo()
         out.douban = doubanText(douban)
+        if let douban, douban.rating > 0 {
+            out.douban = doubanText(douban)
+        }
 
         // ★身份识别三层兜底：
-        //   ① 片名元数据学习缓存（一次识别过就长期记住）
-        //   ② 源站标题直连 IMDb 联想（欧美片源名常为英文，此步即命中）
-        //   ③ 豆瓣外文名
+        //   ① 上次缓存里已经有 tt ID + 英文名（最容易、零网络）
+        //   ② 片名元数据学习缓存（一次识别过就长期记住）
+        //   ③ 源站标题直连 IMDb 联想（欧美片源名常为英文，此步即命中）
+        //   ④ 豆瓣外文名
         var hit: ImdbHit?
         if let learned = learnedIdentity(movie), !learned.imdbId.isEmpty {
             hit = ImdbHit(id: learned.imdbId, title: learned.enTitle,
@@ -110,22 +109,32 @@ enum RatingsApi {
             }
             if !foreign.isEmpty { hit = await trySuggest(movie, foreign) }
         }
+        // TVmaze 只有剧集，且有稳定的英文主名；中文片名 IMDb 联想失手时用它再试一次。
+        if hit == nil, TitleCleaner.kindHint(movie.typeName) == .tv,
+           let show = await TvmazeApi.match(movie), !show.name.isEmpty {
+            hit = await trySuggest(movie, show.name)
+        }
 
         if let hit {
-            out.imdbId = hit.id
-            out.enTitle = hit.title
-            out.isTV = hit.isTV
+            if out.imdbId.isEmpty {
+                out.imdbId = hit.id
+                out.enTitle = hit.title
+                out.isTV = hit.isTV
+            } else if out.enTitle.isEmpty {
+                out.enTitle = hit.title
+                out.isTV = hit.isTV
+            }
             learn(movie, hit)
-            // 三条链路互不依赖（RT 只用英文名、Trakt 只用 tt ID），并发发出；返回值再统一落回结构体
-            // （不能用 inout 跨 await 并发写同一个变量）。
+            // ★2026-11-26 六改：部分缓存不再直接返回，三条链路都补一遍。
+            //   旧实现只要缓存存在就直接 return，缺 IMDb/RT 的条目永远补不齐。
             async let imdbScore = fetchImdb(hit)
             async let rotten = fetchRotten(hit, movie)
             async let traktScore = fetchTrakt(hit, clientId: traktClientId)
             let (imdbValue, rottenValue, traktValue) = await (imdbScore, rotten, traktScore)
-            out.imdb = imdbValue ?? ""
-            out.rtCritics = rottenValue.0 ?? ""
-            out.rtAudience = rottenValue.1 ?? ""
-            out.trakt = traktValue ?? ""
+            if let value = imdbValue, !value.isEmpty { out.imdb = value }
+            if let value = rottenValue.0, !value.isEmpty { out.rtCritics = value }
+            if let value = rottenValue.1, !value.isEmpty { out.rtAudience = value }
+            if let value = traktValue, !value.isEmpty { out.trakt = value }
         }
 
         out.storedAt = Date().timeIntervalSince1970
@@ -134,7 +143,7 @@ enum RatingsApi {
         return out
     }
 
-    /// 全渠道 7 天；部分缺失 6 小时；全空 30 分钟。
+    /// 全渠道 7 天；部分缺失 30 分钟；全空 30 分钟。
     /// internal 而不是 private：回归脚本 `scripts/ratings-probe` 要直接断言这三个值。
     static func ttl(for info: RatingsInfo) -> TimeInterval {
         if info.isComplete() { return ttlFull }
@@ -200,8 +209,12 @@ enum RatingsApi {
             let qid = item["qid"] as? String ?? ""
             let isTV = qid == "tvSeries" || qid == "tvMiniSeries"
             if srcIsTVKnown && isTV != srcIsTV { continue }
-            // 年份硬护栏：源站年份有效且与候选差 >1 年就跳过（同名/翻拍多）
-            if wantYear > 1900 && year > 1900 && abs(wantYear - year) > 1 { continue }
+            // 年份硬护栏：源站年份有效且与候选差 >1 年就跳过（同名/翻拍多）。
+            // ★电视剧例外：季条目的 vod_year 往往是「本季年份」，而 IMDb 的 y 是剧集开播年，
+            //   纸牌屋第 5 季 vs 2013 首播会被误杀。类型已知为剧时不做硬拒绝，交给下面的标题/排序。
+            if wantYear > 1900 && year > 1900 && abs(wantYear - year) > 1 {
+                if !(srcIsTVKnown && srcIsTV) { continue }
+            }
             var score = index == 0 ? 1 : 0
             if wantYear > 1900 && year > 1900 {
                 score += abs(wantYear - year) == 0 ? 3 : 1
@@ -284,8 +297,10 @@ enum RatingsApi {
             //   年份护栏形同虚设，同名翻拍的分数会被错配（已由 ratings-probe 断言兜住）。
             let pageYear = firstCapture(page, pattern: #""dateCreated":"([0-9]{4})"#)
                 ?? firstCapture(page, pattern: #""releaseYear":"([0-9]{4})""#)
-            if wantYear > 1900, let pageYear, let value = Int(pageYear), abs(wantYear - value) > 2 {
-                // 同名/翻拍很多，年份是最有效的错片护栏；差 >2 年宁可不显示也不显示错片
+            if wantYear > 1900, let pageYear, let value = Int(pageYear), abs(wantYear - value) > 2,
+               !hit.isTV {
+                // 电影：同名/翻拍很多，年份是最有效的错片护栏；差 >2 年宁可不显示也不显示错片。
+                // 剧集：RT 页面年份是开播年，源站季条目是当季年份，不能拿来做硬拒绝。
                 continue
             }
             let critics = firstCapture(page, pattern: #""criticsScore":\{[^}]*?"scorePercent":"([0-9]+)%""#)

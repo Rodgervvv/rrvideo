@@ -3,15 +3,16 @@
 > **本文是 iOS 侧唯一交接入口。** 读完这一篇就能接手，不需要先读别的。
 >
 > - 功能清单与「已知边界」→ `README.md`
-> - 逐项功能盘点、平台取舍、142 条验收点、分阶段门禁 → `../docs/IOS_PORT_PLAN.md`
-> - 鸿蒙原工程的权威文档 → `../HANDOFF.md`（**仅作行为基线参考**，不要照它的 ArkUI 结论改 iOS 代码）
+> - 逐项功能盘点、平台取舍、142 条验收点、分阶段门禁 → `../docs/ios/IOS_PORT_PLAN.md`
+> - 搜索链路的完整解析（含 Cloudflare 那道坎的根因）→ `../docs/ios/搜索实现解析.md`
+> - 鸿蒙原工程的权威文档 → `../harmony/HANDOFF.md`（**仅作行为基线参考**，不要照它的 ArkUI 结论改 iOS 代码）
 >
-> 最后更新：**2026-11-26（第十五批：正式待办收尾）**。当前验证到「iPhoneOS 目标编译通过 +
-> **八个 macOS 侧回归脚本**通过 + `testHomeFlow` 等 **5 条 XCUITest 全绿**
-> （iPhone 18 Pro Max / iOS 27.2 模拟器）+ iPhone 15 Pro Max 已重新签名安装并启动」。
-> 本轮新增：失败自动原地重试与切线路、8 秒断流 watchdog、耳机拔出/来电中断、
-> AV 路径拖动预览、VLC 睡眠定时修复、高清海报开关接线、主页/海报/迷你条/播放面板无障碍标签。
-> 播放内核真机解码、广告代理、AirPlay、PiP 悬浮窗、后台/长时性能仍待真机（§7.4）。
+> 最后更新：**2026-11-28（第三十二批：搜索框保留关键词 / 多仓切换生效）**。当前验证到
+> 「iPhoneOS 目标编译通过 + **九个 macOS 侧回归脚本**通过 + `testHomeFlow` 等 **11 条 XCUITest 全绿**
+> （iPhone 18 Pro Max / iOS 27.2 模拟器）+ 真机构建成功。
+> 本轮要点：`PlaybackHost.attach(store:)` 从未调用导致 store 恒 nil、进度/续播全部丢失；
+> 已补上 attach；历史改「已看到第几集，mm:ss」；详情播放按钮显示「继续播放 · 上次看到 mm:ss」，
+> 已看过的集数用右上角小圆点标记（不再在集数按钮上显示时间）。
 
 ---
 
@@ -24,12 +25,12 @@
 | 目标设备 | iPhone 15 Pro Max（430 × 932 pt），iPhone-only（`TARGETED_DEVICE_FAMILY=1`） |
 | 最低系统 | iOS 17.0 |
 | 技术栈 | SwiftUI + UIKit 混合；无第三方 UI 库 |
-| 代码规模 | 53 个 App `.swift` / 约 15.8k 行；另有 QuickJS C 桥 445 行、`host.js` 428 行、1 个 UI 测试（5 条用例） |
+| 代码规模 | 56 个 App `.swift` / 约 16.8k 行；另有 QuickJS C 桥 445 行、`host.js` 428 行、1 个 UI 测试（11 条用例） |
 | 工程生成 | XcodeGen（`project.yml`）→ `RRVideo.xcodeproj`（**`.xcodeproj` 可随时重新生成，不要手改**） |
 | 构建状态 | 设备版与模拟器版均 `** BUILD SUCCEEDED **`（`CODE_SIGNING_ALLOWED=NO`） |
 | 产物 | `RRVideo.app` ≈ 109MB（含 MobileVLCKit 动态框架 1GB 源中的 arm64 切片），`RRVideo.debug.dylib` ≈ 11.7MB |
 | 功能完成度 | CMS / Emby / type3（JS 源）/ 搜索 / 详情 / 播放双内核 / 广告过滤 / 设置 / 备份 / 扫码 **已做**；XBPQ **不做** |
-| 模拟器状态 | iPhone 18 Pro Max / iOS 27.2 跑通：首页 → 分类 → 详情 → 起播（横屏）→ 设置面板 → 三个 Tab 全链路，5 条 XCUITest 全绿（§8.1.1） |
+| 模拟器状态 | iPhone 18 Pro Max / iOS 27.2 跑通：首页 → 分类 → 详情 → 起播（横屏）→ 设置面板 → 三个 Tab 全链路，11 条 XCUITest 全绿（§8.1.1） |
 | 真机状态 | 已签名安装成功（`devicectl` → `App installed`）。首页/内置源/详情已目验；VLC 真机解码、广告代理、AirPlay、PiP 悬浮窗、长时性能仍待验 |
 
 ### 一句话说清「还差什么」
@@ -98,11 +99,12 @@ bash scripts/series-probe/run.sh        # 多季合并：季号归一 / 基名 /
 bash scripts/classtree-probe/run.sh     # 两级分类恢复 + 分类页筛选器装配
 bash scripts/ratings-probe/run.sh       # 多平台评分清洗 / 匹配 / TTL
 bash scripts/playback-recovery-probe/run.sh  # 播放重试/换线路/放弃策略
+bash scripts/homehero-probe/run.sh      # 首页横幅：系列去重 / 打分 / 类型限量 / 轮转
 ```
 
 全部必须全绿再动代码。它们直接在 macOS 上编译同一份源码运行，
 **是这套工程唯一能自动化验证的部分** —— 改动广告、配置解析、`JSSpider.swift`、`rr_qjs.c`、
-`TitleKey`、`ClassTree` 或 `CategoryFilters` 后务必重跑。
+`TitleKey`、`ClassTree`、`CategoryFilters` 或 `HomeHeroPicker` 后务必重跑。
 
 ### 1.5 真机跑起来
 
@@ -174,12 +176,13 @@ type3 已在 `SourceService` 的 5 个 `switch` 分支内完成接线，UI 不�
 | `SourceService` | Core/SourceService.swift | 按 `site.kind` 分发到 CMS/Emby/JS | 不含任何业务逻辑 |
 | `CMSClient` | Core/CMSClient.swift | CMS 协议 4 个接口 + 缓存 TTL + 筛选解析 | 不解析播放串 |
 | `ClassTree` | Core/ClassTree.swift | **纯函数**：扁平 class 表恢复两级结构、取一级分类/子分类、剔除推荐别名 | 不联网、不碰 UI（`scripts/classtree-probe` 直接编） |
-| `CategoryFilters` | Core/CategoryFilters.swift | **纯函数**：分类页二级筛选器的装配（源 filters 优先，缺失才补排序/年份/地区） | 不联网、不碰 UI |
+| `CategoryFilters` | Core/CategoryFilters.swift | **纯函数**：分类页二级筛选器的装配（完全由源 filters 决定，不合成） | 不联网、不碰 UI |
+| `SeriesSeasons` | Core/SeriesSeasons.swift | **纯函数**：把同系列条目按季号拆成 `SeasonRef`（搜索页/详情页共用） | 不联网、不碰 UI |
 | `EmbyService` | Core/EmbyService.swift | 登录、分类、列表、详情、搜索；稳定 DeviceId、400ms 串行闸门 | —— |
 | `PlaybackResolver` | Core/SourceService.swift | 把「播放串里的一段 URL」变成真正可播的 `PlaybackSource`（直链判定 / 落地页抽链） | 不选内核 |
 | `PlaybackHost` | Playback/PlaybackHost.swift | 全局唯一播放会话：选内核、加载、进度、续播、连播、播控中心 | 不做 UI |
-| `PlayerScreen` | Playback/PlayerScreen.swift | 全屏播放器 UI + 手势层 + 顶栏四键（返回/画中画/横竖屏/AirPlay）+ 右下角设置面板 `PlayerPanelSheet` | 不直接操作 AVPlayer |
-| `OrientationManager` | App/AppOrientation.swift | 方向锁（浏览竖屏 / 播放放开并主动横屏）+ 窗口 safeArea/keyWindow | 不管播放状态 |
+| `PlayerScreen` | Playback/PlayerScreen.swift | 全屏播放器 UI + 手势层 + 顶栏玻璃按钮（返回/倍速/画中画/AirPlay/设置）+ 底部原生进度条 + 横屏侧栏设置 | 不直接操作 AVPlayer |
+| `OrientationManager` | App/AppOrientation.swift | 方向锁（浏览竖屏 / 播放器固定横屏）+ 窗口 safeArea/keyWindow | 不管播放状态 |
 | `PiPPresenter` | Playback/PiPPresenter.swift | 系统画中画单例：常驻 source 图层 + 起停 + delegate | 只支持 AVPlayer（VLC 物理不可用） |
 | `HLSAdProxy` | Core/HLSAdProxy.swift | 本机 127.0.0.1 代理，改写 m3u8 剔广告分片 | 不解析业务 |
 | `AdFilter` | Core/AdFilter.swift | 纯函数规则引擎（清单文本 → 剔除结果） | **不联网、不写文件**（所以能脱离 iOS 单测） |
@@ -221,37 +224,61 @@ AVPlayer 周期回调 / VLC 周期轮询 → AdSkipEngine.observe(position)
 
 ## 4. 文件地图
 
-> 行数为 2026-11-23 实测，仅供判断体量，不要当精确断言。
+> 行数为 **2026-11-28 实测**（56 个 `.swift` / 16,875 行），仅供判断体量，不要当精确断言。
+> 判「某文件现在还有没有」一律用 `ls ios/RRVideo/**/`，别信历史段落。
 
 | 文件 | 行 | 职责 | 动它的风险 |
 |---|---:|---|---|
-| `UI/MineView.swift` | 842 | 我的 / 收藏历史 / 设置四页 / 诊断 / 关于 / 备份 | 低（纯 UI，但塞了 6 个页面，改前先搜 struct 名） |
-| `UI/HomeView.swift` | 640 | 沉浸 Hero（信息层居中）+ 继续观看 + 媒体类型圆钮（点进分类二级页）+ 海报网格；片源胶囊在 Hero 左上角 | 中（Hero 定时器、滚动手势） |
-| `Playback/PlayerScreen.swift` | 953 | 全屏播放器 UI、手势层、顶栏（返回/画中画/横竖屏/AirPlay）、进度条 + 右下角设置 + **`PlayerPanelSheet`（所有杂项唯一入口）**、安全区手动让位 | **高**（手势必须与控件分层；顶栏 4 秒自动隐藏会从 AX 树消失） |
-| `UI/DetailView.swift` | 709 | 详情页、线路/选集、续播标记、换源、相似推荐 | 中 |
-| `Playback/PlaybackHost.swift` | 660 | 播放会话总控 + type3 `play` 接入 + 方向/PiP 接线 | **最高**（全局唯一，改错全站不能播） |
-| `UI/Theme.swift` | 560 | **夜间色板（唯一外观）**、字号、通用组件（PosterCard/SettingRow/ChipView/玻璃层） | 中（改色板影响全站） |
-| `UI/SearchView.swift` | 534 | 并发搜索、按片聚合、按源视图、排序、分页 | 中 |
+| `UI/HomeView.swift` | 1066 | 沉浸 Hero（信息层居中）+ 继续观看 + 媒体类型圆钮（点进分类二级页）+ 海报网格；片源胶囊在系统栏左上 | 中（Hero 定时器、滚动手势） |
+| `UI/DetailView.swift` | 965 | 详情页（整图海报头 + 居中标题/评分/播放、右上换季/收藏/换源）、线路/选集、续播标记、相似推荐 | 中 |
+| `Playback/PlayerScreen.swift` | 948 | 全屏播放器 UI、手势层、顶栏、原生 Slider 进度条、横屏侧栏设置、安全区手动让位 | **高**（手势必须与控件分层；顶栏 4 秒自动隐藏会从 AX 树消失） |
+| `Playback/PlaybackHost.swift` | 877 | 播放会话总控 + type3 `play` 接入 + 方向/PiP 接线 | **最高**（全局唯一，改错全站不能播） |
+| `UI/MineView.swift` | 819 | 我的 / 收藏历史 / 设置四页 / 诊断 / 关于 / 备份 | 低（纯 UI，但塞了 6 个页面，改前先搜 struct 名） |
+| `App/AppStore.swift` | 685 | 全局状态 + 快照 + 备份包 + 多仓导入/切换 | **高**（快照不兼容 = 老用户数据全丢） |
+| `UI/Theme.swift` | 667 | **夜间色板（唯一外观）**、字号、通用组件（PosterCard/SettingRow/ChipView/玻璃层/`GlassCircleButton`） | 中（改色板影响全站） |
+| `UI/SearchView.swift` | 556 | 并发搜索、按片聚合（多季各占一行）、左侧节目/右侧片源、按源视图、排序、分页 | 中 |
 | `Core/AdFilter.swift` | 521 | 广告规则引擎（**有回归脚本**） | 低（有脚本兜底），但改常量要同步跑脚本 |
-| `App/AppStore.swift` | 461 | 全局状态 + 快照 + 备份包 | **高**（快照不兼容 = 老用户数据全丢） |
-| `UI/ConfigListView.swift` | 450 | 配置列表 + 三种添加表单 + 扫码 | 低 |
+| `UI/ConfigListView.swift` | 454 | 配置列表 + 三种添加表单 + 扫码（失败原因内联显示） | 低 |
 | `Core/EmbyService.swift` | 435 | Emby 全套 | 中（DeviceId 与限频是硬要求） |
 | `Core/HLSAdProxy.swift` | 433 | 本机代理（NWListener） | 中（改错 = 播放直接挂） |
-| `Core/TextUtils.swift` | 331 | 从播放串抽集数、清洗标题、去噪词 | 中（正则很脆） |
-| `Core/Models.swift` | 309 | 所有模型 + 枚举 + `AppSettings`（自定义解码保兼容） | **高**（模型字段改动要考虑旧快照） |
-| `Core/CMSParser.swift` | 302 | CMS JSON/XML 解析 | 中 |
+| `UI/SourceManageView.swift` | 404 | 某配置下的片源清单 + **多仓仓库切换**（内联错误） | 中 |
+| `Core/RatingsApi.swift` | 395 | IMDb / 烂番茄 / Trakt 评分（**有回归脚本**） | 中（正则很脆） |
 | `Core/NetworkClient.swift` | 374 | HTTP、UA、超时、配置解析（明密文/多仓/type3/parses） | 中 |
-| `Core/JSSpider.swift` | 250 | type3 五入口 + 结果规整 + 播放头 | 中（有 macOS 全链路探针） |
-| `UI/HomeFeedModel.swift` | 269 | 首页数据模型（单源 + 聚合共用） | 中 |
+| `Core/Models.swift` | 344 | 所有模型 + 枚举 + `AppSettings`（自定义解码保兼容） | **高**（模型字段改动要考虑旧快照） |
+| `Core/TextUtils.swift` | 335 | 从播放串抽集数、清洗标题、去噪词 | 中（正则很脆） |
+| `Core/CMSParser.swift` | 307 | CMS JSON/XML 解析 | 中 |
+| `Core/TitleKey.swift` | 298 | 标题归一化（季/语种/括号） | 中（有 series-probe） |
+| `Core/HomeHeroPicker.swift` | 257 | 首页横幅推荐（移植鸿蒙 `buildHeroPicks`；**有回归脚本**） | 中 |
 | `App/DialogCenter.swift` | 253 | alert / prompt / toast | 低 |
-| `Core/MetaService.swift` | 245 | 豆瓣 + 百科 | 中（限流相关） |
+| `Core/JSSpider.swift` | 252 | type3 五入口 + 结果规整 + 播放头 | 中（有 macOS 全链路探针） |
+| `Core/PosterStore.swift` | 250 | 海报缓存双池 | 中（文件名哈希勿改） |
+| `UI/HomeFeedModel.swift` | 232 | 首页数据模型（单源 + 聚合共用；聚合保留跨源条目） | 中 |
+| `UI/QRScannerView.swift` | 234 | 扫码加源 | 低 |
+| `Playback/PiPPresenter.swift` | 193 | 系统画中画宿主（AVPlayerLayer 常驻） | 中 |
+| `Playback/VLCBridge.swift` | 181 | VLC 内核桥（`canImport` 静默降级坑，见 §6.1） | 中 |
+| `Playback/AdSkipEngine.swift` | 177 | 广告跳过执行层（与 AdFilter 配套） | 中 |
+| `Core/SourceService.swift` | 165 | 源列表装配 / 可用性判定 | 中 |
+| `Core/ClassTree.swift` | 157 | 扁平 class 表还原两级 | 中（有 classtree-probe） |
+| `Core/CMSClient.swift` | 145 | 单个 CMS 源的搜索/详情/列表请求 | 中 |
+| `Core/CoverApi.swift` | 149 | 封面升清链 | 中 |
+| `App/AppOrientation.swift` | 141 | 方向锁（必须刷最顶层已呈现 VC） | **高**（见 §5.23） |
+| `UI/RootView.swift` | 146 | 路由分发 / 各 Tab 装配 | 中（加页面要同时改 `App/Router.swift`） |
+| `Core/SeriesMerge.swift` | 142 | 同名多季合并 | 中（有 series-probe） |
+| `UI/TabBarAnimator.swift` | 123 | 二级页 Tab 栏隐藏动画（宿主 VC 必须取祖先） | 中 |
+| `UI/ScrollEdgeBlur.swift` | 97 | 沉浸式滚动边缘 | 低 |
+| `App/Router.swift` | 97 | `enum Route` 单栈路由 | 中 |
+| `UI/SourcePickerSheet.swift` | 100 | 首页片源玻璃 sheet | 低 |
+| `Core/Cache.swift` / `MetaCache.swift` | 83 / 53 | 盘缓存 / 元数据缓存键 | 中 |
+| `Core/CategoryFilters.swift` | 62 | 分类筛选器装配 | 低 |
+| `UI/SplashView.swift` | 51 | 启动页 | 低 |
+| `App/RRVideoApp.swift` | 43 | App 入口 + 全局导航栏外观 + `playback.attach(store:)`（★别删这行，§5.45） | **高**（attach 漏掉 = 进度/续播全废） |
+| `Core/PlaybackRecoveryPolicy.swift` | 41 | 播放恢复策略（**有回归脚本**） | 低 |
+| `Core/SeriesSeasons.swift` | 32 | 季分组 | 低 |
+| `Core/RLog.swift` | 26 | `os.Logger` 封装 | 低 |
+| `Core/CMSClient/…` | — | 见上：CMS 请求在 `CMSClient.swift`，解析在 `CMSParser.swift` | — |
 | `Core/JSEngine/JSEngine.swift` | ~230 | QuickJS Swift 封装 + 资源定位 | 低 |
-| `Core/Persistence.swift` | ~120 | 快照原子读写 | 中 |
-| `Core/PosterStore.swift` | ~210 | 海报缓存双池 | 中（文件名哈希勿改） |
 | `Core/JSEngine/rr_qjs.c` | 445 | C 桥（**有回归脚本**） | 低（有脚本） |
 | `Resources/js/host.js` | 428 | TVBox 生态 API（**原样来自鸿蒙版，勿改**） | 高（改了 type3 全废） |
-| 其它 UI（Category/Search/Splash/Root/QRScanner） | ~600 | 各自独立页面 | 低 |
-| `App/Router.swift` | ~60 | `enum Route` 单栈路由 | 中（加页面要同时改这里和 RootView） |
 
 ---
 
@@ -262,7 +289,7 @@ AVPlayer 周期回调 / VLC 周期轮询 → AdSkipEngine.observe(position)
 或 `vlc.stop()`，否则会出现「两个声音叠着放」。
 `stop()` 里必须复位：`isFullPlayerPresented / isPlaying / position / duration / title / episodeTitle / isIdleTimerDisabled / nowPlayingInfo`。
 
-**症状**：退出播放器后状态栏常亮、锁屏还在播、迷你条卡住不动 → 一定是某条路径漏了复位。
+**症状**：退出播放器后状态栏常亮、锁屏还在播、播放器/画中画状态卡住 → 一定是某条路径漏了复位。
 
 ### 5.2 `Site.isPlayableSource` 决定一个源能不能点
 当前实现：
@@ -293,6 +320,17 @@ var isPlayableSource: Bool {
 **第一层失败必须自动回退**：`PlaybackHost` 里 `proxyActive` 失败时用上游地址重试一次，并把 `adRetried = true`
 防止无限重试。删掉这条回退 = 代理一挂就完全不能播。
 
+**2026-11-27 对照鸿蒙补齐的运行时细节**：
+- 鸿蒙 `Player.maybeSkipAd` 会在用户拖动进度时完全不跳；iOS `AdSkipEngine` 新增 `setUserSeeking`，
+  进度条拖动开始/结束由 `PlayerScreen` 写入，避免拖到广告区被自动弹走。
+- 鸿蒙每秒读一次 `AppState.adSkip()`，关开关立即撤防；iOS 在 AV/VLC 周期回调里读
+  `store.settings.skipAd`，关闭时 `adSkip.reset()`。
+- 鸿蒙把大清单解析下沉 TaskPool；iOS `AdSkipEngine.prepare` 改为 `Task.detached` 跑 `AdFilter.filter`，
+  不再卡主线程。
+- 原有参数完全保留：提前 0.5s、落点 end+0.2s、收益 <1s 只记账、最多 30 次、1.5s 冷却、撤销本集不再跳。
+- 鸿蒙代理用 LAN IP + token + 自检；iOS 走 `127.0.0.1`（AVPlayer 接受回环），不暴露局域网；
+  代理失败仍由 `PlaybackHost` 的 `proxyActive` 安全网回退直连。
+
 ### 5.7 `host.js` 是外部资产，不能改
 这份脚本来自 TVBox 生态，配合 `lib/*.js` 提供 `req` / `pdfh` / `pdfa` / `pd` / `local` / `joinUrl` 等全局。
 改一行就可能让所有 JS 源失效。**要兼容就改 `rr_qjs.c` 或 Swift 侧，别动它。**
@@ -308,10 +346,10 @@ XcodeGen 里 `type: folder`。若被当成普通文件组，`js/lib/*.js` 会被
   ❌ 不要再自绘底部坞或把 Tab 栏做成一排玻璃圆钮 —— 用户明确要求用系统组件。
 - 三个 Tab 各自一条 `NavigationStack`（`AppRouter.homePath / minePath / searchPath`）。
   ❌ 不要退回共用一个 `path`，否则切 Tab 会把别的 Tab 的下钻页带过来。
-- `OrientationManager` + `RRVideoAppDelegate` 把浏览页锁竖屏；全屏播放器**放开 mask 并主动请求横屏**
+- `OrientationManager` + `RRVideoAppDelegate` 把浏览页锁竖屏；全屏播放器**收紧 mask 到横屏并主动请求**
   （默认横屏，见 **5.23**）。删除 delegate hook 会让详情/首页在横屏进入未适配布局。
-- 媒体类型圆钮的类型色渐变固定写在 `UI/MediaTypeCatalog.swift`；封面会叠加当前 Feed 里该类型的
-  第一张海报，所以**换源后封面会变**，这是设计如此，不要改成写死图片。
+- 媒体类型圆钮的视觉身份固定在 `UI/MediaTypeCatalog.swift`；**只有类型色渐变 + 图标，不叠海报**
+  （2026-11-26 用户定稿）。想换配色/图标改 `MediaKind.catalog`，不要把 Feed 海报塞回圆钮。
 - 详情页与搜索页隐藏了系统导航栏，必须保留 `.edgeSwipeBack { dismiss() }`；
   删除后系统左缘返回手势不会生效。
 - `TARGETED_DEVICE_FAMILY=1`，不要再让 Xcode 自动改回 `1,2`（iPad 会触发方向与比例告警）。
@@ -345,6 +383,27 @@ XcodeGen 里 `type: folder`。若被当成普通文件组，`js/lib/*.js` 会被
 - 分类表为空时**整块不渲染**（加载中显示骨架圆钮），❌ 不要再退回写死清单：
   那会给出当前源根本没有的分类，点进去必然是空页。
 - 聚合模式（多源）不显示这一排：各源 typeId 不同，只按名字对齐必然混内容。
+- 圆钮**只留类型色渐变 + 图标**，不再叠 Feed 里的真实海报（2026-11-26 用户二次定稿）：
+  叠海报会让这排看起来像第二面海报墙，和下方网格抢视觉。海报只属于 Hero 和信息流。
+
+### 5.11.1 首页横幅推荐（`HomeHeroPicker`，移植鸿蒙 `buildHeroPicks`）
+
+首页横幅不是「取推荐流前 12 个」，而是按信号打分后混排（`Core/HomeHeroPicker.swift`）：
+
+1. **候选过滤**：必须有海报、片名非空、备注不是「预告/花絮/片花/片段/抢先/特辑/解读/剪辑/混剪」。
+2. **系列去重**：`seriesKey` 归一掉季标记、括号、语种结尾词与结尾年份；
+   同一部剧只留**分最高的一季**（先打分排序，再去重；不是保留源站先出现的那季）。
+3. **打分**：更新新鲜度（`updateMs`，7 档）> 年份（当年/去年/近三年）> 豆瓣热度（评分人数，只读缓存）
+   > 豆瓣评分 > 连载中（「更新至/连载」+0.6）。源站没给更新时间给 1.2 中性分。
+4. **同类型限量**：`cap = max(2, ceil(limit/3))`；候选不足时第二轮回补，不硬凑空位。
+5. **类型轮转**：最终按 `typeName` 轮转输出，相邻尽量不同类；组内保持分数顺序。
+6. **零网络**：豆瓣只用 `MetaService.cached` 的本地快照（`HomeFeedModel.loadHeroRatings`），
+   与鸿蒙分工一致。首页轮播每 5 秒换一张，若每张都真查，匿名配额十几秒就会打满。
+7. 片单 12 条；评分快照晚到会重算一次，`heroRevision` 保证旧任务不能覆盖新片单。
+8. **类型闸门**（2026-11-27）：只收电影/电视剧/综艺/动漫/纪录片；短剧、微短剧、篮球/足球/体育赛事、
+   预告/花絮/解说/影评等一律不进横幅。源站没给 `typeName` 时不硬拦。`homehero-probe` 有断言。
+
+⚠️ 改这里必须跑 `scripts/homehero-probe/run.sh`；不要在 `HomeFeedModel` 里退回 `prefix(8)`。
 
 ### 5.12 两级结构恢复（ClassTree）与分类页
 
@@ -359,10 +418,18 @@ XcodeGen 里 `type: folder`。若被当成普通文件组，`js/lib/*.js` 会被
 5. 关键词不命中 → 沿用上一个已归属条目的父级。
 
 **分类页（`UI/CategoryView.swift`）**：点圆钮一律进二级页（不再弹 sheet 选子分类、不再替换首页 Feed）。
-- 上方是**常驻的二级筛选器**：每个维度一行（标签 + 横向胶囊，「全部」恒在首位）。
-- 维度装配见 `CategoryFilters.build`：`t`（源分类表的子分类，≥2 个才出）→ `by`（源给了用源的，否则合成）
-  → 源提供的其它维度（年代/地区/语言/字母…，键名映射 `class→t`、`order→by`）
-  → 源没给才补 `year`/`area`（Emby 补 `dir`/`watched`，**不给年份**：这台 Emby 实测忽略年份过滤）。
+- 上方是**独立浮在页面上的单行筛选按钮**（2026-11-26 用户三次定稿）：每个维度一颗 iOS 原生
+  `Menu` 下拉（`CategoryFilterMenu`），平时只显示维度名，选中后显示「类型 · 动作片」；选项在系统
+  菜单里展开（内联 `Picker`，选中项带原生勾），维度多时整行横滑。
+  - **不套卡片**：筛选区下面没有任何底色/圆角容器（用户明确「下方无需放这个底色」）。
+  - **iOS 26+ 用系统 Liquid Glass**：`glassEffect(.regular.interactive(), in: Capsule())`，
+    整行包在 `GlassEffectContainer(spacing: 8)` 里让相邻玻璃自然融合；选中态用
+    `.tint(accent)` + 描边。低版本兜底为实色胶囊（`FilterGlassCapsule`）。
+  - ❌ 不要再退回「一个维度一行 + 全部胶囊铺开」，也不要把选项直接铺在页面上 ——
+    用户明确要求默认不展示全部筛选项。
+- 维度装配见 `CategoryFilters.build`（2026-11-26 六改，**完全源驱动**）：`t`（源分类表的子分类，
+  ≥2 个才出）→ 源 `filters` 里的 `by`/年代/地区/语言/字母…（键名映射 `class→t`、`order→by`）。
+  **源没给的维度不再本地合成**；源给几个就显示几个，数量多时整行横滑。
 - `t` 不放进请求参数，它替换当前 `typeId`（与鸿蒙 `curTid` 同义）；`CMSClient.list` 也会跳过 `t`。
 - **必须先把 class 表拿到再取列表**：父类「薄」时要用 children 判断走子类聚合。
   实测漏了这一步，点「电影」只显示 3 部（父类返回 3 条），子分类里的 15 部全丢。
@@ -380,7 +447,9 @@ XcodeGen 里 `type: folder`。若被当成普通文件组，`js/lib/*.js` 会被
 | v2 | 84pt 黑→background 色带 | 末尾 12pt 仍有台阶（alpha 在 0.55→0.88→1 之间跳） |
 | v3 | Hero 内部压到**纯黑**；出图后接一段 **130pt「纯黑单调递减到 alpha 0」**的过渡带 | 渐变本身对了，但首屏被吃掉太多 |
 | v4（2026-11-26 上午） | Hero 高 `min(500, max(350, width*1.12))`；过渡带 **88pt** | 海报被裁掉一大截、指示器离媒体类型太远 |
-| **v5（定稿，2026-11-26 晚）** | Hero 高 `min(530, max(360, width*1.22))`；过渡带 **56pt**；**指示器移出 Hero**，画在过渡带收尾处；`PosterImage` 竖图**顶部对齐裁切** | ✅ 见下 |
+| v5（2026-11-26 晚） | Hero 高 `min(530, max(360, width*1.22))`；过渡带 **56pt**；**指示器移出 Hero**，画在过渡带收尾处；`PosterImage` 竖图**顶部对齐裁切** | ✅ 见下 |
+| **v6（定稿，2026-11-26 二次反馈）** | 在 v5 基础上：整块海报**下沉 28pt**（`topShift`），图片用顶部 alpha 遮罩从纯黑淡入（0→30% 高度），片源胶囊跟随 topInset | ✅ 见下 |
+| **v7（定稿，2026-11-26 六改）** | 信息层底部留白 22→8、VStack spacing 9→7；过渡带 56→**28pt**；评分固定一行放在简介下方 | ✅ 见下 |
 
 > 注：表里提到「浅色主题」的是当时的判断背景。2026-11-26 起已**统一夜间模式**（见 §5.22），
 > 现在整条链路只走黑色分支。
@@ -403,6 +472,14 @@ v5 的三处对应改法：指示器挪到过渡带收尾（`heroDotsRow`）；�
 实测（iPhone 18 Pro Max，1320×2868，440pt 宽）：过渡带可见长度 **52.7pt**（改前 83pt），
 「媒体类型」在 **562pt**（改前 594pt），Hero 底边到「媒体类型」共 100pt，其中 53pt 是渐变、20pt 是指示器与间距。
 
+v6 的由来：v5 上线后用户仍觉得「海报位置偏上」，希望「往下挪一点，并在上方做一个过渡的遮罩」。
+做法是 Hero 外层高度加 `topShift = 28pt`，海报用 `.padding(.top, 28)` 下移；被让出来的 28pt
+就是页面背景（纯黑），所以不会露白。海报本身再用 `mask(LinearGradient)` 做顶部 alpha 淡入
+（0 → 30% 高度从透明到不透明），和原来的底部压黑是同一思路、不同方向。
+⚠️ 遮罩必须挂在**图片**上而不是页面固定位置：它要跟图一起滚走，否则首页会多一条固定的黑带。
+⚠️ 顶部公共渐变（`topAlpha`）只负责胶囊/状态栏垫底，已从 0.50 降到 0.30；
+`heroPage` 里原来那条 0.24 的顶部渐变已删除，**不要再加回去**，否则三层叠加会出现一条深色横带。
+
 **别再往上调 Hero 高度**：回到 1.32 倍就会重演「首屏只有一张大图」。
 
 四条不能改的细节：
@@ -415,7 +492,7 @@ v5 的三处对应改法：指示器挪到过渡带收尾（`heroDotsRow`）；�
 - **DOM 顺序必须是 `heroSection → heroFadeBand → heroDotsRow → continueWatching → mediaTypeSection`**：
   过渡带是纯黑落地，放到「继续观看」之后会把卡片压黑一块（改前就是这样）。
 - ★**指示器 `heroDots` 不在 `heroInfo` 里**（2026-11-26 移出）：它画在过渡带收尾处，
-  距离「媒体类型」约 12pt。留在图内的话，图底 22pt 留白 + 图外 56pt 渐变带 = 78pt 空档。
+  距离「媒体类型」约 12pt。v7 已把图底留白收到 8pt、过渡带收到 28pt，只留一行评分的位置。
   颜色必须走 `AppTheme.text`（不再写死白色）—— 它现在落在页面背景上，写死白色在浅底上会看不见
   （现在虽已统一夜间，这条仍要遵守：token 化才经得起以后换皮）。
   只有一张海报时不画点（单点没有信息量，露在页面上像个脏点）。
@@ -491,15 +568,24 @@ v5 的三处对应改法：指示器挪到过渡带收尾（`heroDotsRow`）；�
 - **先落盘再换 URL**：换上去是命中的本地文件，解码快、不闪网络等待。
 - 首屏大图 `promoteHero` 一个影片只跑一轮，全链失败就清标记（下次进首页还能再试）。
 
-### 5.18 左滑返回只在二级页挂；震动是设置项
+### 5.18 返回手势：只用系统 interactivePopGestureRecognizer（2026-11-28 定稿）
 
-- `EdgeSwipeBack` 是一个贴在左边缘 26pt 的 `Color.clear + DragGesture`（原生导航栏被 `.toolbar(.hidden)` 藏了，
-  系统手势一并失效，所以要自己补）。
-- **一级 tab 的根页不能挂**：没有上一页，`dismiss()` 是空操作，但震动照发 —— 边缘一划就白震一下。
-  `SearchView` 因此按 `isRoot` 分支挂载；`HomeView` / `MineView` 从来就不挂。
-- **震动可关**：`AppSettings.swipeBackHaptic`（默认 `true`），设置页「播放设置 → 进度与手势 → 左滑返回震动」。
-  修饰器签名 `edgeSwipeBack(haptic:_:)`，调用点从 `store.settings` 取，别在修饰器里读 UserDefaults
-  （设置是快照 JSON 的一部分，不走 `@AppStorage`）。
+- **当前状态**：全站页面都用系统导航栏，系统返回手势**开箱可用**，没有任何自绘的滑动/拖拽实现。
+  三个历史实现（`EdgeSwipeBack.swift` 左缘 26pt 拖拽、`UI/NativePopGesture.swift` 零尺寸 controller
+  换共享 delegate、`UI/SystemPopGesture.swift` 重新启用系统手势）**都已删除**；项目里 grep 不到它们。
+- **不要再造第二套**：用户 2026-11-27 明确要求「所有返回上级页面的操作都用系统的
+  `interactivePopGestureRecognizer`，不需要自己再做一套」。谁再加全屏 `UIPanGestureRecognizer`，
+  就会出现「每个页面各挂一份 → 一次滑动被多个 recognizer 各 pop 一次 → 详情页直接回首页」，
+  这正是之前那个 bug。回归用例 `testSystemSwipeBackPopsOneLevel` 锁死这条。
+- 旧的 `edgeSwipeBack(haptic:)` 与设置页「左滑返回震动」已移除；系统手势没有自定义震动。
+- **左滑返回不能触发自动起播**（2026-11-26 用户反馈「详情页左滑返回会自动进播放器」）：
+  `DetailView` 的 `.task` 在 `model.load` 之后才执行「进入详情自动播放」，而 `load` 末尾还要拉
+  豆瓣/IMDb/烂番茄，耗时以秒计；用户在这段窗口左滑返回时 `.task` 虽已取消，`await` 之后的代码
+  仍会继续跑，`playback.start` 就把播放器盖到上一页上。
+  现在有三道闸：① 页面退场时 `onDisappear` 把 `isOnScreen` 置 false；② `.task` 在 `await` 后
+  检查 `Task.isCancelled && isOnScreen`；③ `play()` 自身拒绝离场后的调用。
+  另：`play()` 会把 `didAutoPlay` 置 true，避免手动起播后从播放器返回详情页、`.task` 重跑又弹一次。
+  ⚠️ 改自动起播 / 延迟加载逻辑时不要绕过这三道闸；`isOnScreen` 由 `onAppear`/`onDisappear` 成对维护。
 
 ### 5.19 设置项形态：多选项一律用菜单 Picker
 
@@ -574,9 +660,9 @@ v5 的三处对应改法：指示器挪到过渡带收尾（`heroDotsRow`）；�
 - 验收方式：模拟器 `xcrun simctl ui booted appearance light` 把系统设成浅色，
   再跑 `testHomeFlow` + `testSettingsAndSources`，截图里必须**全黑**、且「我的」页没有「外观」行。
 
-### 5.23 ★播放器：默认横屏 + 竖屏显示状态栏 + 独立画中画（2026-11-26 用户要求）
+### 5.23 ★播放器：固定横屏 + 系统栏同步 + 独立画中画（2026-11-26 定稿）
 
-用户原话：「点击播放默认横屏，且自带横竖屏切换按钮，竖屏下需要显示系统状态栏；
+历史需求原话：「点击播放默认横屏，且自带横竖屏切换按钮，竖屏下需要显示系统状态栏；
 播放界面左上角返回默认不启用小窗模式，小窗模式单独在右上角放置 icon 进入，
 且调用 iOS 悬浮窗播放能力来播放」。拆成四件事，各自有坑：
 
@@ -597,7 +683,6 @@ v5 的三处对应改法：指示器挪到过渡带收尾（`heroDotsRow`）；�
   **根控制器和每一层 presented 都要刷**。
 - `enterPlayer()` **只设 mask、不发请求**；请求由 `ensurePlayerLandscape()` 在
   `PlayerScreen.onAppear` 里发，且**带重试**（0.25s × 4 次，见到横屏就停）。
-  重试不滥用到竖屏方向：手动「切竖屏」被拒时重试也救不了，反而会在后台把人按回横屏。
 - ★`errorHandler` **绝不能写 `{ _ in }`**。转屏失败是**完全静默**的：不抛错、不弹窗、界面原地不动，
   只走 errorHandler。把它写成空闭包，等于把唯一的诊断线索扔掉 —— 本轮就是靠它一行日志定案的。
 - 用 `.landscapeRight` 不用 `.landscapeLeft`：刘海在左侧，右侧那排按钮（PiP / 旋转 / AirPlay）不受影响。
@@ -605,36 +690,33 @@ v5 的三处对应改法：指示器挪到过渡带收尾（`heroDotsRow`）；�
   退出时也会出现一次 `已请求：portrait；受支持：landscapeRight` 的报错，随后自然回正 —— 属正常。
 - 验收（模拟器实测通过）：`[ui] 进播放器后 方向=横屏 956x440` / `退出播放器后 方向=竖屏 440x956`。
 
-**② 横竖屏切换按钮**
+**② 固定横屏（2026-11-26 五改）**
 
-- 顶栏右侧 `rectangle.landscape.rotate` / `rectangle.portrait.rotate`，`accessibilityIdentifier = "player-rotate"`。
-- 点击走 `togglePlayer(currentlyLandscape:)`：mask 保持 `.allButUpsideDown`，只改请求方向。
-- 按钮图标与当前方向**取反**：横屏时显示「切竖屏」的图标。
-- 实测横→竖→横三段全绿（`956x440 → 440x956 → 956x440`）。
+- **竖屏播放与横竖屏切换按钮已移除**，播放器只允许横屏（mask `.landscape`），
+  进入播放立即请求 `.landscapeRight`；退出回竖屏浏览。顶栏不再有 `player-rotate`。
 
-**③ 竖屏显示系统状态栏 / 横屏隐藏**
+**③ 系统状态栏 / Home 指示条跟控件同步**
 
 - 根部 `.ignoresSafeArea()` 拿**整屏**尺寸，安全区**手动让位**（2026-11-26 第二批改法，见 ⑤）。
   早先「根部不忽略安全区、控件自动落在安全区内」的写法在横屏下失效：
   `GeometryReader` 拿到的是扣掉刘海之后的尺寸，画幅换算与手势映射都会偏。
 - 方向判断用几何而不是 `OrientationManager.isLandscape`：`screen.width > screen.height`。
   **旋转动画期间几何和 `interfaceOrientation` 会短暂不一致**，用几何判断不会来回跳。
-- `.statusBarHidden(landscape)`：竖屏显状态栏（用户要求），横屏藏掉给画面让位。
-- `.persistentSystemOverlays(.visible)`：**Home 指示条两向都保留**。
-  早先横屏用 `.hidden` 藏它，看起来「干净」但底部控件会直接贴着屏幕物理边缘；
-  改成一律 `.visible` + `padBottom = insets.bottom + 10/16` 让位，观感与系统原生播放器一致。
+- 2026-11-26 四改：`.statusBarHidden(!controlsVisible)` + `.persistentSystemOverlays(controlsVisible ? .visible : .hidden)`。
+  控件出现时状态栏/Home 指示条一起出现，控件自动隐藏时一起隐藏。
+  iPhone 横屏是否绘制状态栏由系统决定（模拟器横屏截图里没有，属系统行为，不是代码隐藏）。
+- 控件显隐切换后会延迟 0.35s 重读 `windowInsets`（状态栏出现/消失会改 top inset）。
 - 画幅换算（16:9 / 4:3 居中）要用 `screen` 而不是 `geo.size`（根部忽略安全区后两者相等，
   但仍按 `screen` 写，避免将来有人把根部 `.ignoresSafeArea()` 拿掉时静默算窄 27pt）。
 - ★**不要拿 `app.statusBars` 断言状态栏**：iOS 17+ 状态栏归 SpringBoard 进程，
   XCUITest 侧 `app.statusBars.count` **恒为 0**（实测竖屏有状态栏时也是 0）。
-  判据只能是**导出截图看顶部有没有那条时间/电量栏**（本轮 `06b-player-portrait` 截图为证）。
+  判据只能是**导出截图看顶部有没有那条时间/电量栏**。
 
 **④ 独立画中画（`Playback/PiPPresenter.swift`）**
 
-- ★**左上返回与小窗是两个动作**：`player-back` → `collapseToApp()`（只收起全屏、回竖屏迷你条），
-  不启动 PiP；`player-pip` → `PiPPresenter.start()`。
-  从 PiP 里按「返回 App」时 `collapseToApp` 会先 `PiPPresenter.stop()`，
-  否则出现「App 里一个、悬浮窗里还一个」。
+- ★**返回 = 退出播放**（2026-11-26 四改）：`player-back` → `exitPlayback()` → `host.stop()`，
+  停止内核、清空 request、收起全屏，**不再回 MiniPlayer/后台**。PiP 是独立按钮，`player-pip` → `PiPPresenter.start()`；
+  从 PiP 按「返回 App」仍走 `.rrOpenPlayer` → `playback.presentFull()` 拉回全屏。
 - ★★**PiP 只吃 `AVPlayerLayer`**（或 sampleBufferDisplayLayer），这是 `ContentSource` 唯一两种形态。
   VLC 内核是自绘 CVPixelBuffer，**物理上进不了 PiP** —— VLC 下按钮置灰 + 明确 toast，不做假按钮。
 - ★★**源图层必须在窗口里且 `isReadyForDisplay == true`**。两个连带约束：
@@ -672,17 +754,27 @@ v5 的三处对应改法：指示器挪到过渡带收尾（`heroDotsRow`）；�
 - ★`AdSkipTipPill` 旧写法 `.frame(maxWidth: .infinity, maxHeight: .infinity)` 会**整屏吃点击** ——
   它在最上层，人在画面任意位置点一下都被它吞。改成 `.frame(..., alignment: .top)` 只占顶部一条。
 
-**b. 杂项全进右下角 `PlayerPanelSheet`**
+**b. 顶栏 / 底部 / 设置（2026-11-26 四改定稿）**
 
-- 播放器 chrome 只剩：左上返回、标题、右侧 PiP / 横竖屏 / AirPlay、中间 快退-播放-快进、
-  底部进度条 + 定时关闭胶囊 + **右下角`slider.horizontal.3`「设置」胶囊**（`player-settings`）。
-- 面板（`presentationDetents([.large])`）依次是：选集（线路 chips + 集号网格，选中即 `dismiss()`）/
-  播放速度（0.5–2×，同步写 `store.settings.preferredRate`）/ 画幅（VLC 下 disabled + 说明）/
-  音轨 / 字幕（仅 VLC，含「关闭」）/ 定时关闭（15/30/45/60 分 + 剩余时间与取消）/
-  播放选项（自动连播 / 自动续播 / 保持屏幕常亮 三个 `SettingRow` toggle）。
-- 旧的 `EpisodePickerSheet` 与 `PlayerSettingsSheet` 两个文件**已删**，只剩 `PlayerPanelSheet`。
-- 顶栏/中间/底栏图标统一走 `iconCircle(_:size:dimmed:symbol:)`（38×38 圆底 + `black.opacity(0.35)`），
-  避免各按钮尺寸不一（旧版就是这个毛病）。
+- 播放器控件只保留：左上**返回**、中间标题、右上角**倍速 / PiP / AirPlay / 设置**、
+  中央播放暂停、底部**一条原生 `Slider` 进度条**（时间标签在下方）。
+  倍速是 38pt 玻璃圆钮，中间只显示倍数，不显示箭头/胶囊。
+- **横向拖动进度**：`interactionLayer` 新增水平 `DragGesture`（屏宽映射总时长，拖动时显示进度条与
+  时间胶囊）；松手后 `seekHold` 保持目标位置 1s，seek 成功就停在目标，失败/超时才退回真实进度。
+- **快进/快退彻底移除**：双击画面改为暂停/播放（`ExclusiveGesture`：双击优先，单击显隐控件）；
+  横滑 seek 也删掉。设置页里的快进步长、双击快进两行同步删除。
+- **倍速独立成右上角按钮**（`player-speed`，`Menu + inline Picker`），不再放在设置面板里。
+- **设置面板**：播放器只允许横屏，设置固定从右侧滑出**侧边栏**（宽约 44%，不动整屏），不再用 `.sheet`。
+  内容统一成系统 `Form`：单选项用 `.menu` Picker（线路/剧集/画幅/音轨/字幕/关闭时间），
+  开关用 Toggle；与 iOS 设置页同一套交互。
+- 顶栏所有按钮（返回、倍速、PiP、转屏、AirPlay、设置）在 iOS 26+ 用系统 Liquid Glass
+  （`.glassEffect(.regular.interactive(), in: Circle()/Capsule())`），低版本回退黑圈。
+- **系统栏跟控件同步**：`.statusBarHidden(!controlsVisible)` + `.persistentSystemOverlays(...)`；
+  控件出现时请求状态栏/Home 指示条，控件隐藏时一起隐藏；横屏是否绘制由系统决定。
+- **返回 = 直接退出播放**（`exitPlayback()` → `host.stop()`），不再回 MiniPlayer/后台；
+  RootView 的三个 `safeAreaInset` 迷你条与 `MiniPlayerBar` 已删除。PiP 仍由右上角按钮单独控制。
+- 底部进度条拖动的**滑块正上方**固定显示「当前 / 总时长」胶囊，位置跟随滑块；
+  2 秒一档的拖动预览图在其上方（VLC 没有帧生成器，取不到就不显示）。
 
 **c. 横屏让位不足 —— body 里现读 `windowInsets` 不会重渲染**
 
@@ -712,19 +804,49 @@ v5 的三处对应改法：指示器挪到过渡带收尾（`heroDotsRow`）；�
 **⑥ 回归点 / 测试坑**
 
 `UITests` `testHomeFlow` 播放段落现在断言：
-`player-rotate` / `player-pip` / `player-back` / `player-settings` 四个标识都存在；
-进播放器后窗口 `956x440`（横屏）；按 `player-rotate` 能切到 `440x956` 再切回 `956x440`；
-按 `player-settings` 打开面板、断言面板里 ≥3 个含「×」的倍速胶囊 + `panel-episodes` 存在 +
-截图 `06f-player-panel` + 点「完成」关掉；退出后回 `440x956` 且 `player-back` 消失（证明确实收起了）。
+`player-pip` / `player-back` / `player-settings` / `player-speed` 四个标识都存在；
+进播放器后窗口 `956x440`（横屏），且 `player-rotate` **必须不存在**（竖屏播放已移除）；
+按 `player-settings` 打开横屏右侧栏、断言「完成」与「画幅」存在 + 截图 `06f-player-panel`；
+退出后回 `440x956`、`player-back` 消失且 `player-playpause` 不存在（证明**返回已停止播放**、没有后台小窗）。
 
 - ★★**控制条 4 秒自动隐藏，隐藏时 `player-*` 全部从无障碍树消失**。
   测试里点按钮前必须 `ensurePlayerControls()`（查不到就点一下画面叫回来）。
-  不这么做会得到「播放器缺少横竖屏切换按钮」的**假失败** —— 本轮连挂两轮就是这个原因。
+  不这么做会得到「播放器按钮不存在」的**假失败**。
 - ★**不要为了「露出控件」去点画面**：那一下是**切换**，控件本来是显示的，点一下反而把它藏了。
   `05-player` 截图之前什么都不用点。
 - 真机额外验：PiP 悬浮窗在 App 退后台后继续播、VLC 下 PiP 按钮 toast、AirPlay。
 
-### 5.24 工程收整与保洁约定（2026-11-26）
+### 5.24 首屏高清封面（2026-11-26 补齐，对齐鸿蒙）
+
+用户反馈「鸿蒙有首屏海报高清化，iOS 看起来没做到」。iOS 不是没有链，而是旧接线只有
+「单张 + 被动触发 + 点与像素混比」三处退化，现已按鸿蒙 `HomeView` / `CoverApi` 补齐：
+
+1. **按影片逐张记**：`HomeView.heroCovers: [movie.id: url]`（替代旧 `heroCoverURL` 单变量）。
+   换页/相邻页预加载不会互相覆盖，划回来仍是高清。
+2. **预置缓存**：`seedHeroCovers()` 从 `CoverApi.cached`（`cover_v1|`）同步灌入，零网络；
+   上次解析成功过的高清，冷启动首帧就能用。
+3. **主动预取**：`enqueueVisibleHeroCovers()` 补当前页 + 前后各一张，每次片单/进首页预算 3 张；
+   不再等 `PosterImage` 低清上报才启动。低清上报仍会单独触发（插队）。
+4. **低清阈值按物理像素**：`PosterImage.isLowRes` 现在把 `geo.size(pt) × displayScale`
+   与图片像素比，3x 屏上 640px 图铺 440pt 的比例是 0.48（旧实现按 pt 算成 1.45，
+   永远判清晰 → 链不启动）。阈值仍为 0.62。
+5. **任务可重试**：每张图独立 `heroCoverTasks`，取消/失败只清任务位，不再出现
+   「ID 卡住 → 本次会话永不重试」；`onDisappear` 统一取消在途任务。
+6. 源链仍是 `CoverApi` 的 origin 升清 → 豆瓣 → 百科 → TVmaze，候选必须下载成功并落盘才换 URL。
+7. **首屏评分行**（2026-11-26 补）：Hero 简介下方用 `RatingsApi.lookup` 取豆瓣缓存 + IMDb/烂番茄/Trakt，
+   组件复用详情页的 `RatingBadge` / `RatingChip`；内存 + 7 天磁盘缓存，当前片每次会话只查一次。
+   豆瓣仍不发起首页匹配，只读 `MetaService.cached`；全空时整行不渲染。
+   - ★评分任务**不挂在 `.task(id: heroKey)` 上**：IMDb/RT 单次 9–14 秒，而 Hero 5 秒轮播一次；
+     旧实现每换一张就取消在途任务，永远查不完也写不进缓存（用户反馈「非豆瓣评分很难刷出来」）。
+     现在按 `movie.id` 起独立任务，结果写 `heroRatingsCache`，轮播回来直接命中。
+   - `RatingsApi.lookup` 的缓存命中不再「部分就 return」：缺 IMDb/RT/Trakt 时继续补查，成功项才覆盖旧值。
+   - 品牌标识：IMDb 黄底黑字、🍅 烂番茄影评人、🍿 烂番茄观众、trakt 红底白字；
+     ❌ 不要退回 film.fill / checkmark.seal.fill / chart.bar.fill 这类看不出渠道的通用图标。
+   - Trakt 仍需设置页填 `client_id`，未填时该渠道静默不显示（不伪造 0 分）。
+
+⚠️ 改首屏封面时不要退回单变量；`heroCovers` 的 key 用 `movie.id`（含 siteKey），跨源不会串图。
+
+### 5.25 工程收整与保洁约定（2026-11-26）
 
 这一批只做收整，**没改功能代码**。留几条长期有效的约定：
 
@@ -741,6 +863,495 @@ v5 的三处对应改法：指示器挪到过渡带收尾（`heroDotsRow`）；�
 - **文档里的地址/端口要当场核实**：本轮发现两处过期事实 —— 远端仓库
   `studyguy/rrvideo` 实为 `Rodgervvv/rrvideo`；代理端口写 `7897` 实为 `7890`
   （且已写进仓库级 git config，不用再加环境变量）。改 git 相关文档前先跑 `git remote -v` / `nc -z`。
+
+---
+
+> **以下 §5.26–§5.47 是逐批改动记录**（按时间倒序追加，共二十二次改动）。
+> ★其中提到的 `PageTopBar.swift` / `SystemPopGesture.swift` / `NativePopGesture.swift` /
+> `WebKitTransport.swift` / `WebKitProbe.swift` **后来都已删除**（顶栏回到系统导航栏、Cloudflare 方案回退）。
+> **判断当前实现请看 §4 文件地图与 §5.1–§5.25**，这一块只用于追溯「当时为什么那么改」。
+
+### 5.26 详情页海报式头部（2026-11-26 七改）
+
+用户给了一张参考图，要求详情页按「整张海报铺满顶部、信息压在渐变上」的方式展示：
+
+- `DetailView.header` 不再用「模糊背景 + 左侧 116×164 小海报 + 左对齐标题」；
+  改成 `PosterImage` 整宽 600pt（`heroMode` 顶部对齐裁切），上方 navBar 玻璃按钮浮在海报上。
+- 底部渐变从透明过渡到 `AppTheme.background`；信息层**居中对齐**：
+  片名 → 星级/豆瓣分 + 年份/地区/类型 → 集数/备注 → 白色胶囊「播放」按钮。
+- 播放按钮进入头部后，原来的独立 `actionRow` 删除；`titleBlock` 只保留多平台评分与 Emby 徽标，
+  不再重复展示类型/地区胶囊。
+- 右上角恢复**收藏**与**换源**两个玻璃圆钮：收藏走 AppStore，换源打开 `SourceSwitchSheet`；分享入口移除。
+- 参考图里的 heart/flag 和资源规格行没有对应数据模型，这次不伪造；集数/备注用真实字段拼接。
+- 线路切换收进「选集」标题同一行右侧（纯文字 + 下拉，无卡片底色）；简介在选集上方。
+- **简介上移 + Apple 风格统一**（2026-11-26 八改）：简介排到选集/季/线路之前；
+  季与线路改为系统 `Menu` 行（不再铺自绘胶囊）；选集/简介/相似推荐统一用 `SectionTitle`；
+  卡片统一 `AppTheme.surfaceRaised`（简介、季/线路、未选中的集数同一灰度）+ `AppTheme.divider`，
+  选中/链接/播放按钮只用 `AppTheme.accent`（品牌橙），评分品牌色只用于评分渠道本身。
+  选集标题「N 集」与「选集」同一行右侧，不再用 `SectionTitle` 的副标题换行。
+- **详情头图高清**（2026-11-26 七改）：`hdCoverURL` + `CoverApi` 源链（源站升清 → 豆瓣 → 百科 → TVmaze）；
+  `seedHDCover()` 先读 `cover_v1|` 缓存，`PosterImage` 的 `onLowRes` 触发 `promoteCover()`，下载成功并落盘后才换 URL。
+  与首页 Hero 共用同一套封面链，不再只把源站 270px 海报放大到 600pt。
+
+### 5.27 多季识别与搜索（2026-11-27 九改）
+
+用户反馈：搜索《纸牌屋》只显示一季，详情页也没有多季入口；部分剧集评分刷不出。
+
+- **搜索页（2026-11-27 十改）**：**不合并多季**。分组 key = `seriesKey#seasonOf`，
+  「纸牌屋 第一季」「第二季」各自一行；同季跨源仍合并。分组行 badge 只显示片源数；
+  点击任意季走普通 `.detail`，详情页再自动发现其它季。搜索页不再生成 `.seriesDetail`。
+- **详情页**：`seasonRefs` 状态（入口传入 + 自动发现）+ 右上角玻璃 `detail-seasons` 按钮。
+  `SeriesSeasons.refs` 统一按季号排序、同季去重、优先当前源选代表。
+  单季入口在 `.task` 开头就启动 `discoverSeasons()`（**不再等 `model.load` 的豆瓣/IMDb/RT**）：
+  先搜当前源，拿到 ≥2 季后立刻显示按钮；其余源并发搜索，每返回一个就重算一次，
+  不再等最慢源。严格按 `TitleKey.seriesKey` 对齐；搜索页带进来 >1 季时跳过。
+- **季菜单（2026-11-27 十四改）**：回到系统原生 `Menu`（Liquid Glass 菜单），但**不用**
+  `Label`/`Picker` 的 leading checkmark —— 被选中项只用品牌色 + 半粗体标识，
+  所有选项文字左对齐，不会再出现「勾和第一个字对齐、名字被顶开」。
+- **评分**：IMDb 联想和 Rotten Tomatoes 的年份硬护栏对「类型已知为剧」放开——
+  源站季条目的 `vod_year` 是当季年份，而 IMDb/RT 页面是开播年（如《纸牌屋》2013 首播 vs 第 5 季 2017），
+  旧逻辑会把整部剧的 IMDb/RT 评分误杀。电影仍保持严格年份护栏。
+- `SeriesSeasons` 是纯 Foundation 文件，`scripts/series-probe` 新增多季拆分断言。
+
+### 5.28 红牛类源详情回退 + 换源列表流式（2026-11-27 十二改）
+
+- **详情播放串兜底**：有些源（红牛《掩耳盗邻 第二季》实测）搜索可用，但 `ac=videolist&ids` /
+  `ac=detail&ids` 详情端点会返回空/超时。`DetailModel.load` 在 `groups` 为空时用片名回同源
+  `search` 再找同 `vodId`/同名条目，取它的 `vodPlayURL` 重新 `PlayListParser`；成功即清掉错误。
+  解析器本身对红牛返回的 `hnyun$$$hnm3u8` + `第N集$URL#...` 已用真实响应验证（10 集 × 2 线路）。
+- **换源面板**：`SourceSwitchSheet` 流式搜索，但**只渲染有结果的源**；
+  搜到结果的源出现，无结果/失败的源不占列表；全部还在搜时显示「正在搜索可用片源…」。
+  当前源结果仍标「当前」。
+
+### 5.29 搜索行双栏 + 全源聚合（2026-11-27 十三改）
+
+**搜索行**：`SearchRow` 改为两栏，左栏只放节目本身（海报/名称/年份地区类型/备注），
+右栏放「N 个片源」+ 片源名称列表（最多 3 个）；箭头仍固定在行尾垂直居中，源信息不占箭头位置，选项文字也不会被顶开。
+
+**全源聚合模式**（设置页「聚合首页」开关，`AppSettings.aggregateEnabled`）：
+1. `HomeFeedModel.start` 传 `allSites: store.playableSites`，并发取每个源第一页；
+2. **只去同源同 vodId 重复**，不再按片名去重 —— 跨源同名条目必须全部保留；
+3. `SeriesMerge.merge` 按系列基名合并各源各季，`sourceCount` 反映真实源数；
+   聚合网格用 `SeriesCard`，显示「共N季 / N个源」；
+4. 聚合模式下首页左上角胶囊改为「全源聚合」入口；点开可关闭聚合，单源模式才显示源列表。
+   媒体类型/分类也隐藏（各源分类 ID 不同）；
+5. 详情页仍通过右上角「换源」搜索所有源并切换；多季切换用 `seasonRefs`；
+   详情简介按实际卡片宽度测量，只有 4 行装不下才出现「展开全部」；
+6. 聚合只做首页推荐流，不把各源分类 ID 混在一起（各源分类结构不同，按名字对齐会混内容）。
+
+**边界**：聚合详情入口携带的是每季代表条（当前源优先）；切换源靠 `SourceSwitchSheet` 全源搜索，
+不预先把每季的全部源实例塞进路由。这样路由轻、源变化时也不会拿到过期条目。
+
+### 5.30 原生返回 / 统一点击尺寸 / 历史进度 / 启动页（2026-11-27 十五改）
+
+- **详情/搜索左滑返回**：不再用 `EdgeSwipeBack` 的 26pt 热区 + `onEnded`（要松手才动）。
+  新增 `UI/NativePopGesture.swift`，在页面里放一个零尺寸 controller，接管
+  `UINavigationController.interactivePopGestureRecognizer`，并额外挂一个全屏水平 `UIPanGestureRecognizer`：
+  页面任意位置向右滑超过 72pt 即开始原生 pop 动画，不需要从屏幕边缘起手；
+  触摸落在横向 `UIScrollView`（筛选器/海报条）时拒绝，避免误触。根页面 stack=1 不会误弹。
+  ⚠️**该全屏 pan 已于二十二改删除**（每页一份会一次弹多层，详见 §5.18 / §5.38）；现在只保留系统手势。
+- **顶部按钮尺寸**：`GlassCircleButton` 默认 44pt；详情返回/收藏/换源、播放器顶栏、搜索返回
+  全部统一到 44×44（Apple 最小点击目标），详情顶栏图标统一 16pt。
+- **播放历史**：在进度条下方增加「已看 N 分钟 · P%」；时长未知时只显示分钟。
+- **启动页**：使用新 App 图标（`SplashIcon.imageset`），副标题改为「你的私人影院」。
+
+### 5.31 二级页 Tab 栏 / 分类沉浸 / 评分缓存（2026-11-27 十六改）
+
+- **Tab 栏只在一级页**：`RootView.destination` 统一加 `.toolbar(.hidden, for: .tabBar)`；
+  详情、分类、设置等所有二级页不再显示底部 Tab 栏，返回一级后恢复。
+- **分类页沉浸式**：隐藏系统导航栏，ScrollView 忽略顶部安全区，内容从自定义顶栏下滚过；
+  顶部只保留「返回 + 标题」一排悬浮玻璃按钮，页面向下滚动。
+- **播放历史**：只在真正起播时记录；`DetailModel.load` 里的 `recordOpen` 已删除。
+  历史行显示「已看 N 分钟 · P%」。
+- **评分缓存**：`RatingsInfo` 全渠道 7 天、部分渠道 30 分钟、全空 30 分钟；
+  缓存命中直接返回，不再每次打开详情都重查缺失渠道（避免反复请求/loading）。
+- **评分匹配修复**：`TitleCleaner.kindHint` 先判「片」再判剧集 —— `动画片`/`剧情片` 是电影，
+  不能被当成 TV 错配到同名剧（疯狂动物城 → Zootopia+）；TV 剧在 IMDb 联想失手时用 TVmaze
+  英文主名再试一次。
+- **分类筛选器「只有类型」**：实测无尽/光速/红牛等 CMS 源的 `ac=list|videolist` 响应**没有
+  `filters` 字段**，只有源分类表；因此只显示「类型」是正常的，不是解析丢失。源真返回 filters
+  时（如 rrmock）会照常显示年代/地区等维度。
+
+### 5.32 详情简介兜底 / 顶栏按钮尺寸（2026-11-27 十七改）
+
+- 红牛《掩耳盗邻 第二季》的简介在 `vod_blurb`，`vod_content` 为空；旧 `CMSJSONParser` 只读
+  `vod_content`，导致简介整段消失。现在 `content` 为空时回退 `vod_blurb`；XML 源再回退 `<des>`。
+  用真实响应验证：红牛该片能取到 74 字简介。
+- 详情顶栏返回/收藏/换源统一 `GlassCircleButton(size: 44)`，图标字号统一 16；换源不再显得偏小。
+
+### 5.33 全局透明导航栏（2026-11-27 十八改）
+
+- 全局 `UINavigationBarAppearance` 改为透明背景、无阴影、白色标题/返回；
+  各页面的 `.toolbarBackground(AppTheme.background, ...)` 全部移除。
+- 系统导航栏不再出现一条纯黑 title bar 底色；标题和返回按钮直接浮在页面背景上。
+- 分类页保留自己的沉浸式顶栏（没有系统导航栏），内容从顶栏下滚动。
+
+### 5.34 播放历史 / 竖屏海报 / 自定义 Tab 动画（2026-11-27 十九改）
+
+- **播放历史只认真实起播**：彻底删除 `DetailModel.load` 末尾的 `recordOpen`；
+  进入详情、拉详情数据、自动播放关闭时的加载都不再写历史。只有 `play()` / `PlaybackHost`
+  真正启动内核后才 `recordOpen`。
+- **详情/全局海报高清**：`CoverApi.materialize` 增加竖屏与最小宽度闸门
+  （`requirePortrait` / `minWidth`）；详情与首页 Hero 要求竖屏且 ≥700px，避免把横图/小图当高清。
+- **全局非竖屏替换**：`PosterImage` 新增可选 `movie` 上下文；加载到的图若是横图/方图，
+  自动走 `CoverApi` 找竖屏版本并替换。海报卡、首页 Hero、继续观看、搜索行、历史、换源结果都传入 movie。
+- **Tab 栏动画**：保留系统原生 Liquid Glass TabBar；新增 `UI/TabBarAnimator.swift`
+  找到底层 `UITabBarController`，二级页推入/返回时用 UIKit spring 控制 TabBar 的
+  alpha + transform —— 隐藏向下收起，出现从底部弹回。不再用 SwiftUI toolbar 的闪现。
+- **全局透明导航栏**：`UINavigationBarAppearance` 透明、无阴影、白色标题/返回；各页移除
+  黑色 `toolbarBackground`，顶部不再出现纯黑标题栏底色。
+
+### 5.35 豆瓣评分缓存与限流（2026-11-27 二十改）
+
+- `MetaService` 串行闸门最小间隔从 0.38s 放宽到 **1.2s**；豆瓣软限流的静默期从 3 分钟放宽到 5 分钟。
+- 豆瓣检索词增加 `TitleKey.displayBase`，季名/`S02` 等写法漏主条目时用基名兜底。
+- 缓存保持：豆瓣命中 30 天、未命中 6 小时；不可信结果不写缓存。
+  `RatingsInfo`：全渠道 7 天、部分渠道 30 分钟、全空 30 分钟；缓存命中不再重复请求外部评分。
+- 实测矩阵：纸牌屋 / 掩耳盗邻 / 怪奇物语 / 三体 / 甄嬛传 / 请回答1988 / 海豹突击队 /
+  流浪地球2 / 奥本海默 / 疯狂动物城 / 周处除三害 / 繁花 / 漫长的季节 / 狂飙 / 花开如梦
+  均能命中豆瓣；只有确实查不到的片名返回空。
+
+### 5.36 顶栏对齐 / 换季按钮尺寸 / 沉浸式滚动边缘（2026-11-27 二十一改）
+
+用户反馈两句：「每个界面上面这排按钮的位置没有对齐，特别是像返回按钮这种」；
+「节目详情页切换不同季的按钮尺寸和其他按钮不一样」。
+
+实测（iPhone 18 Pro Max 模拟器，XCUITest 读取 AX frame）暴露的两个根因：
+
+| 页面 | 改前 | 改后 |
+|---|---|---|
+| 系统导航栏页（我的/设置…，54pt 栏） | 返回 x=20，中心 y=84 | 基准 |
+| 分类页自绘返回 | x=14 → 中心 y=84 但左移 6pt | x=20，y=62，与系统完全重合 |
+| 详情页自绘返回 | x=14 | x=20 |
+| 详情页换季按钮 | **38pt** 圆（比其它小一圈） | 44pt，与收藏/换源一致 |
+| 首页片源胶囊 | x=14，行高 35.7（中心 y=84.2） | x=20，行固定 44pt |
+| 搜索页搜索框 | 左右 14pt，高 37 | 左右 20pt，行固定 44pt |
+
+- 新增 `Theme.TopBar`（`buttonSize 44 / iconSize 17 / horizontal 20 / top 0`）与
+  `TopBarBackButton`，详情 / 分类 / 搜索的返回全部换成它；所有自绘顶栏统一从这些常量取尺寸，
+  以后不要再在页面里写死 14/16/38/44。
+- 详情换季 Menu、收藏、换源统一 `GlassCircleButton(size: TopBar.buttonSize)`，图标 17pt。
+- **沉浸式滚动边缘**：`UI/ScrollEdgeBlur.swift` 提供两套入口
+  - `immersiveScrollEdge()`：系统导航栏页（我的/收藏/历史/设置/播放设置/数据管理/诊断/关于/
+    片源与配置/片源列表）。iOS 26+ 用 `scrollEdgeEffectStyle(.soft, for: .top)`，低版本渐进模糊兜底。
+  - `customTopBarScrollEdge()`：自绘顶栏页（详情/分类）。**必须用自绘版本**：
+    `.toolbar(.hidden)` 之后系统 `.soft` 在 iOS 27 模拟器上完全不画（实测截图空白），
+    这里始终用 `UIVisualEffectView + CAGradientLayer` 渐变 mask 自己画渐进模糊。
+  - 分类页顶部原来那条 92pt 黑色渐变已删除（跟模糊带叠在一起就是一条黑边）。
+- 分类页标题改用柔和投影（不加胶囊/块状底），滚动内容压到下面时仍可读。
+
+验证：临时 XCUITest（已删除）逐页读取 AX frame，四类页面按钮中心统一为 **(42, 84)**；
+5 条 UI 回归全绿；9 个离线探针不受影响（本次只动 UI）。
+
+> **2026-11-27 二十四改已推翻本节的「自绘顶栏」部分**：详情/分类改为系统导航栏
+> （`ToolbarItem` + 系统返回键），`customTopBarScrollEdge()` 已删除；
+> `TopBar` / `TopBarBackButton` 也在二十五改（全站系统栏）中删除。详见 §5.39 / §5.40。
+
+### 5.37 二级页 Tab 栏真实隐藏（2026-11-27 二十二改）
+
+**回归**：§5.34 的 Tab 栏动画上线后，整页截图里分类页/详情页的底部仍露着 Liquid Glass Tab 栏 ——
+`TabBarAnimator` 实际从未执行过隐藏。
+
+- **根因**：`configure()` 把 guard 解出的局部 `host` 丢掉，写成了
+  `self.hostTabBarController = tabBarController`。后者是 `UIViewController.tabBarController`，
+  查的是**祖先链**上的 `UITabBarController`；而 animator 控制器挂在 TabView 内容层，
+  祖先链上并没有它 → 赋值恒为 nil → `setVisible()` 每次都在 `guard let tabBar` 处 return。
+- **修复**：`self.hostTabBarController = host`。
+- **新增回归用例** `testTabBarHidesOnSecondaryPages`（第 6 条 XCUITest）：
+  一级页 `app.tabBars` 存在 → 分类页 `count == 0` → 详情页 `count == 0` → 返回分类仍 0
+  → 回到一级页 Tab 栏恢复。隐藏完成后 Tab 栏会从 AX 树消失，所以用 count 断言最稳。
+- **验证**：单测 33s 通过；截图 `31-category-tabbar-hidden` / `32-detail-tabbar-hidden`
+  底部无 Tab 栏、内容可延伸到底；`33-root-tabbar-restored` 显示系统 Tab 栏弹回。
+- **收尾全量回归**（rrmock 8799 必须在跑）：6 条 XCUITest 全绿（`** TEST SUCCEEDED **`，
+  testHomeFlow 含播放器/横屏/设置面板全链路）；9 个离线探针全绿（adfilter / jse /
+  spider-config / jsspider / series / classtree / ratings / playback-recovery / homehero）。
+  截图基线一并重刷（见 §8.1 的截图表）。
+
+### 5.38 返回手势只保留系统 interactivePopGestureRecognizer（2026-11-27 二十三改）
+
+**用户反馈**：详情页手势返回「和设置页的二级页不一样，而且会一直回到底，不是只回 1 级」。
+用户定稿：**所有返回上级都用系统的 `interactivePopGestureRecognizer`，不再自己实现一套。**
+
+- **根因**：旧实现（§5.18 / §5.30）在每个 destination 上各放一个零尺寸 controller，
+  每个 controller 都往**同一个** `navigationController.view` 挂一个全屏 `UIPanGestureRecognizer`。
+  已 push 的页面不会销毁，它们的 pan 与 target 都还在；栈深 2 时一次滑动会被两个 recognizer
+  各调用一次 `popViewController` → 详情直接回到首页。`didPop` 只拦单个 recognizer，拦不住叠加的。
+- **新实现**：删掉全屏 pan 与 `restore()`；`UI/NativePopGesture.swift` 只做两件事：
+  1. `gesture.delegate = SystemPopGestureDelegate.shared`；
+  2. `gesture.isEnabled = true`。
+  共享 delegate 的 `gestureRecognizerShouldBegin` 从手势的 responder 链反查所属
+  `UINavigationController`，只有 `viewControllers.count > 1` 才放行 —— 三个 Tab 各自一条
+  NavigationStack 也不会串。**全站只有一个手势、一次滑动最多 pop 一层。**
+- **行为**：与系统一致——左缘起手、跟手、可中途取消；不再是「超过 72pt 才跳一下」。
+  代价是只认左缘（系统行为）；若要「屏幕任意位置右滑」，必须再挂一个 pan，
+  但那正是本次删掉的复杂度，**不要再加**。
+- **回归** `testSystemSwipeBackPopsOneLevel`（第 7 条 XCUITest）：
+  首页 → 分类 → 详情，左缘右滑一次必须停在分类页（`filter-menu-t` 在、`detail-source` 无），
+  再滑一次才回首页。
+- **验证**：7 条 XCUITest 全绿（`** TEST SUCCEEDED **`，rrmock 8799 在跑）；
+  新用例单跑 36s 通过；真机重新构建并 `App installed`。
+
+### 5.39 详情/分类改用系统导航栏，消除转场双顶栏（2026-11-27 二十四改）
+
+**用户反馈**：从观看历史进详情，手势返回过程中会同时露出两组顶栏
+（两个返回键 + 收藏 + 换源 + 历史页的「管理」）。
+
+- **根因**：历史/收藏/设置等页用**系统导航栏**，详情/分类用**页内自绘顶栏**。
+  系统栏是导航控制器共用的顶层元素，转场时停在原地淡入；自绘栏随页面滑出 ——
+  两者在同一位置重叠。系统手势改成跟手后，这个中间态停留更久，所以一眼就看到了。
+- **定稿（用户选择：统一用系统顶栏）**：
+  - 详情/分类移除 `.toolbar(.hidden, for: .navigationBar)` 与页内 `navBar`；
+    改用系统透明导航栏：返回键交给系统，分类标题走 `navigationTitle`。
+  - 详情右上角收藏/换源/换季改为 `ToolbarItemGroup(placement: .topBarTrailing)`；
+    iOS 26 会把它们排进同一颗原生玻璃胶囊（系统行为，不再是一排独立圆钮）。
+  - 顶部滚动边缘改回 `immersiveScrollEdge()`：导航栏重新挂上后，iOS 26 的 `.soft`
+    正常渲染，`customTopBarScrollEdge()` 已删除。
+  - 返回键**复用系统那一个**：历史 → 详情 → 历史 的转场里只有一条导航栏，
+    工具项在栏内交叉淡入淡出，不会再出现两组按钮。
+- **测试适配**：自绘 `detail-back` / `category-back` 标识随按钮一起移除；
+  UI 回归改为点系统导航栏返回键，页面用稳定标识判断（`detail-source` / `filter-menu-t`）。
+  左缘返回手势仍由 `NativePopGesture` 保证（系统栏可见时本身也可用）。
+- **不要再做**：详情/分类重新隐藏系统栏并自绘顶栏；`TopBar`/`TopBarBackButton` 已在
+  二十五改删除，不要为顶栏另造一套组件（首页/搜索也已并入系统栏）。
+- ⚠️ **2026-11-28 二十六改已推翻「按钮进系统栏」**：系统栏的 back button / ToolbarItem
+  在互动返回转场里钉在屏幕左侧、不随页面滑动。现在控件改回**页面内**绘制
+  （`UI/PageTopBar.swift`），系统栏只显示标题；详见 §5.41。
+- **验证**：7 条 XCUITest 全绿（`** TEST SUCCEEDED **`，rrmock 8799 在跑）；真机构建
+  `BUILD SUCCEEDED`。本次 `devicectl install` 时设备报 `unavailable`（4016），
+  属设备锁屏/离线状态，解锁后按 §3.1 的命令重装即可。
+
+### 5.40 全站顶栏统一为系统导航栏（2026-11-27 二十五改）
+
+用户验收「详情/分类用系统顶栏」后要求：**所有页面都改成这种交互和 UI 设计**。
+
+> ⚠️ **2026-11-28 二十六改**：系统栏按钮在互动返回转场里不跟页面滑动，本节把「首页片源项」
+> 等控件放进系统栏的做法已被 §5.41 的**页面内顶栏控件**取代；搜索页的 `.searchable` 保留
+> （搜索框需要系统栏交互，且搜索页没有返回键）。
+
+- **审计结果**：带标题/返回键的页面已全部是系统导航栏（我的、收藏/历史、设置、播放设置、
+  数据管理、诊断、关于、片源与配置、片源列表、详情、分类，以及各配置/换源/片源选择 sheet）。
+  剩下只有两处自定义顶控件，本次一并改掉：
+  - **搜索页**：删除自绘搜索行与 `.toolbar(.hidden)`，改系统
+    `.searchable(text:isPresented:placement:.navigationBarDrawer(displayMode: .always), prompt:)`。
+    `@FocusState focused` 全部换成 `searchPresented`（iOS 17 `searchable(isPresented:)`）；
+    自动聚焦、换排序/展示收键盘、滚动收键盘、点空白收键盘行为保持不变。
+  - **首页**：左上角片源胶囊从 Hero 内的自绘 `SourcePill` 改为
+    `ToolbarItem(placement: .topBarLeading)`（绿点 + 源名，系统玻璃胶囊）；
+    聚合模式仍显示「全源聚合」。Hero 布局、44pt/20pt 位置不变。
+- **清理**：`Theme.TopBar`、`TopBarBackButton`、`SourcePill` 已无引用，全部删除；
+  `customTopBarScrollEdge` 上一批已删除。
+- **保留的例外（不是导航页，不要硬套导航栏）**：
+  - 播放器：全屏横屏视频控件层，返回/设置/倍速是视频 chrome，不是导航栏；
+  - 扫码：全屏相机取景（`statusBarHidden`），改成导航栏会遮住取景；
+  - 启动页：无 chrome；
+  - 弹层 sheet：内部均已使用系统 `NavigationStack` + 系统栏。
+- **测试适配**：搜索输入框在 AX 树里是 `searchField`；新增 `searchInput()` 兜底 textField。
+  7 条 XCUITest 全绿（含两条键盘行为用例）；截图 01-home / 07-search 已重刷。
+- **验证**：7 条 XCUITest 全绿（含 `testSearchStreaming` / `testSearchKeyboardFollowsFocus`，
+  rrmock 8799 在跑）；真机构建 `BUILD SUCCEEDED`；本次 `devicectl install` 时设备
+  `unavailable`（4016），解锁/重新插线后按 §3.1 重装。
+
+### 5.41 顶栏控件改为页面内绘制（转场时跟随页面）（2026-11-28 二十六改）
+
+> ⚠️ **二十八改已回退本节**：页面内顶栏控件（`PageTopBar`）全部删除，改回原生共享导航栏；
+> 详见 §5.43。保留本节只作为当时的排查记录。
+
+**用户反馈**：分类页触发返回手势时，最上方返回键/标题栏直接贴住屏幕左边、不跟页面滑动；
+随着手指右移，它应该和这一层一起走、保留左边距。并补充「所有位置都能复现」。
+
+- **实测定位**（录屏逐帧 + 多组对照）：iOS 26 的系统导航栏是**共享浮层**，
+  互动返回转场里 **标题会随页面滑，但 back button / ToolbarItem 钉在屏幕左边不动**。
+  依次排除了：自定义透明外观、系统返回键 vs 自绘 ToolbarItem、`contentSwipe` 手势、
+  `NativePopGesture` 的 delegate —— 全都照样钉住。结论是系统栏的控件行不参与页面平移。
+- **正解**：控件画进**页面自身**，系统导航栏只负责显示标题（不接收点击）：
+  - 新增 `UI/PageTopBar.swift`：`pageTopBar { leading } trailing: { … }`
+    在页面顶部叠一排 44pt / 20pt 的控件；用「页面安全区顶 − 窗口状态栏高」反推导航栏高度，
+    把它向上对齐到系统栏。控件随页面转场平移，返回键保持 20pt 左边距。
+  - `PageBackButton` / `PageTopIconButton` 提供统一的玻璃圆钮（44pt，图标 17pt）。
+  - `navigationBarNonInteractive()`：系统栏只剩标题，必须关掉它的 hit testing，
+    否则会吞掉页面内同位置的按钮点击（实测过：按钮能找到但点不动）。
+- **应用范围**：
+  - 首页：片源胶囊（页面内玻璃胶囊，随页面滑动）；分类：返回键（标题仍在系统栏）；
+  - 详情：返回 + 换季/收藏/换源（全部页面内圆钮）；收藏/历史：返回 + 管理；
+  - 设置 / 播放设置 / 数据管理 / 诊断 / 关于 / 片源与配置 / 片源列表：返回。
+  - 搜索页保持系统 `.searchable`（搜索框需要系统栏交互，且没有返回键）。
+- **系统手势**：隐藏系统 back button 会连带禁用 `interactivePopGestureRecognizer`；
+  `UI/SystemPopGesture.swift` 只把它**重新启用**（共享 delegate，栈深 >1 放行），
+  **没有自绘 pan** —— 跟手/取消/边缘识别仍是系统的。
+- **回归**：新增 `testCategoryBackButtonTappable`（第 8 条 XCUITest）；
+  `goBack()` 改为优先点页面内「返回」；左缘返回仍只回一层。
+- **验证**：8 条 XCUITest 全绿（含 `testCategoryBackButtonTappable` / 左缘只回一层 /
+  Tab 栏隐藏 / 搜索键盘行为）；01/02/03/04 截图按新顶栏重刷；真机构建 `BUILD SUCCEEDED`
+  并已 `App installed`（设备解锁后启动；锁屏时 `process launch` 报 `Locked` 属正常）。
+
+### 5.42 首页片源面板改为系统玻璃 sheet（2026-11-28 二十七改）
+
+**用户反馈**：首页换源弹出的片源面板是纯黑色，边界不清晰；往上拖时所有选项底色都会变；
+既然能上下拖拽开关，右上角「关闭」多余。要求尽量用 iOS 原生组件/样式。
+
+- **改动**（`UI/SourcePickerSheet.swift`）：
+  - 删除纯黑 `.background(AppTheme.background)` 与右上角「关闭」按钮；
+    sheet 使用系统 `.presentationDetents([.medium, .large])` + `.presentationDragIndicator(.visible)`，
+    靠拖拽开关。
+  - 背景改为系统材质：`.presentationBackground { thickMaterial + 固定 60% 黑 }`。
+    固定深色是为了压住「材质采样首页海报」导致的展开变色——纯材质在 medium / large
+    下会分别采样到海报和黑底，行底色会整体跳变。
+  - List 改 `.listStyle(.plain)` + `.scrollContentBackground(.hidden)`，并给**每一行**
+    `.listRowBackground(Color.clear)`：默认行背景是固定灰块，sheet 变暗后会和背景形成色带
+    （实测：只给 List 加 `.listRowBackground` 不生效，必须逐行加）。
+  - 原来的 footer 文案并入「全源聚合」的副标题，避免 footer 自带的一条灰带。
+- **保留的原生件**：系统 sheet detents / 抓手 / 圆角阴影 / 原生 Toggle / 原生 Section 头。
+- **回归**：新增 `testSourceSheetNativeLook`（第 9 条 XCUITest）：打开面板断言无「关闭」按钮，
+  从顶部上拖切到 large detent 并截图；medium / large 底色一致。
+
+### 5.43 回退到原生共享导航栏（2026-11-28 二十八改，用户定稿）
+
+用户观察 iOS 系统 App：**标题和按钮固定在屏幕位置，页面切换时由系统刷新导航项**。
+确认这是原生导航栏模型后，决定全站采用它，并把能统一的位置全部统一。
+
+- **撤销页面内顶栏**：删除 `UI/PageTopBar.swift`、`UI/SystemPopGesture.swift`；
+  不再有页面内返回键/工具项；顶栏控件全部交回系统导航栏：
+  - 首页片源入口 → `ToolbarItem(.topBarLeading)`；
+  - 详情换季/收藏/换源 → `ToolbarItemGroup(.topBarTrailing)`（iOS 26 原生玻璃胶囊分组）；
+  - 收藏/历史「管理」→ `ToolbarItem(.topBarTrailing)`；
+  - 分类/设置/播放设置/数据管理/诊断/关于/片源与配置/片源列表 → 系统返回键 + `navigationTitle`。
+  - 搜索页保持系统 `.searchable`。
+  - 例外不变：播放器（视频 chrome）、扫码（全屏相机）、启动页、弹层 sheet（内部已是系统栏）。
+- **行为**：导航栏固定在屏幕坐标，页面在下面滑动；转场时系统切换/淡入淡出导航项。
+  之前「返回键贴住屏幕左边、不跟页面走」**正是该原生行为**，不是 bug；
+  上一轮把它改成页面内控件（§5.41）属于自定义视觉，本次按用户要求回退。
+- **为什么不会再有「两组顶栏」**：所有页面统一用同一条系统栏；之前的重影来自
+  「系统栏页 + 自绘栏页」混用，现在没有自绘栏。
+- **测试**：`testCategoryBackButtonTappable` 改为 `testCategorySystemBackTappable`；
+  `goBack()` 统一点系统导航栏返回键；9 条 XCUITest 全绿。
+- **取舍**：系统栏不随页面平移；这是平台语义。若将来一定要「栏跟页面一起滑」，
+  只能走页面内绘制（PageTopBar 方案），二者不可兼得。
+
+### 5.44 搜索只有红牛/百度有结果（ATS 配置陷阱，2026-11-28 二十九改）
+
+**用户反馈**：全站搜索只在红牛、百度两个源出结果，其他源全空；要求对照鸿蒙搜索实现修复。
+
+- **先排除了搜索逻辑**：iOS `CMSClient.search` 与鸿蒙 `CmsApi.search` 一致
+  （先 `ac=videolist&wd=`，空则回退 `ac=list&wd=`；JSON/XML 按响应嗅探），
+  用同一份 18 源配置在模拟器复现并打点，发现**请求根本没发出去**：
+  `量子 / 非凡 / 新浪 / 电影天堂 / 天涯 / 天堂` 等 **HTTP 源**全部报
+  `App Transport Security policy requires the use of a secure connection`；
+  HTTPS 源（红牛、百度、光速、极速、暴风…）正常。这就是「只有红牛/百度」的原因。
+- **根因**：`Info.plist` 同时写了
+  `NSAllowsArbitraryLoads = true` 和 `NSAllowsLocalNetworking = true`。
+  自 iOS 10 起，只要出现 `NSAllowsLocalNetworking`（或
+  `NSAllowsArbitraryLoadsInWebContent` / `…ForMedia`），**`NSAllowsArbitraryLoads` 会被忽略**，
+  ATS 回到默认「只许 HTTPS」。鸿蒙没有 ATS，所以同一批源在鸿蒙端正常。
+- **修复**：删掉 `NSAllowsLocalNetworking`，只保留 `NSAllowsArbitraryLoads = true`。
+  `http://127.0.0.1`（广告代理 / rrmock）与局域网 Emby 仍走 HTTP；
+  本地网络权限弹窗由 `NSLocalNetworkUsageDescription` 负责，和这个键无关。
+- **验证**：用 18 源配置实测，HTTP 源（量子/非凡/新浪/电影天堂/天堂/极速…）全部返回结果；
+  剩下 `无尽`（Cloudflare 403）、`闪电/天涯/索尼/率率`（服务端返回非 JSON/空）属源站问题，
+  不是搜索代码问题。9 条 XCUITest（mock 走本机 HTTP）仍全绿。
+- ⚠️ 以后加 ATS 子键前先看这条：**不要让 `NSAllowsLocalNetworking` 和
+  `NSAllowsArbitraryLoads` 共存**；需要按域放行时改用 `NSExceptionDomains`。
+
+### 5.45 播放历史 / 续播 / 上次看到的集（2026-11-28 三十改）
+
+**用户反馈**：①观看历史没正确记录观看时间；②历史仍显示「已看 x 分钟」，要改成「已看到 mm:ss」；
+③详情页要对看过的节目显示「上次看到 mm:ss」（放进播放按钮）并默认选中上次那一集。
+
+- **根因（①③的根子）**：`PlaybackHost` 里定义了 `attach(store:)`，但**全工程没有任何地方调用**。
+  `private weak var store` 始终为 nil：
+  - `saveProgress` 里 `store?.updateProgress(...)` 永远空转 → 历史里的 position/duration 一直是 0；
+  - `start` 里的 `store?.resume(...)` 也永远拿不到 → 自动续播失效；
+  - 历史条目只是 `DetailView.play()` 直接 `recordOpen` 建的，position/duration 为 0。
+- **修复**：`RRVideoApp` 根视图 `.onAppear { playback.attach(store: store) }`。之后
+  saveProgress（每 12s + 退出强制）正常写 `history` 与 `resumes`，续播/默认集也随之生效。
+- **历史文案**：`historyProgressText` 改为「已看到第几集，mm:ss」（用 `episodeName`，
+  空则「第 N 集」+ `TitleMeta.durationText`）；**不再显示百分比**。
+- **详情页**：
+  - 播放按钮有续播点时显示「继续播放 · 上次看到 mm:ss」；
+  - **已看过的集数在集数按钮右上角打一个小圆点**（历史最后观看集 + 所有有续播点的集）；
+    集数按钮上**不再显示**「看到几分几秒」，时间只在选中后的播放按钮里出现；
+  - `apply(groups:)` 用历史里的集号选中该集；★修正了旧实现把 `groupIndex` 也设成集号的问题
+    （多线路时会选错线路），现在只在当前线路内定位集号。
+- **边界**：剩余 ≤10s 视为看完，不写 resume（设计如此），但 history 仍记录位置。
+- **回归**：新增 `testPlaybackProgressHistory`（第 10 条 XCUITest）：播放 mock 24s 视频 8s 后退出，
+  断言详情按钮出现「上次看到」；落盘检查 history position≈10s、resumes 有续播点。
+- **UI 测试隔离**：`AppStore` 在 DEBUG 下识别启动参数 `-resetPlaybackHistory`
+  （`HomeFlowUITests.setUp` 固定传入），每次用例启动清空历史/续播，避免上一个用例的进度改变播放起点。
+- **验证**：`testPlaybackProgressHistory` 通过；历史实测文案「已看到第01集，00:09」，
+  详情播放按钮出现「上次看到」，看过的集数 AX 值为「已看过」；落盘 history position≈10s / duration 24s、resumes 有续播点。
+  10 条 XCUITest 全绿；真机已安装并启动。
+
+### 5.46 撤销 WebKit 方案 / 添加源反馈 / 多仓自动首选与切换（2026-11-28 三十一改）
+
+用户定稿：
+1. **去掉 WebKit 方案，恢复 URLSession**；
+2. 添加片源（TVBox / CMS / Emby）失败时，原因必须当场可见，不能取消弹层后才看到；
+3. 多仓配置后**不再让用户先选**，自动用第一个可用仓库，事后可在仓库列表里切换；
+4. 修正确认「配置完提示格式不支持」的兼容问题。
+
+- **撤销 WebKit**：删除 `UI/WebKitTransport.swift`、`UI/WebKitProbe.swift`，`CMSClient`
+  恢复为纯 URLSession；Cloudflare 挑战源重新变回不可搜（这是预期，方案由用户主动回退）。
+- **添加源反馈**：弹层里的错误原来走根视图 `DialogOverlay`，而 sheet 盖在它上面 → 看不到。
+  现在 TVBox / CMS / Emby 三个表单都用**表单内联错误条** `FormErrorBanner`；
+  成功后先 `dismiss()`，再延迟 0.25s 弹 toast（避免 toast 被 sheet 遮挡）。
+- **多仓**：
+  - `ConfigEntry` 增加 `repos: [ConfigRepo]?` 与 `repoURL: String?`（可选，兼容旧快照）；
+  - `importTVBox` 识别到多仓后**自动逐个尝试前 6 个仓库**，第一个能解析出片源的直接导入；
+  - 仓库本身又是多仓时自动展开一层（最多 2 层），子仓名字加「父 / 子」前缀；
+  - 新增 `AppStore.switchRepo(configID:repo:)`；`SourceManageView` 顶部新增「仓库」列表，
+    当前仓打勾，点其它仓即重新抓取替换片源。
+- **兼容性**：仓库 URL 返回 HTML（下载页/导航页）时，不再报含糊的「格式/解析失败」，
+  而是跳过它并最终提示「返回的是网页，不是 TVBox 配置」；实测 `xhztv.top/DC.txt`
+  前几个仓都是 HTML，自动顺延到「寳盒」（71 个片源 / 9 个可播放）导入成功。
+- **回归**：新增 `testAddSourceErrorVisibleInSheet`（第 11 条）：CMS 表单输入 `http://`
+  提交后，断言错误文案出现在当前弹层且弹层不关闭。
+
+### 5.47 搜索框保留关键词 / 多仓切换生效（2026-11-28 三十二改）
+
+- **搜索框看不到已输入的关键词**：旧实现所有交互（onSubmit、滚动、点结果行、换排序）都会
+  `searchPresented = false`，在 `.searchable(isPresented:)` 下等于**收起搜索框**，关键词随之不可见。
+  现在统一改调 `hideKeyboard()`（只 resign 第一响应者），搜索框和关键词保持可见；
+  只有离开页面/清空关键词才收起。
+- **多仓切换「转一圈就没了」**，三个原因一起修：
+  1. `ConfigRepo.id` 原来是 **url**，而多仓里常有「两个名字同一地址」（DC.txt 里
+     🚀小盒子 与 菜妮丝线路 都是 tv.菜妮丝.top）→ 重复 id 让 ForEach 渲染/点击错乱，
+     改为 `name|url`；
+  2. 切换后没有重新选中配置，`activeSiteKey` 可能还指向旧仓的源 → 首页/搜索不刷新；
+     现在切完会 `selectConfig(updated)`，把 activeSiteKey 指到新仓第一个可用源；
+  3. 仓库返回 HTML 时 `switchRepo` 直接抛「格式不正确」；现在与导入逻辑一致，
+     返回**网页**的仓库会明确提示「返回的是网页（下载页/导航页），不是配置」，且错误直接
+     显示在仓库列表下方（内联，不等转场）。
+
+### 5.48 仓库目录收整（2026-11-28，不改任何功能代码）
+
+多设备多 Agent 长期维护后，仓库根堆了十几种东西（`HANDOFF.md`、`tools/`、`scripts/`、
+`archive/`、`brand/`、`docs/` 三个平台的文档混在一起）。这次只搬文件与改引用，**一行功能代码没动**。
+
+**新布局**（`entry/` 是 hvigor 工程根要求的固定结构，不能搬）：
+
+```text
+RRVideo/
+├── entry/          鸿蒙工程根（ets / cpp / rawfile）—— 不能动
+├── harmony/        鸿蒙侧的文档与开发工具（不参与构建）
+│   ├── HANDOFF.md      ★鸿蒙权威交接文档（顺手删了标题下 850 行已并入正文的改动流水）
+│   ├── docs/           影视仓逆向移植规划 / AbilityKit 评估 / 附录(DoH·审计·核对)
+│   ├── tools/          jshost_test / ad_filter_check / cover_chain / 图标 / 源合并
+│   └── scripts/        build.sh / genicon.py
+├── ios/            iOS 工程（RRVideo / ThirdParty / Tests / UITests / scripts）
+├── docs/           ios/（IOS_PORT_PLAN、搜索实现解析）· archive/ · brand/logo/ · screenshots/ios/
+├── scripts/clean.sh  ★跨平台清理（两侧产物一起管）
+└── 根：AppScope/ hvigor/ *.json5 hvigorfile.ts .clangd .clang-tidy  ← 鸿蒙工程根配置
+```
+
+**顺带修的真实缺陷**：`scripts/build.sh` 一直是 **CRLF 行尾**（Windows 时代遗留），
+`/bin/bash` 读不懂 `fi\r` → 这个「一键构建」脚本其实从来跑不起来。已转 LF 并实测
+`BUILD SUCCESSFUL`（17.4s，产物 `entry-default-signed.hap`）。
+
+**搬家的连带改动**：所有脚本的 root 推导（`__file__` 往上几层）、`build_jshost_test.sh` 的
+`.cpp` 路径、`clean.sh` 的 `build/jshost_obj`、五份文档的交叉链接、`.gitignore` 头部说明、
+`.workbuddy/memory/MEMORY.md` 的入口行都已同步。
+
+**验证**：九个 iOS 离线探针全绿；鸿蒙 `BUILD SUCCESSFUL`；iOS `xcodegen generate` + 编译
+`BUILD SUCCEEDED`；鸿蒙 JS 测试台 `01_basic` 用例通过（用例路径 `harmony/tools/jshost_cases/`）。
 
 ---
 
@@ -848,8 +1459,9 @@ globalThis.__lastResult = out;
 |---|---|---|
 | 拼音搜索 | **暂不做**（用户 2026-11-26 明确） | CMS/type3 源只认中文，本地无全站片名索引 |
 | 多季合并 | **已做**（2026-11-26）：`Core/TitleKey` 归一 + `Core/SeriesMerge` 聚合，首页出「共N季」系列卡；点进详情带各季，可切季。回归脚本 `scripts/series-probe/run.sh` | 同一部剧在不同源命名差异过大（如「庆余年 第二季」vs「庆余年2」）仍可能分家，靠 `TitleKey` 的季标记表兜 |
+| 首页横幅推荐 | **已做**（2026-11-26）：移植鸿蒙 `buildHeroPicks` —— 更新/年份/豆瓣缓存热度/评分/连载状态打分，系列去重（只留分最高一季），类型限量 `ceil(N/3)`，最后按类型轮转；12 条。媒体类型圆钮只保留类型色 + 图标 | `Core/HomeHeroPicker.swift`、`UI/HomeFeedModel.swift`、`scripts/homehero-probe` |
 | Trakt 评分 | **已接完**（2026-11-25）：设置页「评分来源 → Trakt Client ID」填入即生效，留空则该 chip 不显示 | 若要改成 OAuth 登录式（而非手填 client_id），再动 `RatingsApi.fetchTrakt` |
-| 无障碍走查 | **主要页面已补**（2026-11-26）：Hero、`PosterCard`、迷你播放条、播放面板、播放器顶栏/中央控件均有标签。全站 VoiceOver 逐页走查与 Dynamic Type 仍待真机 | `UI/HomeView.swift`、`UI/Theme.swift`、`Playback/PlayerScreen.swift` |
+| 无障碍走查 | **主要页面已补**（2026-11-26）：Hero（含多平台评分行）、`PosterCard`、播放设置面板、播放器顶栏/中央控件均有标签。全站 VoiceOver 逐页走查与 Dynamic Type 仍待真机 | `UI/HomeView.swift`、`UI/Theme.swift`、`Playback/PlayerScreen.swift` |
 | 播放恢复 | **已做**（2026-11-26）：失败先原地重试 2 次，再自动切下一线路 2 次；8 秒无进展触发同一恢复流程；跨源换片需重建详情，不在自动恢复内 | `Core/PlaybackRecoveryPolicy.swift`、`Playback/PlaybackHost.swift`、`scripts/playback-recovery-probe` |
 | 音频中断 | **已做**（2026-11-26）：来电/中断暂停并在 `shouldResume` 时恢复；耳机拔出即暂停 | `PlaybackHost.installAudioObservers()` |
 | 拖动预览 | **已做**（2026-11-26，仅 AVPlayer）：2 秒一档抽帧缓存；VLC 自绘不提供缩略图 | `PlaybackHost.previewImage(at:)`、`PlayerScreen.scrubBar` |
@@ -903,10 +1515,11 @@ AV 路径拖动预览、VLC 路径睡眠定时、高清海报开关。它们必�
 | `scripts/jsspider-probe/run.sh` | 真实 `JSSpider` + 本地 HTTP 驱动：五个入口 / `ext` 对象 / 相对模块 / 请求头 / 播放结果 | 改 `JSSpider.swift`、`JSEngine` 或模块加载后 |
 | `scripts/ratings-probe/run.sh` | 片名清洗 / 类型护栏 / 烂番茄正则（含"年份字段后跟 `-`"这条）/ IMDb JSONP 剥壳 / 评分 TTL 三档 / Trakt 空凭据不发请求 / TVmaze 打分。加 `--live` 额外打真实 IMDb+烂番茄，跑三个样本：`Madden`（英文名）/ `奥德赛2026`（中文名+年份护栏）/ `马登`（**必须全空** fail-open） | 改 `RatingsApi.swift` / `TvmazeApi.swift` / `TitleMeta.swift` / `MetaService.swift` 后 |
 | `scripts/series-probe/run.sh` | 季号归一（中文数字 / 第N部·辑 / S02 / 括号季）/ 基名剥离 / 保守闸门 / 同源去重 / 代表条优先当前源 | 改 `TitleKey.swift` / `SeriesMerge.swift` 后 |
-| `scripts/classtree-probe/run.sh` | 扁平 class 表恢复两级（无限源形态 / 不误伤真平铺 / 尊重已有 pid / 部分缺 pid）/ 推荐别名剔除 / 筛选器装配（类型→排序→源维度→兜底年份地区，Emby 不给年份）/ 键名归一 | 改 `ClassTree.swift` / `CategoryFilters.swift` / `MediaTypeCatalog.swift` 后 |
+| `scripts/classtree-probe/run.sh` | 扁平 class 表恢复两级（无限源形态 / 不误伤真平铺 / 尊重已有 pid / 部分缺 pid）/ 推荐别名剔除 / 筛选器装配（只保留源 filters，缺失不合成）/ 键名归一 | 改 `ClassTree.swift` / `CategoryFilters.swift` / `MediaTypeCatalog.swift` 后 |
 | `scripts/playback-recovery-probe/run.sh` | 播放恢复策略：原地重试上限 / 换线路上限 / 无线路可换 / 0 与负数配置 | 改 `PlaybackRecoveryPolicy.swift` 或恢复流程后 |
+| `scripts/homehero-probe/run.sh` | 首页横幅：系列键归一（季/年份/语种噪声）/ 无海报与预告过滤 / 新鲜度与豆瓣缓存排序 / 同系列只留高分季 / 类型限量与轮转 / 候选不足 | 改 `HomeHeroPicker.swift` 或首页推荐后 |
 
-八个都是 **macOS 本地编译源码直跑**，不需要模拟器。加断言比加 UI 测试划算得多。
+九个都是 **macOS 本地编译源码直跑**，不需要模拟器。加断言比加 UI 测试划算得多。
 
 ★ `ratings-probe` 直接拿 `Core/*.swift` 编，所以**这四个文件不能 import SwiftUI/UIKit**
 （`TitleCleaner.kindHint` 就是为此把类型判定从 `MediaKind` 挪出来的）。
@@ -975,11 +1588,11 @@ xcrun simctl spawn <UDID> log show --last 10m --info \
 - **首页**：Hero 轮播（5s 自动 + 手动 + 指示器跟手）、分类切换、筛选、下拉刷新、无限加载、聚合模式、片源切换。
 - **搜索**：并发结果逐条冒泡、按片聚合、按源视图、三种排序、分页、无结果空态；
   键盘只在聚焦搜索框时出现（滚动 / 切胶囊 / 进详情 / 回车 / 切 Tab 都收）。
-- **详情**：多线路、选集（带续播时间）、简介展开、收藏动效、跨源换源、相似推荐、豆瓣评分。
-- **播放**：起播速度、暂停/续播、±10s、进度条拖动、倍速、画幅、选集切换、上下集、自动连播、
-  睡眠定时、锁屏播控、迷你条、断点续播、AVPlayer→VLC 回退、VLC 音轨/字幕。
-- **播放器方向 / 画中画（2026-11-26 新增，模拟器已验前三项）**：点播放默认横屏；横竖屏切换按钮；
-  竖屏显示状态栏、横屏隐藏；左上返回只回 App（不进小窗）；右上画中画图标。
+- **详情**：整图海报头、右上收藏/换源、多线路、选集（带续播时间）、简介展开、相似推荐、多平台评分。
+- **播放**：起播速度、暂停/续播（双击画面）、进度条拖动（原生 Slider + 滑块上方时间胶囊）、倍速（右上角）、画幅、选集切换、上下集、自动连播、
+  睡眠定时、锁屏播控、断点续播、AVPlayer→VLC 回退、VLC 音轨/字幕；返回即退出播放，不再后台续播。
+- **播放器方向 / 画中画（2026-11-26 新增，模拟器已验前三项）**：点播放立即横屏、竖屏播放已移除；
+  系统状态栏/Home 指示条跟播放器控件同步显隐；左上返回直接退出播放；右上画中画图标。
   ★真机必验：PiP 悬浮窗在 App 退后台后继续播、按「返回 App」能拉回全屏、VLC 下 PiP 按钮给 toast。
 - **广告**：片头 / 中插 / 片尾三种位置；跳过胶囊与撤销；代理失败的自动回退。
 - **设置**：统一夜间模式（无日间/跟随系统）、四项播放设置、数据清理、备份导出/导入、诊断页各项读数。
@@ -992,17 +1605,17 @@ xcrun simctl spawn <UDID> log show --last 10m --info \
 
 | 文件 | 内容 | 状态 |
 |---|---|---|
-| `01-home.jpg` | 沉浸 Hero（1.22×/530）+ 媒体类型圆钮 + 最新影视 | 2026-11-25 旧构图（真实源），**构图已变，待重刷** |
-| `02-category.jpg` | **分类二级页**：常驻内联筛选器（类型/排序/年代/地区）+ 海报墙 | 2026-11-26 新（假源） |
-| `03-category-filtered.jpg` | 同上，选中「动作片」后的筛选结果 | 2026-11-26 新（假源） |
-| `04-detail.jpg` | 详情页（**豆瓣 8.6 + IMDb 8.4 + 烂番茄 94%/96% 四个 chip 同排**） | 2026-11-25，评分链路视觉验收基准 |
-| `05-player.jpg` | **横屏播放器**（返回 / 标题 / PiP / 转屏 / AirPlay + 中央三键 + 进度条 + 右下设置） | 2026-11-26 新（假源，1300×555 横条） |
-| `05b-player-panel.jpg` | **播放设置面板**：选集 / 倍速 / 画幅 / 定时关闭 / 播放开关 | 2026-11-26 新，「杂项全进设置」的视觉基准 |
-| `06-mine.jpg` | 我的 | 2026-11-25，仍有效 |
-| `07-search.jpg` | 搜索 | 2026-11-25，仍有效 |
+| `01-home.jpg` | 沉浸 Hero + 媒体类型圆钮 + 最新影视；左上角片源入口为**系统导航栏工具项** | 2026-11-28（假源） |
+| `02-category.jpg` | **分类二级页**：系统导航栏（系统返回 + 标题）+ 单行独立 Liquid Glass 下拉筛选 + 海报墙；**底部无 Tab 栏** | 2026-11-28（假源） |
+| `03-category-filtered.jpg` | 同上，选中「动作片」后的筛选结果（菜单回显「类型 · 动作片」） | 2026-11-27（假源） |
+| `04-detail.jpg` | 详情页：整图海报 + 居中标题/简介 + 选集；顶部为**系统导航栏**（系统返回 + 收藏/换源/换季的原生玻璃胶囊）；**底部无 Tab 栏** | 2026-11-28（假源） |
+| `05-player.jpg` | **横屏播放器**：顶栏玻璃按钮（返回/倍速/PiP/AirPlay/设置）+ 中央播放键 + 底部原生进度条 | 2026-11-27（假源，2868×1320） |
+| `05b-player-panel.jpg` | **横屏设置侧边栏**：右侧滑出，系统 Form（选集/画幅/定时/开关） | 2026-11-27（假源） |
+| `06-mine.jpg` | 我的（此前误存为播放器旧图，本轮修正） | 2026-11-27（假源） |
+| `07-search.jpg` | 搜索（**系统 `.searchable`** + 原生取消按钮；键盘自动聚焦） | 2026-11-27（假源） |
 
-`04-detail` 这张是评分链路的**视觉验收基准**：四个渠道必须同时出现。
-只剩「百科 已匹配」说明该片确实匹配不上（先看 §8.1.1 的日志），不是布局问题。
+★评分行**不在假源截图里出现**：rrmock 的片名（首页新片·01 等）是编的，外部渠道自然匹配不上。
+四个渠道同时命中的验收走真实片名矩阵与日志（§5.35），不要拿 `04-detail` 判断评分链路。
 
 ⚠️ **2026-11-26 分类改版后两张旧基线已失效并已替换**：媒体类型改为源一级分类、点进去是带筛选器的二级页，
 旧的 `02-media-kind-picker`（弹出式选择面板）/ `03-kind-action` 对应的界面**已不存在**，
@@ -1015,9 +1628,12 @@ xcrun simctl spawn <UDID> log show --last 10m --info \
 
 注意 `05-player` 的黑屏是**模拟器渲染限制**（见 §7.6），不是缺陷，别照着重构播放器。
 
-★**`01-home` 仍是过期构图**：Hero 已压到 1.22×/530、过渡带 56pt（§5.13 v5），旧图看着像「一张大图占首屏」。
-没重拍是因为当时活动源返回成人内容，不能进 `docs/`；现在 `scripts/rrmock` 已经能喂首页数据了，
-**下次重刷用假源**（假源海报是纯色占位图，观感不如真实源，但合规、可公开）。
+★**8 张基线已于 2026-11-27 全部用 rrmock 重刷**（顶栏统一 44/20、沉浸式滚动边缘、
+二级页无 Tab 栏）。顺带修正两张名实不符的旧图：旧 `06-mine` 实际是早期播放器截图、
+旧 `07-search` 是过期搜索页，现分别为「我的」与「搜索」。
+重刷流程：`python3 scripts/rrmock/server.py`（8799）→ 跑 UI 回归导出附件 →
+`sips -s format jpeg -s formatOptions 82`。**UI 回归必须先起 rrmock**，否则首页报
+「加载失败」，`testHomeFlow` 等会进空分支（2026-11-27 实测踩过一次）。
 
 ---
 
@@ -1027,7 +1643,7 @@ xcrun simctl spawn <UDID> log show --last 10m --info \
 |---|---|---|
 | AVPlayer + MobileVLCKit 双内核 | AVPlayer 不解 MKV/HEVC/DTS，Emby 库里有大量这类文件 | 换单内核 = 丢掉一批源的可播性 |
 | 不做 DLNA，改 AirPlay | iOS 没有系统级 DLNA；自研要重写整套投屏协议 | 高（且收益低） |
-| **播放器默认横屏 + 系统画中画**（2026-11-26 改） | 用户要求「点播放默认横屏」「小窗独立图标，调用 iOS 悬浮窗能力」。原「保持前台不做后台播放」已被推翻 | 中；PiP 只支持 AVPlayer（VLC 置灰），后台续播依赖 `UIBackgroundModes=audio` |
+| **播放器默认横屏 + 系统画中画**（2026-11-26 改） | 用户要求「点播放默认横屏」「小窗独立图标，调用 iOS 悬浮窗能力」。后台迷你条已取消：**返回 = 停止播放**，PiP 仍由右上角按钮单独控制 | 中；PiP 只支持 AVPlayer（VLC 置灰），PiP 后台续播依赖 `UIBackgroundModes=audio` |
 | ATS 全放开（`NSAllowsArbitraryLoads`） | 源站大量是 HTTP | 上架时必改，但本项目不上架 |
 | 广告过滤走本机 127.0.0.1 代理 | 清单级剔除最彻底，播放器完全看不到广告分片 | 中；改回纯运行时 seek 会漏掉片头 |
 | QuickJS 用 C 源码直接编入，不用 WKWebView | 需要同步阻塞语义 + 精确超时中断；WKWebView 做不到（且跨进程通信成本高） | 高 |
@@ -1063,7 +1679,7 @@ xcrun simctl spawn <UDID> log show --last 10m --info \
 - [x] `scripts/fetch-vlckit.sh` 跑过，`Vendor/MobileVLCKit-binary/` 存在
 - [x] `xcodegen generate` + `xcodebuild` 得到 `** BUILD SUCCEEDED **`
 - [x] `nm -u .../RRVideo.debug.dylib | grep -c VLC` 结果 > 0（确认 VLC 没被静默降级）
-- [x] 八个回归脚本全绿（2026-11-26 含 playback-recovery）
+- [x] 九个回归脚本全绿（2026-11-26 含 playback-recovery、homehero）
 - [x] Xcode 里配好 Team，真机能 Run
 - [ ] 真机允许「本地网络」权限，能添加一个 CMS 源并播出画面
 - [x] 读过 §5 的 9 条不变量
@@ -1101,14 +1717,14 @@ xcrun devicectl device install app --device <UDID> \
 # 看日志（真机）
 xcrun devicectl device process launch --console --device <UDID> com.rodger.rrvideo
 
-# 跑 UI 回归（模拟器，5 条用例约 4 分钟）
+# 跑 UI 回归（模拟器，11 条用例约 6–7 分钟；需要先起 scripts/rrmock）
 xcodebuild test -project RRVideo.xcodeproj -scheme RRVideo \
   -destination 'id=<SIM-UDID>' -derivedDataPath build/sim \
   -resultBundlePath /tmp/rr.xcresult -only-testing:RRVideoUITests/HomeFlowUITests
 xcrun xcresulttool export attachments --path /tmp/rr.xcresult --output-path /tmp/shots
 
-# 八个离线回归脚本（无需模拟器/真机）
-for p in adfilter jse spider-config jsspider series classtree ratings playback-recovery; do
+# 九个离线回归脚本（无需模拟器/真机）
+for p in adfilter jse spider-config jsspider series classtree ratings playback-recovery homehero; do
   bash scripts/$p-probe/run.sh || echo "FAILED: $p"
 done
 ```

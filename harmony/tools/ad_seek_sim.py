@@ -38,7 +38,8 @@ MAX_SKIP = 30                   # Player.ets:1645 内联：adSeekCount >= 30
 COOLDOWN_MS = 1500              # Player.ets:1651 内联：now + 1500
 SWITCH_THROTTLE_MS = 1000       # adSkipActive：1s 节流
 
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+# ★仓库根：脚本在 harmony/tools/，往上三层
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 PLAYER_ETS = os.path.join(ROOT, 'entry/src/main/ets/pages/Player.ets')
 
 SEEK_CLOSEST = 'CLOSEST'
@@ -558,7 +559,7 @@ def case_p():
     try:
         import importlib.util
         spec = importlib.util.spec_from_file_location(
-            'afc', os.path.join(ROOT, 'tools/ad_filter_check.py'))
+            'afc', os.path.join(ROOT, 'harmony/tools/ad_filter_check.py'))
         afc = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(afc)
     except Exception as e:

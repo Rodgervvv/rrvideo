@@ -114,6 +114,7 @@ final class CMSClient: @unchecked Sendable {
         return text
     }
 
+
     private func getPage(url: String, site: Site, fresh: Bool) async throws -> VideoPage {
         let text = try await getText(url: url, site: site, ttl: CacheTTL.list, fresh: fresh)
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)

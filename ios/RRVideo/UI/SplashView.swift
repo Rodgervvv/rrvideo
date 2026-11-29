@@ -14,20 +14,17 @@ struct SplashView: View {
                 .ignoresSafeArea()
 
             VStack(spacing: 14) {
-                ZStack {
-                    RoundedRectangle(cornerRadius: 22, style: .continuous)
-                        .fill(AppTheme.accent)
-                        .frame(width: 84, height: 84)
-                        .shadow(color: AppTheme.accent.opacity(0.45), radius: 24, y: 8)
-                    Text("RR")
-                        .font(.system(size: 34, weight: .heavy, design: .rounded))
-                        .foregroundStyle(.white)
-                }
+                Image("SplashIcon")
+                    .resizable()
+                    .scaledToFill()
+                    .frame(width: 84, height: 84)
+                    .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+                    .shadow(color: AppTheme.accent.opacity(0.45), radius: 24, y: 8)
                 Text("RR影视")
                     .font(.system(size: 25, weight: .bold))
                     .foregroundStyle(.white)
                     .tracking(2)
-                Text("私人影院")
+                Text("你的私人影院")
                     .font(.system(size: 11, weight: .medium))
                     .foregroundStyle(.white.opacity(0.42))
                     .tracking(4)

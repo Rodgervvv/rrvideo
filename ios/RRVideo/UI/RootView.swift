@@ -8,6 +8,11 @@ struct RootView: View {
 
     @State private var showSplash = true
 
+    /// 只有一级页显示 Tab 栏；推入二级页时收起，返回时弹回。
+    private var showTabBar: Bool {
+        router.path(for: router.tab).isEmpty
+    }
+
     var body: some View {
         ZStack {
             TabView(selection: $router.tab) {
@@ -15,7 +20,6 @@ struct RootView: View {
                     HomeView()
                         .navigationDestination(for: Route.self) { destination($0) }
                 }
-                .safeAreaInset(edge: .bottom, spacing: 0) { miniPlayer }
                 .tabItem { Label("影视", systemImage: "film.fill") }
                 .tag(AppRouter.Tab.home)
 
@@ -23,19 +27,20 @@ struct RootView: View {
                     MineView()
                         .navigationDestination(for: Route.self) { destination($0) }
                 }
-                .safeAreaInset(edge: .bottom, spacing: 0) { miniPlayer }
                 .tabItem { Label("我的", systemImage: "person.crop.circle") }
                 .tag(AppRouter.Tab.mine)
 
                 NavigationStack(path: router.binding(for: .search)) {
-                    SearchView(isRoot: true)
+                    SearchView()
                         .navigationDestination(for: Route.self) { destination($0) }
                 }
-                .safeAreaInset(edge: .bottom, spacing: 0) { miniPlayer }
                 .tabItem { Label("搜索", systemImage: "magnifyingglass") }
                 .tag(AppRouter.Tab.search)
             }
             .tint(AppTheme.accent)
+            .background(
+                TabBarAnimator(isVisible: showTabBar).frame(width: 0, height: 0)
+            )
 
             if showSplash {
                 SplashView()
@@ -48,6 +53,20 @@ struct RootView: View {
             try? await Task.sleep(nanoseconds: 1_350_000_000)
             withAnimation(.easeInOut(duration: 0.45)) { showSplash = false }
         }
+        #if DEBUG
+        .task {
+            // 真机搜索诊断：launch 时传 `-searchDiagnostics 关键词`，逐源打印结果/错误。
+            let args = ProcessInfo.processInfo.arguments
+            if args.contains("-clearCaches") {
+                PosterStore.shared.clear()
+                URLCache.shared.removeAllCachedResponses()
+                print("[searchdiag] caches cleared")
+            }
+            guard let index = args.firstIndex(of: "-searchDiagnostics"),
+                  args.indices.contains(index + 1) else { return }
+            await runSearchDiagnostics(keyword: args[index + 1])
+        }
+        #endif
         .fullScreenCover(isPresented: $playback.isFullPlayerPresented) {
             PlayerScreen()
         }
@@ -56,18 +75,36 @@ struct RootView: View {
         }
     }
 
-    /// 迷你播放条贴在 Tab 栏上方，跟系统 Tab 栏一起占安全区 —— 不再浮在内容上。
-    @ViewBuilder
-    private var miniPlayer: some View {
-        if playback.request != nil && !playback.isFullPlayerPresented {
-            MiniPlayerBar()
-                .transition(.move(edge: .bottom).combined(with: .opacity))
-                .animation(.easeInOut(duration: 0.2), value: playback.request?.id)
+    #if DEBUG
+    private func runSearchDiagnostics(keyword: String) async {
+        let sites = store.searchableSites
+        print("[searchdiag] sites=\(sites.count) kw=\(keyword)")
+        await withTaskGroup(of: (String, String, Result<VideoPage, Error>).self) { group in
+            for site in sites {
+                group.addTask {
+                    do {
+                        let page = try await SourceService().search(site: site, keyword: keyword, page: 1)
+                        return (site.key, site.name, .success(page))
+                    } catch {
+                        return (site.key, site.name, .failure(error))
+                    }
+                }
+            }
+            for await (key, name, result) in group {
+                switch result {
+                case .success(let page):
+                    print("[searchdiag] OK \(key) \(name) count=\(page.list.count)")
+                case .failure(let error):
+                    print("[searchdiag] ERR \(key) \(name) \(error.localizedDescription)")
+                }
+            }
         }
+        print("[searchdiag] done")
     }
+    #endif
 
     @ViewBuilder
-    private func destination(_ route: Route) -> some View {
+    private func destination(_ route: Route) -> some View {        Group {
         switch route {
         case .category(let info):
             CategoryView(route: info)
@@ -98,6 +135,9 @@ struct RootView: View {
         case .about:
             AboutView()
         }
+        }
+        // Tab 栏显隐由 TabBarAnimator 统一动画处理；不再交给 SwiftUI toolbar 闪现。
+        // 返回手势与顶栏都交给系统导航栏（原生固定栏 + 导航项转场）。
     }
 }
 

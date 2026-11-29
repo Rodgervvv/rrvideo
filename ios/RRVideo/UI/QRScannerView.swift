@@ -37,7 +37,7 @@ struct QRScannerScreen: View {
                             .font(.system(size: 15, weight: .semibold))
                             .foregroundStyle(.white)
                             .frame(width: 36, height: 36)
-                            .background(Circle().fill(Color.black.opacity(0.45)))
+                            .modifier(GlassCircleChrome())
                     }
                     Spacer()
                     Button {
@@ -47,7 +47,7 @@ struct QRScannerScreen: View {
                             .font(.system(size: 15, weight: .semibold))
                             .foregroundStyle(.white)
                             .frame(width: 36, height: 36)
-                            .background(Circle().fill(Color.black.opacity(0.45)))
+                            .modifier(GlassCircleChrome())
                     }
                 }
                 .padding(.horizontal, 18)

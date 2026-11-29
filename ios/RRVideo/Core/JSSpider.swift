@@ -154,8 +154,14 @@ final class JSSpider: @unchecked Sendable {
         guard site.runnable, !site.driver.isEmpty else {
             throw RRVideoError.unsupported(site.unsupported.isEmpty ? "该 JS 源不可运行" : site.unsupported)
         }
-        let timeout = max(8_000, min(45_000, site.timeoutMs > 0 ? site.timeoutMs : 25_000))
+        let timeout = max(8_000, min(45_000, site.effectiveTimeoutMs))
         let script = buildScript(site: site, method: method, args: args)
+        // 站点级 UA / header：在真正发请求的 Swift 侧合并（host.js 只读 options.headers）。
+        var context: [String: String] = site.extras?.header ?? [:]
+        let siteUA = site.ua.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !siteUA.isEmpty { context["User-Agent"] = siteUA }
+        JSHostHTTP.shared.setSiteContext(headers: context)
+        defer { JSHostHTTP.shared.setSiteContext(headers: [:]) }
         let result = await evaluate(script, filename: "spider:\(method)", timeoutMs: timeout)
         guard result.ok else {
             let message = result.error.trimmingCharacters(in: .whitespacesAndNewlines)

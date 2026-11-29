@@ -162,10 +162,13 @@ enum TitleCleaner {
     /// ★不与 `MediaKind` 共用关键词：Core 层必须能在 macOS 上脱离 SwiftUI 编译（回归脚本要用）。
     static func kindHint(_ typeName: String) -> KindHint {
         guard !typeName.isEmpty else { return .other }
-        let tvWords = ["剧", "动漫", "动画", "综艺", "真人秀", "脱口秀", "番剧", "少儿", "儿童"]
-        let movieWords = ["电影", "影片", "片"]
+        let tvWords = ["剧", "动漫", "综艺", "真人秀", "脱口秀", "番剧", "少儿", "儿童"]
+        // ★「动画片 / 剧情片 / 动作片」是电影，不是剧集。必须先按「片」判电影，
+        //   否则动画片会被当成 TV，IMDb 联想会错配到同名的剧集（疯狂动物城 → Zootopia+）。
+        if typeName.hasSuffix("片") || typeName.contains("电影") || typeName.contains("影片") {
+            return .movie
+        }
         if tvWords.contains(where: { typeName.contains($0) }) { return .tv }
-        if typeName.hasSuffix("片") || movieWords.contains(where: { typeName.contains($0) }) { return .movie }
         return .other
     }
 

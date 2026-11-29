@@ -1,13 +1,15 @@
-# RR影视 · 项目交接总览（2026-11-26 收整版）
+# RR影视 · 项目交接总览（2026-11-27 更新版）
 
 > **这份文档是「一页纸看清全项目」的入口。** 它不重复技术细节，只回答四个问题：
 > 这是什么 / 现在到哪一步 / 怎么跑起来 / 还剩什么。
 >
 > 深水区分别在这两份，**按需跳转，不要只看本文档就动手改代码**：
-> - 鸿蒙侧（ArkTS）→ [`HANDOFF.md`](HANDOFF.md)（1544 行，唯一权威）
-> - iOS 侧（SwiftUI）→ [`ios/HANDOFF.md`](ios/HANDOFF.md)（1052 行，唯一权威）
+> - 鸿蒙侧（ArkTS）→ [`harmony/HANDOFF.md`](harmony/HANDOFF.md)（约 730 行，唯一权威）
+> - iOS 侧（SwiftUI）→ [`ios/HANDOFF.md`](ios/HANDOFF.md)（约 1660 行，唯一权威）
 >
-> 最后收整：**2026-11-26**。本次只做收整（清理 + 文档校正 + 补一个交接坑），**没有改功能代码**。
+> 最后更新：**2026-11-28**（iOS 第二十一～三十一改：原生共享导航栏、系统返回手势、Tab 栏动画、
+> 搜索 `.searchable`、片源面板系统玻璃 sheet；修复 ATS 与播放历史/续播；添加源反馈与多仓自动首选）。
+> 正文 §5 保留 2026-11-26 那次「只做收整、不改功能」的记录。
 
 ---
 
@@ -18,13 +20,13 @@
 | 平台 | 目录 | 技术栈 | 代码规模 | 状态 |
 |---|---|---|---|---|
 | HarmonyOS | `entry/`（工程根） | ArkTS / ArkUI Stage，API 26 | 89 个 `.ets` / 33.7k 行 | **按需求已做完**，停在「待真机验收」 |
-| iOS | `ios/` | SwiftUI + UIKit，iOS 17+ | 53 个 `.swift` / 15.8k 行 | **主力在推**，模拟器全绿，真机基础验证 |
+| iOS | `ios/` | SwiftUI + UIKit，iOS 17+ | 56 个 `.swift` / 16.8k 行 | **主力在推**，模拟器全绿，真机基础验证 |
 
 两侧是**独立工程**，互相不影响（iOS 改动不碰 `entry/`，反之亦然）。
 `bundleName` 都是 `com.rodger.rrvideo`，但那是两个平台各自的独立应用，**不是同一个安装包**。
 
 **项目定位 = 技术资产 / 作品集母体，不作上架主体。**
-影视聚合形态与合规上架互斥（依据见根 `HANDOFF.md` §0.2，含判例与资质分析），别投入"上架"方向。
+影视聚合形态与合规上架互斥（依据见 `harmony/HANDOFF.md` §0.2，含判例与资质分析），别投入"上架"方向。
 
 ### 公开物红线（★对外展示/开源前必读）
 
@@ -42,18 +44,25 @@
 **iOS 侧**（模拟器 iPhone 18 Pro Max / iOS 27.2 实测）：
 
 ```text
-5 条 XCUITest 全绿（约 4 分钟）：
+11 条 XCUITest 全绿（约 6 分钟）：
   testHomeFlow / testHeroSwipe / testSearchStreaming
   testSearchKeyboardFollowsFocus / testSettingsAndSources
-7 个离线回归脚本全绿（macOS 直跑，不需要模拟器）：
+  testTabBarHidesOnSecondaryPages（二级页 Tab 栏必须消失）
+  testSystemSwipeBackPopsOneLevel（系统返回手势一次只回一层）
+  testCategorySystemBackTappable（系统返回键可点）
+  testSourceSheetNativeLook（片源面板系统玻璃、无关闭键）
+  testPlaybackProgressHistory（历史/续播/上次看到）
+  testAddSourceErrorVisibleInSheet（添加失败原因在弹层内可见）
+9 个离线回归脚本全绿（macOS 直跑，不需要模拟器）：
   adfilter / jse / spider-config / jsspider / series / classtree / ratings
+  / playback-recovery / homehero
 真机：iPhone 15 Pro Max 已签名安装成功（devicectl → App installed）
 ```
 
 覆盖链路：首页 Hero 轮播 → 分类二级页（内联筛选器）→ 详情（四平台评分）→ 起播（默认横屏）→
 横竖屏切换 → 播放设置面板 → 搜索流式上屏 → 我的/设置/源管理。
 
-**鸿蒙侧**：功能全部落地并编译通过、装机过，**只差真机逐项验收**（清单见根 `HANDOFF.md` §7.0）。
+**鸿蒙侧**：功能全部落地并编译通过、装机过，**只差真机逐项验收**（清单见 `harmony/HANDOFF.md` §7.0）。
 
 ### 2.2 明确还没验的（真机专属）
 
@@ -99,9 +108,12 @@ git 不跟踪空目录 → 目录空掉后 `xcodegen generate` 直接报
 `Target "RRVideoTests" has a missing source directory`。
 现在由 `Tests/PlaceholderTests.swift` 占位（本次收整新补，此前新人 clone 后第一次生成工程就失败）。
 
-### 3.2 鸿蒙（已定格，改前先读根 HANDOFF）
+### 3.2 鸿蒙（已定格，改前先读 `harmony/HANDOFF.md`）
 
 ```bash
+./harmony/scripts/build.sh              # 一键构建（内部就是下面这条 hvigor 命令）
+./harmony/scripts/build.sh --install    # 构建完再 hdc 安装
+
 export DEVECO_SDK_HOME="/Applications/DevEco-Studio.app/Contents/sdk"
 /Applications/DevEco-Studio.app/Contents/tools/node/bin/node \
   "/Applications/DevEco-Studio.app/Contents/tools/hvigor/bin/hvigorw.js" \
@@ -114,11 +126,11 @@ export DEVECO_SDK_HOME="/Applications/DevEco-Studio.app/Contents/sdk"
 ### 3.3 跑验收
 
 ```bash
-# iOS 八个离线探针（无需模拟器/真机，改广告/爬虫/分类/评分/恢复流程后必跑）
-cd ios && for p in adfilter jse spider-config jsspider series classtree ratings playback-recovery; do
+# iOS 九个离线探针（无需模拟器/真机，改广告/爬虫/分类/评分/恢复/首页推荐后必跑）
+cd ios && for p in adfilter jse spider-config jsspider series classtree ratings playback-recovery homehero; do
   bash scripts/$p-probe/run.sh || echo "FAILED: $p"; done
 
-# iOS UI 回归（模拟器，5 条约 4 分钟）
+# iOS UI 回归（模拟器，11 条约 6–7 分钟；需先起 rrmock）
 xcodebuild test -project RRVideo.xcodeproj -scheme RRVideo \
   -destination 'id=<SIM-UDID>' -derivedDataPath build/sim \
   -resultBundlePath /tmp/rr.xcresult -only-testing:RRVideoUITests/HomeFlowUITests
@@ -131,31 +143,56 @@ xcrun xcresulttool export attachments --path /tmp/rr.xcresult --output-path /tmp
 
 ```text
 RRVideo/
-├── HANDOFF.md              ★鸿蒙侧权威交接文档（1544 行）
-├── HANDOFF-总览.md          ★本文（一页纸入口）
-├── README.md               入口页（鸿蒙视角，指向 HANDOFF）
+├── HANDOFF-总览.md          ★本文（一页纸入口，先读这个）
+├── README.md               仓库入口页
 ├── entry/                  鸿蒙工程：ets 源码 / cpp(QuickJS) / rawfile 内置源
+├── harmony/                鸿蒙侧的文档与开发工具（不参与构建）
+│   ├── HANDOFF.md          ★鸿蒙侧权威交接文档（约 730 行）
+│   ├── docs/               鸿蒙专属调研：影视仓逆向移植规划 / AbilityKit 评估 / 附录(DoH·审计·核对)
+│   ├── tools/              离线测试台（JS 宿主台、去广告、封面链、图标、源合并）
+│   └── scripts/            build.sh（一键构建）/ genicon.py（APP 图标）
 ├── ios/                    iOS 工程（独立，有自己的 HANDOFF/README/project.yml）
-│   ├── HANDOFF.md          ★iOS 侧权威交接文档（1052 行）
+│   ├── HANDOFF.md          ★iOS 侧权威交接文档（约 1660 行）
 │   ├── RRVideo/            App 源码：App / Core / Playback / UI / Resources
 │   ├── ThirdParty/quickjs/ QuickJS 源码（有意入库，MIT，否则构建不可复现）
 │   ├── Tests/              单元测试（★不能空，见 §3.1）
-│   ├── UITests/            XCUITest：5 条用例，唯一能自动点 App 的路子
-│   └── scripts/            7 个离线探针 + rrmock 本地假源 + VLCKit 下载脚本
+│   ├── UITests/            XCUITest：11 条用例，唯一能自动点 App 的路子
+│   └── scripts/            9 个离线探针 + rrmock 本地假源 + VLCKit 下载脚本
 ├── docs/
-│   ├── screenshots/ios/    8 张截图基线（2026-11-26 部分重刷）
-│   ├── IOS_PORT_PLAN.md    iOS 移植方案书（「为什么这么设计」）
-│   └── 附录/               历史调研（DoH / 代码审计 / 文档核对）
-├── archive/                只读归档（旧规划与 v2.1 交接文档，**不要再参考**）
-├── tools/                  离线测试台 / 源维护 / 图标生成
-├── brand/logo/             品牌标识探索（SVG 源 + 各尺寸 PNG 渲染）
-├── scripts/                build.sh / clean.sh / genicon.py
-└── .workbuddy/memory/      Agent 长期记忆（人类请看 HANDOFF）
+│   ├── ios/                iOS 专属：IOS_PORT_PLAN.md / 搜索实现解析.md
+│   ├── screenshots/ios/    8 张截图基线（用 rrmock 假源拍摄，可公开）
+│   ├── archive/            只读归档（旧规划与 v2.1 交接文档，**不要再参考**）
+│   └── brand/logo/         品牌标识探索（SVG 源 + 各尺寸 PNG 渲染）
+├── scripts/clean.sh        ★跨平台：soft / deep 清理（两侧的构建产物一起管）
+├── .workbuddy/memory/      Agent 长期记忆（人类请看 HANDOFF）
+├── AppScope/ hvigor/ oh-package.json5 hvigorfile.ts build-profile.json5   ← 鸿蒙工程根配置
+└── .clangd .clang-tidy     ← 鸿蒙 C++ 的 clangd / tidy 配置（与 entry/src/main/cpp 配套）
 ```
+
+> **目录约定（2026-11-28 收整后）**：`entry/` 是鸿蒙 hvigor 工程根需要的固定结构，不能搬；
+> iOS 独立成 `ios/`；**鸿蒙专属的文档与工具一律进 `harmony/`**，iOS 文档进 `docs/ios/`，
+> 两侧都要用的（如 `scripts/clean.sh`）留在根。新增文件按这个规矩放，别再往根目录堆。
 
 ---
 
-## 5. 本次收整做了什么（2026-11-26）
+## 5. 本次收整做了什么
+
+### 5.0 目录收整（2026-11-28，第三十三批）
+
+仓库根原来混着两套平台的文档、工具、脚本和归档，多设备多 Agent 维护后已经分不清谁管谁。
+本次**只搬文件、改引用，没动一行功能代码**：
+
+- 鸿蒙专属的 `HANDOFF.md` / `tools/` / `build.sh` / `genicon.py` / 调研文档 → `harmony/`
+- iOS 专属文档 → `docs/ios/`；`archive/` `brand/` → `docs/archive/` `docs/brand/`
+- 跨平台的 `clean.sh` 留在根 `scripts/`（它同时清两侧产物）
+- `entry/` 是 hvigor 工程根要求的固定结构，**没有动**
+- 顺手删掉 `harmony/HANDOFF.md` 标题下 850 行「逐批改动流水」（内容与 §5 踩坑清单重复，追历史看 git）
+- 顺手修好 `build.sh` 的 CRLF 行尾（它此前用 `/bin/bash` 根本跑不起来）
+
+新布局与「以后新增文件往哪放」见 §4 目录地图。验证：九个 iOS 探针全绿 + 鸿蒙 `BUILD SUCCESSFUL`
++ iOS 编译 `BUILD SUCCEEDED` + 鸿蒙 JS 测试台用例通过。
+
+### 5.1 清理（工程 3.5G → 2.6G，2026-11-26）
 
 ### 5.1 清理（工程 3.5G → 2.6G）
 
@@ -184,14 +221,14 @@ RRVideo/
    - 远端仓库 `studyguy/rrvideo` → 实际 **`Rodgervvv/rrvideo`**；
    - 代理端口 `7897` → 实际 **`7890`**（且已写进仓库级 git config，无需手动加环境变量）；
    - `ios/HANDOFF.md` 说「`ios/` 整个目录未跟踪，先提交进 git」→ 早已入库（`26c0c9b`）；
-   - iOS 代码规模 40 文件/12.1k 行 → 实际 **53 文件/15.8k 行**；
+   - iOS 代码规模 40 文件/12.1k 行 → 实际 **56 文件/16.8k 行**；
    - 「工程未入库」从「已知风险 #1」里移除（已解除）。
 
 ### 5.3 没动的
 
 - **没改任何功能代码**（唯一新增文件是 `Tests/PlaceholderTests.swift`，只为补 target）。
 - **`build-profile.json5` 仍未入库**（含本机签名口令与绝对路径，这是既有约定，别改）。
-- `archive/`（360K，已入库的历史归档）保留 —— 它明确标注「只读、不要再参考」，删掉反而丢掉历史。
+- `docs/archive/`（360K，已入库的历史归档）保留 —— 它明确标注「只读、不要再参考」，删掉反而丢掉历史。
 
 ---
 
@@ -210,11 +247,12 @@ RRVideo/
 | type3 真实源验收 | 代码已完接（五入口 + `parses`），只有本地夹具证据；找一条真实 JS 源跑 |
 | 拼音搜索 | `ios/RRVideo/UI/SearchView.swift` |
 | 无障碍走查 | 全站 `accessibilityLabel`，重点 Hero / 播放器 / 海报网格 |
-| 鸿蒙侧 §7.0 那批真机验收 | 根 `HANDOFF.md` §7.0，设备插回即可闭环 |
+| 鸿蒙侧 §7.0 那批真机验收 | `harmony/HANDOFF.md` §7.0，设备插回即可闭环 |
 
 ### P2 · 保洁
 
-- `01-home` 截图仍是旧构图（Hero 已压到 1.22×/530），下次用假源重拍。
+- 截图基线已于 **2026-11-27** 用 rrmock 假源整体重刷（修正 `06-mine` / `07-search`
+  名实不符的旧图；二级页截图不再出现 Tab 栏）。
 - `UI/MineView.swift` 820+ 行塞了 6 个页面，**要拆但别和功能改动同批做**。
 
 ---

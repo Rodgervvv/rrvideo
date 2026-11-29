@@ -17,7 +17,7 @@ trap 'rm -rf "$OUT"' EXIT
 
 # Core 层这些文件都只 import Foundation —— 拿它们编 macOS 可执行文件不用动 UIKit/SwiftUI
 # （RLog 只 import os，macOS 上同样可用，少了它 MetaService 编不过）
-for f in Models.swift TextUtils.swift TitleMeta.swift MetaCache.swift RLog.swift \
+for f in Models.swift TextUtils.swift TitleMeta.swift TitleKey.swift MetaCache.swift RLog.swift \
          MetaService.swift TvmazeApi.swift RatingsApi.swift; do
   cp "$ROOT/RRVideo/Core/$f" "$OUT/$f"
 done

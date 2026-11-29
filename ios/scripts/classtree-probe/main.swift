@@ -90,24 +90,22 @@ check("剔除推荐/精选", names(ClassTree.topLevel(withRecommend)) == ["电�
 
 // MARK: - 分类页筛选器
 
-print("== 分类页筛选器（CMS）==")
+print("== 分类页筛选器（完全源驱动）==")
 let cmsClasses = [cls("1", "电影", "0"), cls("2", "连续剧", "0"),
                   cls("6", "动作片", "1"), cls("7", "喜剧片", "1"), cls("8", "爱情片", "1"),
                   cls("9", "国产剧", "2")]
-let cmsGroups = CategoryFilters.build(typeID: "1", classes: cmsClasses, kind: .cmsJSON, source: [])
-check("维度顺序", cmsGroups.map(\.key) == ["t", "by", "year", "area"], "\(cmsGroups.map(\.key))")
+let cmsGroups = CategoryFilters.build(typeID: "1", classes: cmsClasses, source: [])
+check("源没给 filters 时不合成任何维度", cmsGroups.map(\.key) == ["t"],
+      "\(cmsGroups.map(\.key))")
 check("类型来自子分类", names2(cmsGroups.first?.values) == ["动作片", "喜剧片", "爱情片"],
       "\(names2(cmsGroups.first?.values))")
-check("排序有最新/最热/评分", names2(cmsGroups[1].values) == ["最新", "最热", "评分"])
-check("年份 12 档", cmsGroups[2].values.count == 12, "\(cmsGroups[2].values.count)")
-check("地区含中国香港", cmsGroups[3].values.contains { $0.n == "中国香港" })
 
 print("== 子分类只有 1 个时不生成类型维度 ==")
-let singleChild = CategoryFilters.build(typeID: "2", classes: cmsClasses, kind: .cmsJSON, source: [])
+let singleChild = CategoryFilters.build(typeID: "2", classes: cmsClasses, source: [])
 check("只有 1 个子分类 → 无 t", !singleChild.contains { $0.key == "t" },
       "\(singleChild.map(\.key))")
 
-print("== 源给了维度就用源的 ==")
+print("== 源给了什么就只显示什么 ==")
 let sourceFilters = [
     FilterGroup(key: "year", name: "年代", values: [FilterValue(v: "2026", n: "2026"),
                                                    FilterValue(v: "2025", n: "2025")]),
@@ -116,32 +114,29 @@ let sourceFilters = [
     FilterGroup(key: "lang", name: "语言", values: [FilterValue(v: "国语", n: "国语"),
                                                    FilterValue(v: "粤语", n: "粤语")])
 ]
-let merged = CategoryFilters.build(typeID: "1", classes: cmsClasses, kind: .cmsJSON,
-                                   source: sourceFilters)
-check("源的年代覆盖兜底（只剩 2 档）",
-      merged.first { $0.key == "year" }?.values.count == 2,
-      "\(merged.first { $0.key == "year" }?.values.count ?? -1)")
-check("年代沿用源的名字", merged.first { $0.key == "year" }?.name == "年代")
+let merged = CategoryFilters.build(typeID: "1", classes: cmsClasses, source: sourceFilters)
+check("源的 year/class/lang 原样保留",
+      merged.map(\.key) == ["t", "year", "lang"], "\(merged.map(\.key))")
+check("年代沿用源的名字与 2 档",
+      merged.first { $0.key == "year" }?.name == "年代"
+          && merged.first { $0.key == "year" }?.values.count == 2)
 check("源的 class 映射为 t 且不重复",
       merged.filter { $0.key == "t" }.count == 1 && merged.first { $0.key == "t" }?.name == "类型")
-check("语言维度保留", merged.contains { $0.key == "lang" })
-check("排序仍在", merged.contains { $0.key == "by" })
+check("源没给排序 → 不合成 by", !merged.contains { $0.key == "by" })
 
-print("== Emby 维度 ==")
-let embyGroups = CategoryFilters.build(typeID: "abc", classes: [], kind: .emby,
+print("== Emby 也只显示源 filters ==")
+let embyGroups = CategoryFilters.build(typeID: "abc", classes: [],
                                        source: [FilterGroup(key: "genre", name: "类型",
                                                             values: [FilterValue(v: "动作", n: "动作")]),
                                                 FilterGroup(key: "rate", name: "分级",
                                                             values: [FilterValue(v: "PG-13", n: "PG-13")])])
-check("无年份维度（Emby 忽略年份过滤）", !embyGroups.contains { $0.key == "year" },
-      "\(embyGroups.map(\.key))")
-check("有排序/方向/观看",
-      ["by", "dir", "watched"].allSatisfy { key in embyGroups.contains { $0.key == key } },
+check("无本地合成的年份/方向/观看/排序",
+      !["year", "dir", "watched", "by"].contains { key in embyGroups.contains { $0.key == key } },
       "\(embyGroups.map(\.key))")
 check("源的 genre/rate 保留", embyGroups.contains { $0.key == "genre" } && embyGroups.contains { $0.key == "rate" })
 
 print("== 键名归一 ==")
-let orderGroups = CategoryFilters.build(typeID: "1", classes: cmsClasses, kind: .cmsJSON,
+let orderGroups = CategoryFilters.build(typeID: "1", classes: cmsClasses,
                                         source: [FilterGroup(key: "order", name: "排序",
                                                              values: [FilterValue(v: "desc", n: "倒序"),
                                                                       FilterValue(v: "asc", n: "正序")])])

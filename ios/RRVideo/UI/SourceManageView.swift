@@ -13,6 +13,10 @@ struct SourceManageView: View {
     @EnvironmentObject private var dialogs: DialogCenter
 
     @State private var editing: Site?
+    /// 正在切换的多仓仓库 URL（空 = 没在切换）
+    @State private var switchingRepo = ""
+    /// 切换仓库失败原因（内联显示，避免被 sheet/转场挡住）
+    @State private var switchError = ""
 
     private var config: ConfigEntry? { store.configs.first { $0.id == configID } }
     private var isBuiltin: Bool {
@@ -26,6 +30,15 @@ struct SourceManageView: View {
                 VStack(spacing: 18) {
                     if let config {
                         header(config)
+                        if let repos = config.repos, repos.count > 0 {
+                            repoSection(config, repos: repos)
+                            if !switchError.isEmpty {
+                                Text(switchError)
+                                    .font(.system(size: AppTheme.fsCaption))
+                                    .foregroundStyle(AppTheme.yellow)
+                                    .padding(.horizontal, 20)
+                            }
+                        }
                         if config.sites.isEmpty {
                             EmptyStateView(icon: "antenna.radiowaves.left.and.right.slash",
                                            title: "这个配置里没有片源了",
@@ -34,6 +47,7 @@ struct SourceManageView: View {
                             siteSection(config)
                         }
                         if isBuiltin { restoreSection }
+                        maintenanceSection(config)
                         tipSection
                     } else {
                         EmptyStateView(icon: "questionmark.folder", title: "配置不存在",
@@ -46,7 +60,8 @@ struct SourceManageView: View {
         }
         .navigationTitle("片源列表")
         .navigationBarTitleDisplayMode(.inline)
-        .toolbarBackground(AppTheme.background, for: .navigationBar)
+        .toolbarBackground(.hidden, for: .navigationBar)
+        .immersiveScrollEdge()
         .sheet(item: $editing) { site in
             SiteEditSheet(site: site) { name, api, searchable in
                 store.updateSite(configID: configID, siteKey: site.key,
@@ -95,6 +110,67 @@ struct SourceManageView: View {
         return "\(total) 个片源 · \(playable) 个可播放 · \(host)"
     }
 
+    // MARK: 多仓仓库
+
+    /// 多仓配置：列出所有仓库，当前仓库打勾；点其它仓库即切换（会重新抓取并替换片源）。
+    private func repoSection(_ config: ConfigEntry, repos: [ConfigRepo]) -> some View {
+        SettingsGroup(title: "仓库（\(repos.count)）",
+                      footer: "切换仓库会重新抓取该仓的片源列表；当前仓库的改动不会保留。") {
+            ForEach(Array(repos.enumerated()), id: \.element.id) { index, repo in
+                let current = repo.url == config.repoURL
+                Button {
+                    guard !current, switchingRepo.isEmpty else { return }
+                    switchError = ""
+                    switchingRepo = repo.url
+                    Task {
+                        do {
+                            try await store.switchRepo(configID: configID, repo: repo)
+                            if store.activeConfigID == configID,
+                               let updated = store.configs.first(where: { $0.id == configID }) {
+                                // 重新选中同一配置：把 activeSiteKey 指到新仓的第一个可用源，
+                                // 首页/搜索的 reload 才会立刻生效。
+                                store.selectConfig(updated)
+                            }
+                            // 切换面板可能已被返回手势收起：提示照样从根视图弹。
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
+                                dialogs.showToast("已切换到 \(repo.name)", icon: "checkmark.circle")
+                            }
+                        } catch {
+                            switchError = error.localizedDescription
+                        }
+                        switchingRepo = ""
+                    }
+                } label: {
+                    HStack(spacing: 10) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(repo.name)
+                                .font(.system(size: AppTheme.fsBody, weight: current ? .semibold : .regular))
+                                .foregroundStyle(AppTheme.text)
+                                .lineLimit(1)
+                            Text(repo.url)
+                                .font(.system(size: AppTheme.fsCaption))
+                                .foregroundStyle(AppTheme.tertiary)
+                                .lineLimit(1)
+                        }
+                        Spacer(minLength: 6)
+                        if switchingRepo == repo.url {
+                            ProgressView().controlSize(.small)
+                        } else if current {
+                            Image(systemName: "checkmark.circle.fill")
+                                .foregroundStyle(AppTheme.accent)
+                        }
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 10)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("repo-\(repo.name)")
+                if index < repos.count - 1 { RowDivider().padding(.leading, 16) }
+            }
+        }
+    }
+
     // MARK: 片源列表
 
     private func siteSection(_ config: ConfigEntry) -> some View {
@@ -120,17 +196,28 @@ struct SourceManageView: View {
             } label: {
                 VStack(alignment: .leading, spacing: 3) {
                     HStack(spacing: 6) {
-                        Text(site.displayName)
+                        Text(site.presentableName)
                             .font(.system(size: AppTheme.fsSubtitle))
                             .foregroundStyle(AppTheme.text)
                             .lineLimit(1)
-                        if !site.isPlayableSource {
-                            Text("不可用")
+                        // 能力徽标：不支持的协议优先显示（它比「不搜索」更能说明问题）。
+                        if let resolved = SourceCapabilityResolver.resolve(site).reason,
+                           resolved == .cspJava || resolved == .jarDex || resolved == .python
+                            || resolved == .unsupportedType || resolved == .driverUnresolvable {
+                            Text("协议不支持")
                                 .font(.system(size: AppTheme.fsBadge, weight: .semibold))
                                 .foregroundStyle(AppTheme.tertiary)
                                 .padding(.horizontal, 4)
                                 .padding(.vertical, 1)
                                 .background(Capsule().fill(AppTheme.surfaceRaised))
+                        } else {
+                            // 健康徽标（只有体检过的源才显示，避免整列都是「未检测」）。
+                            let state = SourceHealthStore.shared.state(for: site.key)
+                            if state != .unknown {
+                                Text(state.label)
+                                    .font(.system(size: AppTheme.fsBadge, weight: .semibold))
+                                    .foregroundStyle(healthColor(state))
+                            }
                         }
                         if !site.searchable {
                             Text("不搜索")
@@ -165,6 +252,20 @@ struct SourceManageView: View {
                 } label: {
                     Label("设为当前片源", systemImage: "checkmark.circle")
                 }
+                Button {
+                    retest([site])
+                } label: {
+                    Label("重新测试", systemImage: "bolt.horizontal")
+                }
+                // 被降权的源可以手动解除（用户定稿：不删除，可恢复）。
+                if SourceHealthStore.shared.state(for: site.key) == .demoted {
+                    Button {
+                        SourceHealthStore.shared.reset(key: site.key)
+                        dialogs.showToast("已解除置底", icon: "arrow.up.circle")
+                    } label: {
+                        Label("解除置底", systemImage: "arrow.up.circle")
+                    }
+                }
                 Divider()
                 Button(role: .destructive) {
                     confirmDelete(site, config: config)
@@ -190,18 +291,103 @@ struct SourceManageView: View {
         } else if !site.unsupported.isEmpty {
             parts.append(site.unsupported)
         }
+        // 测速信息：解析名字里的 `[493KB/s|3512ms|中]`，以可读形式放在副标题。
+        if let summary = site.label.speedSummary {
+            parts.append(summary)
+        }
+        // 不可运行的源把原因说清楚（不再只有一句「不可用」）。
+        let resolved = SourceCapabilityResolver.resolve(site)
+        if resolved.capability == .unrunnable, let copy = resolved.copy {
+            parts.append(copy.detail)
+        }
         return parts.joined(separator: " · ")
+    }
+
+    private func healthColor(_ state: HealthState) -> Color {
+        switch state {
+        case .healthy: return AppTheme.accent
+        case .slow, .suspect: return AppTheme.yellow
+        case .demoted, .banned: return AppTheme.tertiary
+        case .unknown: return AppTheme.tertiary
+        }
+    }
+
+    /// 手动重新测试：T1 延迟必测，可播的 CMS 源再抽样测一次吞吐。
+    private func retest(_ sites: [Site]) {
+        guard !sites.isEmpty else { return }
+        dialogs.showToast("正在测试 \(sites.count) 个源…", icon: "bolt.horizontal")
+        Task {
+            for site in sites {
+                let result = await SourceProbe.shared.probeLatency(site: site)
+                if result.ok {
+                    SourceHealthStore.shared.recordSuccess(key: site.key, latencyMs: result.latencyMs)
+                    // 抽样播放只在 CMS 可播源上做（type3 走 JS 引擎，代价太高）。
+                    if SourceCapabilityResolver.resolve(site).playable, !site.isEmby,
+                       site.kind == .cmsJSON || site.kind == .cmsXML {
+                        let throughput = await SourceProbe.shared.probeThroughput(site: site)
+                        if throughput.ok {
+                            SourceHealthStore.shared.recordSuccess(key: site.key,
+                                                                   throughputKBps: throughput.throughputKBps)
+                        }
+                    }
+                } else {
+                    SourceHealthStore.shared.recordFailure(key: site.key,
+                                                           failureClass: result.failureClass ?? "net",
+                                                           isOnline: NetworkMonitor.shared.isOnline)
+                }
+            }
+            dialogs.showToast("测试完成", icon: "checkmark.circle")
+        }
     }
 
     private func confirmDelete(_ site: Site, config: ConfigEntry) {
         dialogs.confirm(title: "删除片源",
-                        message: "将从「\(config.name)」中移除「\(site.displayName)」。收藏与历史不受影响，下次启动也不会自动恢复。",
+                        message: "将从「\(config.name)」中移除「\(site.presentableName)」。收藏与历史不受影响，下次启动也不会自动恢复。",
                         confirmTitle: "删除") {
             store.removeSite(configID: configID, siteKey: site.key)
         }
     }
 
     // MARK: 恢复内置源
+
+    /// 多仓配置的维护动作：测试全部 / 刷新此仓 / 只保留此仓 / 合并更多仓。
+    @ViewBuilder
+    private func maintenanceSection(_ config: ConfigEntry) -> some View {
+        SettingsGroup(title: "维护",
+                      footer: "「测试全部」会对每个可运行源做一次延迟探测，抽样播放只在 CMS 源上做。结果只影响排序与搜索集，不会删除任何源。") {
+            SettingRow(icon: "bolt.horizontal", title: "测试全部片源",
+                       subtitle: "重新测一遍延迟与速度，按结果重排",
+                       tint: AppTheme.accent) {
+                let sites = config.sites.filter { SourceCapabilityResolver.resolve($0).playable }
+                guard !sites.isEmpty else {
+                    dialogs.showAlert(title: "没有可测试的源", message: "当前配置里没有可运行的源。")
+                    return
+                }
+                retest(sites)
+            }
+            if let repos = config.repos, repos.count > 1 {
+                RowDivider()
+                SettingRow(icon: "arrow.clockwise", title: "刷新当前仓库",
+                           subtitle: "重新抓取「\(repoName(config))」并替换源（保留你的改名与删除）") {
+                    Task {
+                        if let report = await store.refreshActiveRepo(configID: config.id) {
+                            if let error = report.errorText {
+                                dialogs.showAlert(title: "刷新失败", message: error)
+                            } else {
+                                dialogs.showToast("已刷新 · \(report.totals.summaryText)",
+                                                  icon: "checkmark.circle")
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private func repoName(_ config: ConfigEntry) -> String {
+        guard let repos = config.repos, let activeID = config.activeRepoID else { return config.name }
+        return repos.first { SourceIdentity.repoID(for: $0.url) == activeID }?.name ?? config.name
+    }
 
     private var restoreSection: some View {
         SettingsGroup(title: "维护", footer: "恢复会按 App 包内的内置源清单重建本配置：已删除的源会回来，改过的名称与接口会被覆盖。") {

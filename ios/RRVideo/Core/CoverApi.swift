@@ -96,9 +96,14 @@ enum CoverApi {
 
     /// 验证 + 落盘：下载成功返回可用的 URL（此时图已在 HD 池里，换上去是瞬时的），失败返回空串。
     /// ★必须先落盘再换 UI：换 URL 时命中本地文件，解码快、不闪网络等待。
-    static func materialize(_ movie: Movie, _ candidate: CoverCandidate) async -> String {
+    static func materialize(_ movie: Movie,
+                            _ candidate: CoverCandidate,
+                            requirePortrait: Bool = false,
+                            minWidth: CGFloat = 0) async -> String {
         let image = await PosterStore.shared.image(urlString: candidate.url, hd: true)
-        guard image != nil else { return "" }
+        guard let image else { return "" }
+        if requirePortrait, image.size.height <= image.size.width * 1.05 { return "" }
+        if minWidth > 0, image.size.width < minWidth { return "" }
         commit(movie, candidate)
         return candidate.url
     }

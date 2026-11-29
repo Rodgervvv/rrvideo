@@ -237,7 +237,7 @@ static void rr_install_globals(rr_engine *engine) {
     JS_FreeValue(ctx, global);
 }
 
-void *rr_qjs_create(const char *host_js) {
+void *rr_qjs_create(const char *host_js, const char *files_dir) {
     rr_engine *engine = (rr_engine *)calloc(1, sizeof(rr_engine));
     if (!engine) return NULL;
 
@@ -259,6 +259,16 @@ void *rr_qjs_create(const char *host_js) {
         return NULL;
     }
     rr_install_globals(engine);
+
+    // ★必须在求值 host.js 之前设好：host.js 的 IIFE 里就会读 __filesDir 拼 storePath。
+    //   在 Swift 侧 ensureReady() 之后再赋全局是来不及的（已实测）。
+    if (files_dir && files_dir[0]) {
+        char prefix[1024];
+        snprintf(prefix, sizeof(prefix), "globalThis.__filesDir=%s;", files_dir);
+        JSValue injected = JS_Eval(engine->ctx, prefix, strlen(prefix), "<filesDir>",
+                                   JS_EVAL_TYPE_GLOBAL);
+        JS_FreeValue(engine->ctx, injected);
+    }
 
     if (host_js && host_js[0]) {
         engine->deadline_ms = monotonic_ms() + 10000;

@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// 首页 Feed：普通单源与聚合多源共用。
-/// 聚合模式按分类名跨源映射 typeId，并发取第一页，按片名归一去重。
+/// 聚合模式并发取所有源第一页，只去同源重复，跨源同名条目交给 SeriesMerge 合并（保留 N 个源）。
 @MainActor
 final class HomeFeedModel: ObservableObject {
     @Published private(set) var classes: [TypeClass] = []
@@ -24,6 +24,10 @@ final class HomeFeedModel: ObservableObject {
     private var classMap: [String: [TypeClass]] = [:]
     private var generation = 0
     private var feedKey = ""
+    /// 豆瓣本地缓存快照（只读、零网络），用于横幅选片的「热度/评分」信号。
+    private var heroRatings: [String: HeroRating] = [:]
+    /// 横幅片单代次：异步补到评分后，只允许最新一代改写 `heroMovies`。
+    private var heroRevision = 0
 
     var hasMore: Bool { page < pageCount }
 
@@ -44,6 +48,8 @@ final class HomeFeedModel: ObservableObject {
         movies = []
         seriesGroups = []
         heroMovies = []
+        heroRatings = [:]
+        heroRevision += 1
         classes = []
 
         await loadClasses(token: token)
@@ -154,36 +160,14 @@ final class HomeFeedModel: ObservableObject {
         for (_, list) in collected {
             merged.append(contentsOf: list.filter { !$0.name.isEmpty })
         }
-        if aggregate {
-            merged = dedupeByTitle(merged)
-        } else {
-            var seen = Set<String>()
-            merged = merged.filter { seen.insert($0.id).inserted }
-        }
+        // 聚合模式**不能按标题去重**：同一个节目在多个源的条目必须全部保留，
+        // 否则后面的 SeriesMerge 看不到其它源，卡片永远显示「1 个源」。
+        // 只去掉同源同 vodId 的重复；跨源合并交给 SeriesMerge。
+        var seen = Set<String>()
+        merged = merged.filter { seen.insert($0.id).inserted }
         return FetchResult(movies: merged, pageCount: max(1, maxPages))
     }
 
-    private func dedupeByTitle(_ list: [Movie]) -> [Movie] {
-        var best: [String: Movie] = [:]
-        var order: [String] = []
-        for movie in list {
-            let key = TitleMeta.normalized(movie.name).isEmpty ? movie.id : TitleMeta.normalized(movie.name)
-            guard let existing = best[key] else {
-                best[key] = movie
-                order.append(key)
-                continue
-            }
-            best[key] = richer(existing, movie)
-        }
-        return order.compactMap { best[$0] }
-    }
-
-    private func richer(_ lhs: Movie, _ rhs: Movie) -> Movie {
-        let lScore = (lhs.pic.isEmpty ? 0 : 2) + (lhs.remarks.isEmpty ? 0 : 1) + (TitleMeta.year(lhs) > 0 ? 1 : 0)
-        let rScore = (rhs.pic.isEmpty ? 0 : 2) + (rhs.remarks.isEmpty ? 0 : 1) + (TitleMeta.year(rhs) > 0 ? 1 : 0)
-        if rScore != lScore { return rScore > lScore ? rhs : lhs }
-        return TitleMeta.year(rhs) > TitleMeta.year(lhs) ? rhs : lhs
-    }
 
     private func apply(movies list: [Movie], page newPage: Int, pageCount: Int, append: Bool) {
         if append {
@@ -198,14 +182,41 @@ final class HomeFeedModel: ObservableObject {
             movies = merged
         } else {
             movies = list
-            // Hero 是编辑推荐位，取推荐流第一页里带海报的条目。
+            // Hero 是编辑推荐位，不是"列表前 8 个"：按新鲜度/年份/豆瓣缓存/连载状态打分，
+            // 再按系列去重、按类型限量混排（与鸿蒙 `buildHeroPicks` 同一套规则）。
             // 刷新/翻页不重置 Hero（`append == true` 走上面的分支），避免划到底部时首屏大图被换掉。
-            heroMovies = Array(list.filter { !$0.pic.isEmpty }.prefix(8))
-            if heroMovies.isEmpty { heroMovies = Array(list.prefix(5)) }
+            heroRevision += 1
+            let revision = heroRevision
+            heroMovies = HomeHeroPicker.pick(from: list, limit: 12, ratings: heroRatings)
+            loadHeroRatings(for: list, revision: revision)
         }
         page = newPage
         self.pageCount = max(1, pageCount)
         rebuildSeries()
+    }
+
+    /// 读豆瓣**本地缓存**补齐横幅选片的评分/热度信号，再重算一次片单。
+    /// 只查缓存（`MetaService.cached`），不会在首页发起豆瓣匹配 —— 与鸿蒙分工一致，
+    /// 否则十几张轮播每 5 秒一次查询会把匿名配额打满，详情页的评分跟着消失。
+    private func loadHeroRatings(for list: [Movie], revision: Int) {
+        Task { [weak self] in
+            guard let self else { return }
+            var ratings: [String: HeroRating] = [:]
+            for movie in list.prefix(120) where !movie.pic.isEmpty {
+                guard !Task.isCancelled else { return }
+                guard let bundle = await MetaService.shared.cached(movie),
+                      let douban = bundle.douban,
+                      douban.rating > 0 || douban.ratingCount > 0 else { continue }
+                ratings[movie.identity] = HeroRating(rating: douban.rating,
+                                                     ratingCount: douban.ratingCount)
+            }
+            guard !Task.isCancelled, revision == self.heroRevision else { return }
+            self.heroRatings = ratings
+            let picks = HomeHeroPicker.pick(from: self.movies, limit: 12, ratings: ratings)
+            if picks.map(\.id) != self.heroMovies.map(\.id) {
+                self.heroMovies = picks
+            }
+        }
     }
 
     /// 聚合模式下重建系列卡。单源模式清空。

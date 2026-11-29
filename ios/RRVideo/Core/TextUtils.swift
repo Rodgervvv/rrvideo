@@ -1,15 +1,32 @@
 import Foundation
 
+/// 单值容错解码：解不出来就 nil，不抛错。
+/// `@unchecked Sendable` 因为它只是解码期的临时包装，不外传。
+struct Failable<T: Decodable>: Decodable, @unchecked Sendable {
+    let value: T?
+
+    init(from decoder: Decoder) throws {
+        value = try? T(from: decoder)
+    }
+}
+
+
 enum JSONCleaner {
     static func clean(_ source: String) -> String {
         var text = source.trimmingCharacters(in: .whitespacesAndNewlines)
         if text.hasPrefix("\u{FEFF}") {
             text.removeFirst()
         }
-        if let start = text.firstIndex(of: "{"), let end = text.lastIndex(of: "}"), start < end {
-            text = String(text[start...end])
-        } else if let start = text.firstIndex(of: "["), let end = text.lastIndex(of: "]"), start < end {
-            text = String(text[start...end])
+        // ★根截取必须按「首个非空白字符」决定，不能先找 `{` 再退而求其次找 `[`：
+        //   根是数组 `[{…},{…}]` 时，先按 `{…}` 截取会把方括号丢掉，得到非法 JSON。
+        if let firstScalar = text.unicodeScalars.first(where: { !$0.properties.isWhitespace }) {
+            if firstScalar == "{", let start = text.firstIndex(of: "{"),
+               let end = text.lastIndex(of: "}"), start < end {
+                text = String(text[start...end])
+            } else if firstScalar == "[", let start = text.firstIndex(of: "["),
+                      let end = text.lastIndex(of: "]"), start < end {
+                text = String(text[start...end])
+            }
         }
 
         // 必须按 Unicode 标量遍历，不能按 Character。
@@ -46,6 +63,20 @@ enum JSONCleaner {
                 continue
             }
             if inString {
+                // ★字符串内的裸控制字符必须转义（2026-11-29 修）：
+                //   真实源里会出现 `"优<裸换行>酷"`（小盒子4K 仓有 3 处），JSONSerialization
+                //   会直接拒收整份配置。Python 的宽松模式能过，Swift 不能。
+                //   `\n` / `\r` / `\t` 保留语义，其余 U+0000–U+001F 丢弃（它们在 JSON 里本就非法）。
+                if !escaped, char.value < 0x20 {
+                    switch char {
+                    case "\n": output.append(contentsOf: "\\n".unicodeScalars)
+                    case "\r": output.append(contentsOf: "\\r".unicodeScalars)
+                    case "\t": output.append(contentsOf: "\\t".unicodeScalars)
+                    default: break
+                    }
+                    index = nextIndex
+                    continue
+                }
                 output.append(char)
                 if escaped {
                     escaped = false
@@ -125,11 +156,42 @@ enum JSONCleaner {
         guard let data = cleaned.data(using: .utf8) else {
             throw RRVideoError.parse("响应不是 UTF-8 文本")
         }
-        let value = try JSONSerialization.jsonObject(with: data)
+        let value: Any
+        do {
+            value = try JSONSerialization.jsonObject(with: data)
+        } catch {
+            // ★把「其实是网页」的情况从笼统的解析错误里拎出来：实测同一个多仓里
+            //   有 5 个仓返回的是下载页 / 导航页，用户看到「数据解析失败」无从下手。
+            if isHTMLPage(cleaned) {
+                throw RRVideoError.htmlPage("")
+            }
+            throw RRVideoError.parse("响应不是合法 JSON")
+        }
         guard let object = value as? [String: Any] else {
             throw RRVideoError.parse("JSON 根节点不是对象")
         }
         return object
+    }
+
+    /// 判断一段文本是不是 HTML 页面（下载页 / 导航页 / 被拦截页）。
+    /// 只认真正的文档开头，避免把正文里出现 `<` 的 JSON 误判。
+    static func isHTMLPage(_ text: String) -> Bool {
+        let head = text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        return head.hasPrefix("<!doctype") || head.hasPrefix("<html")
+            || head.hasPrefix("<head") || head.hasPrefix("<body")
+    }
+
+    /// 根节点是数组时用这个（多仓的顶层数组形态）。
+    static func array(from text: String) throws -> [[String: Any]] {
+        let cleaned = clean(text)
+        guard let data = cleaned.data(using: .utf8) else {
+            throw RRVideoError.parse("响应不是 UTF-8 文本")
+        }
+        let value = try JSONSerialization.jsonObject(with: data)
+        guard let array = value as? [[String: Any]] else {
+            throw RRVideoError.parse("JSON 根节点不是对象数组")
+        }
+        return array
     }
 }
 

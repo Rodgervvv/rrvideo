@@ -97,8 +97,25 @@ extension View {
 
 // MARK: - 玻璃圆钮
 
+/// 圆形交互按钮的玻璃底：iOS 26+ 用系统 Liquid Glass，低版本退回 ultraThinMaterial。
+struct GlassCircleChrome: ViewModifier {
+    func body(content: Content) -> some View {
+        if #available(iOS 26.0, *) {
+            content.glassEffect(.regular.interactive(), in: Circle())
+        } else {
+            content
+                .background(
+                    Circle()
+                        .fill(.ultraThinMaterial)
+                        .overlay(Circle().fill(AppTheme.glassThin))
+                )
+                .overlay(Circle().strokeBorder(AppTheme.glassLine, lineWidth: 0.5))
+        }
+    }
+}
+
 struct GlassCircleButton<Label: View>: View {
-    var size: CGFloat = 38
+    var size: CGFloat = 44
     var action: () -> Void
     @ViewBuilder var label: () -> Label
 
@@ -106,12 +123,7 @@ struct GlassCircleButton<Label: View>: View {
         Button(action: action) {
             label()
                 .frame(width: size, height: size)
-                .background(
-                    Circle()
-                        .fill(.ultraThinMaterial)
-                        .overlay(Circle().fill(AppTheme.glassThin))
-                )
-                .overlay(Circle().strokeBorder(AppTheme.glassLine, lineWidth: 0.5))
+                .modifier(GlassCircleChrome())
                 .foregroundStyle(AppTheme.glassText)
                 .contentShape(Circle())
         }
@@ -145,42 +157,6 @@ struct ChipView: View {
     }
 }
 
-// MARK: - 片源胶囊
-
-/// 参考图里那颗「EmbyMirages」：一枚浅色胶囊、一个状态点、一句源名，没有箭头也没有图标堆。
-/// 点击仍然打开原生的片源列表（`SourcePickerSheet`）。
-struct SourcePill: View {
-    var site: Site?
-    var action: () -> Void
-
-    private var title: String {
-        let name = site?.displayName ?? "选择片源"
-        return name.count > 10 ? String(name.prefix(10)) + "…" : name
-    }
-
-    var body: some View {
-        Button(action: action) {
-            HStack(spacing: 7) {
-                Circle()
-                    .fill(site == nil ? AppTheme.tertiary : AppTheme.green)
-                    .frame(width: 6, height: 6)
-                Text(title)
-                    .font(.system(size: 13, weight: .medium))
-                    .lineLimit(1)
-            }
-            .foregroundStyle(AppTheme.glassText)
-            .padding(.horizontal, 14)
-            .padding(.vertical, 10)
-            // 按内容自适应宽度，不再被外层撑满 —— 名字多长胶囊就多长。
-            .fixedSize(horizontal: true, vertical: false)
-            .background(Capsule().fill(.ultraThinMaterial))
-            .overlay(Capsule().fill(AppTheme.glassThin))
-            .overlay(Capsule().strokeBorder(AppTheme.glassLine, lineWidth: 0.5))
-        }
-        .buttonStyle(PressScaleButtonStyle(scale: 0.94))
-    }
-}
-
 // MARK: - 海报
 // `PosterImage` 已拆到 `UI/PosterImage.swift`（加载/重试/备用源/低清上报都在那边）。
 
@@ -196,7 +172,7 @@ struct PosterCard: View {
     var body: some View {
         Button(action: action) {
             VStack(alignment: .leading, spacing: 6) {
-                PosterImage(urlString: movie.pic)
+                PosterImage(urlString: movie.pic, movie: movie)
                     .frame(width: width, height: width * 1.42)
                     .overlay(alignment: .topTrailing) {
                         if !movie.remarks.isEmpty {
@@ -262,7 +238,7 @@ struct SeriesCard: View {
     var body: some View {
         Button(action: action) {
             VStack(alignment: .leading, spacing: 6) {
-                PosterImage(urlString: group.pic, alts: altPics)
+                PosterImage(urlString: group.pic, movie: group.pick, alts: altPics)
                     .frame(width: width, height: width * 1.42)
                     .overlay(alignment: .topLeading) {
                         if group.seasonCount > 1 {
@@ -464,19 +440,46 @@ struct RatingBadge: View {
     }
 }
 
-/// 多平台评分小药丸：图标 + 分数。
-/// 豆瓣仍用文字版 `RatingBadge`（辨识度高），IMDb / 烂番茄用图标，一行放得下四个渠道。
+/// 评分渠道的**品牌标识**。用各家的可识别字标/图形，不再用 film / seal / chart 这类
+/// 含义模糊的 SF Symbol —— 用户反馈「看不出是哪一家」。
+enum RatingBrand {
+    case imdb
+    case rtCritics
+    case rtAudience
+    case trakt
+
+    var tint: Color {
+        switch self {
+        case .imdb: return AppTheme.gold
+        case .rtCritics: return AppTheme.red
+        case .rtAudience: return AppTheme.accent
+        case .trakt: return AppTheme.red
+        }
+    }
+
+    var accessibilityName: String {
+        switch self {
+        case .imdb: return "IMDb"
+        case .rtCritics: return "烂番茄影评人"
+        case .rtAudience: return "烂番茄观众"
+        case .trakt: return "Trakt"
+        }
+    }
+}
+
+/// 多平台评分小药丸：品牌字标 + 分数。
+/// · IMDb：黄底黑字官方字标
+/// · 烂番茄：🍅 / 🍿 区分影评人与观众
+/// · Trakt：红底白字 wordmark
 struct RatingChip: View {
-    var symbol: String
+    var brand: RatingBrand
     var value: String
-    var tint: Color
-    var name: String
+
+    private var tint: Color { brand.tint }
 
     var body: some View {
         HStack(spacing: 3) {
-            Image(systemName: symbol)
-                .font(.system(size: 9, weight: .bold))
-                .foregroundStyle(tint)
+            mark
             Text(value)
                 .font(.system(size: AppTheme.fsLabel, weight: .bold))
                 .foregroundStyle(tint)
@@ -484,7 +487,33 @@ struct RatingChip: View {
         .padding(.horizontal, 7)
         .padding(.vertical, 3.5)
         .background(Capsule().fill(tint.opacity(0.12)))
-        .accessibilityLabel("\(name) \(value)")
+        .accessibilityLabel("\(brand.accessibilityName) \(value)")
+    }
+
+    @ViewBuilder
+    private var mark: some View {
+        switch brand {
+        case .imdb:
+            Text("IMDb")
+                .font(.system(size: 8, weight: .black))
+                .foregroundStyle(.black)
+                .padding(.horizontal, 3)
+                .padding(.vertical, 1)
+                .background(RoundedRectangle(cornerRadius: 3, style: .continuous)
+                    .fill(AppTheme.hex(0xF5C518)))
+        case .rtCritics:
+            Text("🍅").font(.system(size: 10))
+        case .rtAudience:
+            Text("🍿").font(.system(size: 10))
+        case .trakt:
+            Text("trakt")
+                .font(.system(size: 8, weight: .black))
+                .foregroundStyle(.white)
+                .padding(.horizontal, 3)
+                .padding(.vertical, 1)
+                .background(RoundedRectangle(cornerRadius: 3, style: .continuous)
+                    .fill(AppTheme.hex(0xED1C24)))
+        }
     }
 }
 

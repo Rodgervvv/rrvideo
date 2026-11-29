@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 @MainActor
 final class DetailModel: ObservableObject {
@@ -78,6 +79,26 @@ final class DetailModel: ObservableObject {
             guard token == loadToken else { return }
             if groups.isEmpty { errorText = error.localizedDescription }
         }
+
+        // 有些源的 `ids/detail` 端点会 403/超时，但 `search` 仍可用（红牛《掩耳盗邻 第二季》实测）。
+        // 详情没拿到播放串时，用片名回到同源搜索里找同 vodId/同名条目，避免「能搜到却一集都没有」。
+        if groups.isEmpty, let fallback = try? await service.search(site: site, keyword: movie.name, page: 1) {
+            guard token == loadToken else { return }
+            let target = fallback.list.first { $0.vodId == movie.vodId && !$0.playUrl.isEmpty }
+                ?? fallback.list.first { TitleMeta.normalized($0.name) == TitleMeta.normalized(movie.name) && !$0.playUrl.isEmpty }
+                ?? fallback.list.first { !$0.playUrl.isEmpty }
+            if let target {
+                var merged = target
+                merged.siteKey = movie.siteKey
+                if merged.pic.isEmpty { merged.pic = movie.pic }
+                if merged.content.isEmpty { merged.content = movie.content }
+                if merged.actor.isEmpty { merged.actor = movie.actor }
+                if merged.director.isEmpty { merged.director = movie.director }
+                movie = merged
+                apply(groups: PlayListParser.parseGroups(from: merged.playFrom, playURL: merged.playUrl), store: store)
+                if !groups.isEmpty { errorText = nil }
+            }
+        }
         isLoading = false
 
         await loadSimilar(site: site, token: token)
@@ -98,12 +119,6 @@ final class DetailModel: ObservableObject {
         if movie.actor.isEmpty, let actors = bundle.douban?.actors, !actors.isEmpty {
             movie.actor = actors
         }
-        if let group = currentGroup {
-            if let episode = group.episodes[safe: episodeIndex] {
-                store.recordOpen(movie: movie, episodeIndex: episodeIndex, episodeName: episode.name)
-            }
-        }
-
         // 多平台评分放在最后：豆瓣/简介已经上屏，IMDb/烂番茄慢慢补，慢也不挡内容。
         // Trakt 是可选凭据：设置页没填 client_id 就传空串，链路直接不请求、不显示该 chip。
         let resolved = await RatingsApi.lookup(movie, douban: bundle.douban,
@@ -130,8 +145,10 @@ final class DetailModel: ObservableObject {
         groups = newGroups
         guard !newGroups.isEmpty else { return }
         if let history = store.history.first(where: { $0.movie.identity == movie.identity }) {
-            groupIndex = min(max(0, history.episodeIndex), max(0, (newGroups.first?.episodes.count ?? 1) - 1))
-            episodeIndex = min(max(0, history.episodeIndex), max(0, (newGroups.first?.episodes.count ?? 1) - 1))
+            // 历史里只存了集号，没有线路号；默认在首页/当前线路里定位到同一集。
+            groupIndex = min(groupIndex, newGroups.count - 1)
+            let episodes = newGroups[groupIndex].episodes
+            episodeIndex = min(max(0, history.episodeIndex), max(0, episodes.count - 1))
         } else {
             groupIndex = min(groupIndex, newGroups.count - 1)
             episodeIndex = min(episodeIndex, max(0, (newGroups[groupIndex].episodes.count - 1)))
@@ -167,17 +184,27 @@ struct DetailView: View {
     @EnvironmentObject private var router: AppRouter
     @EnvironmentObject private var playback: PlaybackHost
     @EnvironmentObject private var dialogs: DialogCenter
-    @Environment(\.dismiss) private var dismiss
 
     @StateObject private var model: DetailModel
+    /// 多季列表：入口带进来的 + 自动跨源识别补齐的。
+    @State private var seasonRefs: [SeasonRef]
+    @State private var didDiscoverSeasons = false
     @State private var summaryExpanded = false
+    @State private var summaryWidth: CGFloat = 0
+    @State private var backdropLoaded = false
     @State private var favoritePulse = false
     @State private var showSources = false
-    @State private var backdropLoaded = false
+    /// 详情头部海报的高清地址（CoverApi 逐张解析）；空 = 还没升级。
+    @State private var hdCoverURL = ""
+    @State private var coverTask: Task<Void, Never>?
+    /// 页面是否还在屏幕上。用于兜住「加载完元数据时用户已经左滑返回」的自动起播竞态：
+    /// 详情加载包含豆瓣/IMDb/烂番茄，几秒后才结束；若此时页面已退，绝不能把播放器盖上来。
+    @State private var isOnScreen = true
 
     init(movie: Movie, seasons: [SeasonRef] = []) {
         self.movie = movie
         self.seasons = seasons
+        _seasonRefs = State(initialValue: seasons)
         _model = StateObject(wrappedValue: DetailModel(movie: movie))
     }
 
@@ -188,8 +215,6 @@ struct DetailView: View {
             ScrollView(showsIndicators: false) {
                 VStack(alignment: .leading, spacing: 18) {
                     header
-                    titleBlock
-                    actionRow
                     if model.isLoading && model.groups.isEmpty {
                         loadingBlock
                     } else if let error = model.errorText, model.groups.isEmpty {
@@ -197,31 +222,56 @@ struct DetailView: View {
                             Task { await model.load(store: store) }
                         }
                     } else {
-                        // 系列卡进来的带上各季：先给季切换条，再选具体集
-                        if seasons.count > 1 { seasonSelector }
-                        if model.groups.count > 1 { groupSelector }
-                        if let group = model.currentGroup { episodeGrid(group) }
+                        // 2026-11-26 八改：简介放选集上方；季/线路用系统 Menu 行，
+                        // 与 iOS 设置页一致，不再铺一排自绘胶囊。
                         summaryBlock
+                        if let group = model.currentGroup { episodeGrid(group) }
                         similarBlock
                     }
                 }
                 .padding(.bottom, 120)
             }
             .ignoresSafeArea(edges: .top)
-
-            navBar
+            // 系统导航栏（透明背景）现在负责顶栏：滚动边缘交给系统的 .soft 效果。
+            .immersiveScrollEdge()
         }
-        .toolbar(.hidden, for: .navigationBar)
-        .edgeSwipeBack(haptic: store.settings.swipeBackHaptic) { dismiss() }
-        .task {
-            model.configure(site: store.site(for: movie.siteKey) ?? store.activeSite)
-            if !model.didAutoPlay {
-                await model.load(store: store)
-                if store.settings.autoPlayOnDetail, !model.didAutoPlay {
-                    model.didAutoPlay = true
-                    play()
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItemGroup(placement: .topBarTrailing) {
+                if seasonRefs.count > 1 { seasonMenuButton }
+                Button {
+                    toggleFavorite()
+                } label: {
+                    Image(systemName: store.isFavorite(model.movie) ? "heart.fill" : "heart")
+                        .scaleEffect(favoritePulse ? 1.25 : 1)
+                        .foregroundStyle(store.isFavorite(model.movie) ? AppTheme.red : AppTheme.glassText)
                 }
+                .accessibilityLabel(store.isFavorite(model.movie) ? "取消收藏" : "收藏")
+
+                Button {
+                    showSources = true
+                } label: {
+                    Image(systemName: "arrow.triangle.2.circlepath")
+                        .foregroundStyle(AppTheme.glassText)
+                }
+                .accessibilityLabel("换源")
+                .accessibilityIdentifier("detail-source")
             }
+        }
+        .onAppear {
+            isOnScreen = true
+            seedHDCover()
+        }
+        .onDisappear {
+            isOnScreen = false
+            coverTask?.cancel()
+            coverTask = nil
+        }
+        .onChange(of: model.movie.id) { _, _ in
+            coverTask?.cancel()
+            coverTask = nil
+            hdCoverURL = ""
+            seedHDCover()
         }
         .sheet(isPresented: $showSources) {
             SourceSwitchSheet(movie: model.movie) { replacement in
@@ -231,60 +281,271 @@ struct DetailView: View {
                 Task { await model.load(store: store) }
             }
         }
+        .task {
+            model.configure(site: store.site(for: movie.siteKey) ?? store.activeSite)
+            // 多季识别不要等详情/元数据加载完：先用入口标题并发搜索，越快拿到 ≥2 季越早出按钮。
+            if !didDiscoverSeasons, seasonRefs.count <= 1 {
+                didDiscoverSeasons = true
+                Task { await discoverSeasons() }
+            }
+            if !model.didAutoPlay {
+                await model.load(store: store)
+                // ★关键：`model.load` 末尾还要拉豆瓣/IMDb/烂番茄，耗时以秒计；
+                //   用户在这期间左滑返回时 `.task` 已被取消，但 await 之后的代码仍会继续跑。
+                //   不拦这一下，就会「返回手势 → 几秒后播放器突然盖上来」。
+                guard !Task.isCancelled, isOnScreen else { return }
+                seedHDCover()
+                guard !Task.isCancelled, isOnScreen else { return }
+                if store.settings.autoPlayOnDetail, !model.didAutoPlay {
+                    model.didAutoPlay = true
+                    play()
+                }
+            }
+        }
     }
 
     // MARK: 头部
 
+    /// 参考海报式详情头：整张海报铺满顶部，标题/评分/播放按钮压在底部渐变上，
+    /// 不再用「模糊背景 + 左侧小海报」的老布局。
     private var header: some View {
-        ZStack(alignment: .bottomLeading) {
-            PosterImage(urlString: model.movie.pic, cornerRadius: 0, hd: true)
-                .frame(height: 430)
-                .blur(radius: 26)
-                .overlay(Color.black.opacity(0.42))
+        ZStack(alignment: .bottom) {
+            PosterImage(urlString: hdCoverURL.isEmpty ? model.movie.pic : hdCoverURL,
+                        movie: model.movie,
+                        cornerRadius: 0, hd: true, heroMode: true,
+                        reportLowRes: true, onLowRes: { _ in promoteCover() })
+                .frame(height: 600)
                 .clipped()
 
             LinearGradient(stops: [
-                .init(color: .black.opacity(0.35), location: 0),
-                .init(color: .clear, location: 0.35),
-                .init(color: AppTheme.background.opacity(0.75), location: 0.82),
+                .init(color: .black.opacity(0.25), location: 0),
+                .init(color: .clear, location: 0.28),
+                .init(color: .clear, location: 0.42),
+                .init(color: .black.opacity(0.38), location: 0.64),
+                .init(color: .black.opacity(0.82), location: 0.84),
                 .init(color: AppTheme.background, location: 1)
             ], startPoint: .top, endPoint: .bottom)
 
-            HStack(alignment: .bottom, spacing: 14) {
-                PosterImage(urlString: model.movie.pic, hd: true)
-                    .frame(width: 116, height: 164)
-                    .shadow(color: .black.opacity(0.45), radius: 18, y: 8)
-                VStack(alignment: .leading, spacing: 6) {
-                    if !model.movie.remarks.isEmpty {
-                        Text(model.movie.remarks)
-                            .font(.system(size: AppTheme.fsBadge, weight: .semibold))
+            VStack(spacing: 10) {
+                Text(model.movie.name)
+                    .font(.system(size: 27, weight: .heavy))
+                    .foregroundStyle(.white)
+                    .multilineTextAlignment(.center)
+                    .lineLimit(2)
+                    .minimumScaleFactor(0.8)
+                    .shadow(color: .black.opacity(0.45), radius: 10, y: 2)
+
+                HStack(spacing: 6) {
+                    if let score = headerScore {
+                        Image(systemName: "star.fill")
+                            .font(.system(size: 10, weight: .bold))
+                            .foregroundStyle(AppTheme.gold)
+                        Text(score)
+                            .font(.system(size: AppTheme.fsLabel, weight: .bold))
                             .foregroundStyle(.white)
-                            .padding(.horizontal, 7)
-                            .padding(.vertical, 3)
-                            .background(Capsule().fill(AppTheme.accent))
+                        Text("|").foregroundStyle(.white.opacity(0.35))
                     }
-                    Text(model.movie.name)
-                        .font(.system(size: 25, weight: .heavy))
-                        .foregroundStyle(.white)
-                        .lineLimit(3)
                     Text(metaLine)
-                        .font(.system(size: AppTheme.fsLabel))
-                        .foregroundStyle(.white.opacity(0.78))
-                        .lineLimit(2)
-                    if !model.movie.director.isEmpty || !model.movie.actor.isEmpty {
-                        Text("\(model.movie.director.isEmpty ? "" : "导演 \(model.movie.director)")\(model.movie.director.isEmpty || model.movie.actor.isEmpty ? "" : " · ")\(model.movie.actor.isEmpty ? "" : "主演 \(model.movie.actor)")")
-                            .font(.system(size: AppTheme.fsCaption))
-                            .foregroundStyle(.white.opacity(0.6))
-                            .lineLimit(2)
-                    }
+                        .font(.system(size: AppTheme.fsLabel, weight: .medium))
+                        .foregroundStyle(.white.opacity(0.82))
+                        .lineLimit(1)
                 }
-                .padding(.bottom, 6)
-                Spacer(minLength: 0)
+
+                if !heroFacts.isEmpty {
+                    Text(heroFacts)
+                        .font(.system(size: AppTheme.fsCaption))
+                        .foregroundStyle(.white.opacity(0.62))
+                        .lineLimit(1)
+                }
+
+                if hasOtherRatings {
+                    HStack(spacing: 5) {
+                        if !model.ratings.imdb.isEmpty {
+                            RatingChip(brand: .imdb, value: model.ratings.imdb)
+                        }
+                        if !model.ratings.rtCritics.isEmpty {
+                            RatingChip(brand: .rtCritics, value: model.ratings.rtCritics)
+                        }
+                        if !model.ratings.rtAudience.isEmpty {
+                            RatingChip(brand: .rtAudience, value: model.ratings.rtAudience)
+                        }
+                        if !model.ratings.trakt.isEmpty {
+                            RatingChip(brand: .trakt, value: model.ratings.trakt)
+                        }
+                    }
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.85)
+                }
+
+                Button {
+                    play()
+                } label: {
+                    HStack(spacing: 7) {
+                        Image(systemName: "play.fill").font(.system(size: 13, weight: .bold))
+                        Text(playButtonTitle(resume: currentResume))
+                            .font(.system(size: AppTheme.fsSubtitle, weight: .semibold))
+                            .lineLimit(1)
+                    }
+                    .foregroundStyle(.white)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 14)
+                    .background(Capsule().fill(AppTheme.accent))
+                    .shadow(color: AppTheme.accent.opacity(0.34), radius: 16, y: 6)
+                    .contentShape(Capsule())
+                }
+                .pressable(0.97)
+                .padding(.top, 4)
+                .accessibilityLabel(playButtonTitle(resume: currentResume))
             }
-            .padding(.horizontal, 16)
-            .padding(.bottom, 8)
+            .padding(.horizontal, 22)
+            .padding(.bottom, 22)
+            .frame(maxWidth: .infinity)
         }
-        .frame(height: 430)
+        .frame(height: 600)
+        .clipped()
+    }
+
+    private var headerScore: String? {
+        if !model.ratings.douban.isEmpty { return model.ratings.douban }
+        guard model.doubanRating > 0 else { return nil }
+        return String(format: "%.1f", model.doubanRating)
+    }
+
+    private var hasOtherRatings: Bool {
+        !model.ratings.imdb.isEmpty || !model.ratings.rtCritics.isEmpty
+            || !model.ratings.rtAudience.isEmpty || !model.ratings.trakt.isEmpty
+    }
+
+    private var heroFacts: String {
+        var parts: [String] = []
+        if seasonRefs.count > 1 { parts.append("共\(seasonRefs.count)季") }
+        if let group = model.currentGroup { parts.append("\(group.episodes.count)集") }
+        if !model.movie.remarks.isEmpty { parts.append(model.movie.remarks) }
+        return parts.joined(separator: " · ")
+    }
+
+    /// 详情头图的高清：先读 `CoverApi.cached`，没有才走封面链（源站升清 → 豆瓣 → 百科 → TVmaze）。
+    /// 只跑一轮；`PosterImage` 的低清上报作为触发，和首页 Hero 共用同一套源链。
+    private func seedHDCover() {
+        let movie = model.movie
+        guard hdCoverURL.isEmpty,
+              let hit = CoverApi.cached(siteKey: movie.siteKey, vodId: movie.vodId) else { return }
+        hdCoverURL = hit.url
+    }
+
+    private func promoteCover() {
+        let movie = model.movie
+        guard hdCoverURL.isEmpty, coverTask == nil else { return }
+        coverTask = Task {
+            defer { coverTask = nil }
+            if let hit = CoverApi.cached(siteKey: movie.siteKey, vodId: movie.vodId) {
+                if !Task.isCancelled, model.movie.id == movie.id { hdCoverURL = hit.url }
+                return
+            }
+            var tried = Set<String>()
+            for _ in 0..<5 {
+                guard !Task.isCancelled else { return }
+                guard let candidate = await CoverApi.next(movie, tried: &tried) else { return }
+                let resolved = await CoverApi.materialize(movie, candidate, requirePortrait: true, minWidth: 700)
+                guard !Task.isCancelled, model.movie.id == movie.id else { return }
+                if !resolved.isEmpty {
+                    hdCoverURL = resolved
+                    return
+                }
+            }
+        }
+    }
+
+    /// 单季入口（首页/分类/详情）自动跨源找同系列其它季。
+    ///
+    /// 2026-11-27 十一改：不再等 `model.load`（含豆瓣/IMDb/RT，可能十几秒），也不要等所有源
+    /// 搜索完才更新按钮 —— 先搜当前源，拿到 ≥2 季立刻出按钮；其余源边搜边补。
+    private func discoverSeasons() async {
+        guard isOnScreen, seasonRefs.count <= 1 else { return }
+        let current = model.movie
+        guard TitleKey.seriesKey(current.name).count >= 2, isLikelySeries(current) else { return }
+
+        let key = TitleKey.seriesKey(current.name)
+        let query = TitleKey.displayBase(current.name)
+        var found: [Movie] = [current]
+
+        func publish() {
+            guard isOnScreen else { return }
+            let refs = SeriesSeasons.refs(from: found,
+                                          seriesKey: key,
+                                          preferredSiteKey: current.siteKey)
+            if refs.count > 1, refs.count > seasonRefs.count || seasonRefs.isEmpty {
+                seasonRefs = refs
+            }
+        }
+
+        // ① 当前源优先：同一源的搜索通常最快，且最可能包含全部季。
+        var searchedKeys = Set<String>()
+        if let site = store.site(for: current.siteKey) ?? store.activeSite {
+            searchedKeys.insert(site.key)
+            if isOnScreen,
+               let page = try? await SourceService().search(site: site, keyword: query, page: 1) {
+                found.append(contentsOf: page.list)
+                publish()
+            }
+        }
+
+        // ② 其余源并发补：每个源返回就重算一次，按钮不再等最慢的源。
+        var sites = store.searchableSites.filter { !searchedKeys.contains($0.key) }
+        if sites.isEmpty { return }
+        await withTaskGroup(of: [Movie].self) { group in
+            for site in sites {
+                group.addTask {
+                    (try? await SourceService().search(site: site, keyword: query, page: 1).list) ?? []
+                }
+            }
+            for await list in group {
+                guard isOnScreen else { return }
+                found.append(contentsOf: list)
+                publish()
+            }
+        }
+    }
+
+    private func isLikelySeries(_ movie: Movie) -> Bool {
+        if TitleKey.seasonOf(movie.name) > 0 { return true }
+        let type = movie.typeName
+        return ["剧", "动漫", "番", "综艺", "真人秀", "脱口秀", "纪录"].contains { type.contains($0) }
+    }
+
+    private var currentSeason: Int {
+        max(1, TitleKey.seasonOf(model.movie.name, fallback: TitleKey.seasonOf(movie.name)))
+    }
+
+    private var seasonMenuButton: some View {
+        Menu {
+            ForEach(seasonRefs) { ref in
+                Button {
+                    switchSeason(ref)
+                } label: {
+                    // 原生 Menu 列表；不用 leading checkmark，避免选中项文字被顶开。
+                    // 当前季用品牌色 + 半粗体标识，所有选项左对齐。
+                    Text(ref.label)
+                        .font(.system(size: AppTheme.fsBody,
+                                      weight: ref.season == currentSeason ? .semibold : .regular))
+                        .foregroundStyle(ref.season == currentSeason ? AppTheme.accent : AppTheme.text)
+                }
+                .accessibilityAddTraits(ref.season == currentSeason ? .isSelected : [])
+            }
+        } label: {
+            Image(systemName: "rectangle.stack.fill")
+                .foregroundStyle(AppTheme.glassText)
+        }
+        .menuOrder(.fixed)
+        .accessibilityIdentifier("detail-seasons")
+        .accessibilityLabel("切换季，当前第\(currentSeason)季")
+    }
+
+    private func switchSeason(_ ref: SeasonRef) {
+        guard ref.season != currentSeason else { return }
+        model.replace(movie: ref.movie,
+                      site: store.site(for: ref.movie.siteKey) ?? store.activeSite)
+        Task { await model.load(store: store) }
     }
 
     private var metaLine: String {
@@ -295,176 +556,13 @@ struct DetailView: View {
         return parts.joined(separator: " · ")
     }
 
-    private var navBar: some View {
-        HStack {
-            GlassCircleButton(size: 38) { dismiss() } label: {
-                Image(systemName: "chevron.left").font(.system(size: 16, weight: .semibold))
-            }
-            Spacer()
-            GlassCircleButton(size: 38) {
-                toggleFavorite()
-            } label: {
-                Image(systemName: store.isFavorite(model.movie) ? "heart.fill" : "heart")
-                    .font(.system(size: 16, weight: .semibold))
-                    .foregroundStyle(store.isFavorite(model.movie) ? AppTheme.red : AppTheme.glassText)
-                    .scaleEffect(favoritePulse ? 1.25 : 1)
-            }
-            ShareLink(item: shareText) {
-                Image(systemName: "square.and.arrow.up")
-                    .font(.system(size: 15, weight: .semibold))
-                    .frame(width: 38, height: 38)
-                    .background(Circle().fill(.ultraThinMaterial))
-                    .overlay(Circle().fill(AppTheme.glassThin))
-                    .overlay(Circle().strokeBorder(AppTheme.glassLine, lineWidth: 0.5))
-                    .foregroundStyle(AppTheme.glassText)
-            }
-            .pressable(0.9)
-        }
-        .padding(.horizontal, 14)
-        .padding(.top, 4)
-    }
-
-    private var shareText: String {
-        "\(model.movie.name)\(model.movie.year.isEmpty ? "" : " (\(model.movie.year))") — 来自 RR影视"
-    }
-
-    // MARK: 标题区
-
-    private var titleBlock: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            // 多评分渠道融入头部（与鸿蒙版定稿一致）：
-            // 不单独开板块、不加标题，直接 icon + 分数；有就显示、没有不显示，全空整行不渲染。
-            if model.ratings.hasAny() || model.meta?.baike != nil {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 6) {
-                        if !model.ratings.douban.isEmpty {
-                            RatingBadge(label: "豆瓣", value: model.ratings.douban, tint: AppTheme.green)
-                            if let count = model.meta?.douban?.ratingCount, count > 0 {
-                                Text("\(count / 10000 > 0 ? "\(count / 10000) 万" : "\(count)")人评分")
-                                    .font(.system(size: AppTheme.fsCaption))
-                                    .foregroundStyle(AppTheme.tertiary)
-                            }
-                            if model.meta?.douban?.matchLevel == 1 {
-                                Text("可能")
-                                    .font(.system(size: AppTheme.fsBadge))
-                                    .foregroundStyle(AppTheme.tertiary)
-                            }
-                        }
-                        if !model.ratings.imdb.isEmpty {
-                            RatingChip(symbol: "film.fill", value: model.ratings.imdb,
-                                       tint: AppTheme.gold, name: "IMDb")
-                        }
-                        if !model.ratings.rtCritics.isEmpty {
-                            RatingChip(symbol: "checkmark.seal.fill", value: model.ratings.rtCritics,
-                                       tint: AppTheme.red, name: "烂番茄影评人")
-                        }
-                        if !model.ratings.rtAudience.isEmpty {
-                            RatingChip(symbol: "popcorn.fill", value: model.ratings.rtAudience,
-                                       tint: AppTheme.accent, name: "烂番茄观众")
-                        }
-                        if !model.ratings.trakt.isEmpty {
-                            RatingChip(symbol: "chart.bar.fill", value: model.ratings.trakt,
-                                       tint: AppTheme.blue, name: "Trakt")
-                        }
-                        if model.meta?.baike != nil, model.meta?.douban == nil, !model.ratings.hasAny() {
-                            RatingBadge(label: "百科", value: "已匹配", tint: AppTheme.blue)
-                        }
-                        Spacer(minLength: 0)
-                    }
-                }
-                .scrollBounceBehavior(.basedOnSize)
-            }
-            HStack(spacing: 8) {
-                if model.site?.isEmby == true {
-                    RatingBadge(label: "Emby", value: model.site?.name ?? "", tint: AppTheme.blue)
-                }
-                if !model.movie.typeName.isEmpty {
-                    infoChip(model.movie.typeName, icon: "tag")
-                }
-                if !model.movie.area.isEmpty {
-                    infoChip(model.movie.area, icon: "globe.asia.australia")
-                }
-                Spacer()
-            }
-        }
-        .padding(.horizontal, 16)
-    }
-
-    private func infoChip(_ text: String, icon: String) -> some View {
-        HStack(spacing: 4) {
-            Image(systemName: icon).font(.system(size: 9, weight: .medium))
-            Text(text).font(.system(size: AppTheme.fsCaption))
-        }
-        .foregroundStyle(AppTheme.secondary)
-        .padding(.horizontal, 8)
-        .padding(.vertical, 4)
-        .background(Capsule().fill(AppTheme.surfaceRaised))
-    }
-
-    // MARK: 播放入口
-
-    private var actionRow: some View {
-        let resume = currentResume
-        return HStack(spacing: 10) {
-            Button {
-                play()
-            } label: {
-                HStack(spacing: 7) {
-                    Image(systemName: "play.fill").font(.system(size: 13, weight: .bold))
-                    Text(playButtonTitle(resume: resume))
-                        .font(.system(size: AppTheme.fsSubtitle, weight: .semibold))
-                        .lineLimit(1)
-                }
-                .foregroundStyle(.white)
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 13)
-                .background(RoundedRectangle(cornerRadius: 11, style: .continuous).fill(AppTheme.accent))
-                .shadow(color: AppTheme.accent.opacity(0.3), radius: 14, y: 5)
-            }
-            .pressable(0.98)
-
-            Button {
-                toggleFavorite()
-            } label: {
-                VStack(spacing: 2) {
-                    Image(systemName: store.isFavorite(model.movie) ? "heart.fill" : "heart")
-                        .font(.system(size: 16, weight: .semibold))
-                        .foregroundStyle(store.isFavorite(model.movie) ? AppTheme.red : AppTheme.secondary)
-                    Text(store.isFavorite(model.movie) ? "已收藏" : "收藏")
-                        .font(.system(size: 9))
-                        .foregroundStyle(AppTheme.tertiary)
-                }
-                .frame(width: 58, height: 46)
-                .background(RoundedRectangle(cornerRadius: 11, style: .continuous).fill(AppTheme.surface))
-            }
-            .pressable(0.95)
-
-            Button {
-                showSources = true
-            } label: {
-                VStack(spacing: 2) {
-                    Image(systemName: "arrow.triangle.2.circlepath")
-                        .font(.system(size: 15, weight: .semibold))
-                        .foregroundStyle(AppTheme.secondary)
-                    Text("换源")
-                        .font(.system(size: 9))
-                        .foregroundStyle(AppTheme.tertiary)
-                }
-                .frame(width: 58, height: 46)
-                .background(RoundedRectangle(cornerRadius: 11, style: .continuous).fill(AppTheme.surface))
-            }
-            .pressable(0.95)
-        }
-        .padding(.horizontal, 16)
-    }
-
     private var currentResume: ResumeSpot? {
         store.resume(movie: model.movie, episodeIndex: model.episodeIndex)
     }
 
     private func playButtonTitle(resume: ResumeSpot?) -> String {
         if let resume, resume.positionMs > 5000 {
-            return "续播 \(TitleMeta.durationText(resume.positionMs / 1000))"
+            return "继续播放 · 上次看到 \(TitleMeta.durationText(resume.positionMs / 1000))"
         }
         if let episode = model.currentEpisode {
             return "播放 · \(episode.name)"
@@ -485,10 +583,16 @@ struct DetailView: View {
     }
 
     private func play() {
+        // 页面已经退场（典型的：左滑返回/系统返回的同一帧里，某个延迟回调才走到这里）：
+        // 绝不能再起播，否则播放器会盖在上一页上。
+        guard isOnScreen else { return }
         guard let request = model.makeRequest() else {
             dialogs.showAlert(title: "无法播放", message: model.errorText ?? "该片源没有返回可播放的线路")
             return
         }
+        // 用户手动点播也算「已经播过」：从播放器返回详情页时，`.task` 会重跑，
+        // 没有这个标记且开着「详情页自动起播」的话会立刻再次弹出播放器。
+        model.didAutoPlay = true
         store.recordOpen(movie: model.movie, episodeIndex: model.episodeIndex,
                          episodeName: model.currentEpisode?.name ?? "")
         playback.start(request: request)
@@ -496,61 +600,41 @@ struct DetailView: View {
 
     // MARK: 线路 / 选集
 
-    /// 季切换（只有从系列卡进来、且确实多季时才出现）。
-    ///
-    /// 换了季等于换了一部片：走 `model.replace` 重新拉详情，
-    /// 不能只改 UI 上的高亮 —— 各季的 vodId 完全不同，只改高亮会播到上一季的地址。
-    private var seasonSelector: some View {
-        VStack(alignment: .leading, spacing: 9) {
-            Text("季")
-                .font(.system(size: AppTheme.fsBody, weight: .semibold))
-                .foregroundStyle(AppTheme.secondary)
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 8) {
-                    ForEach(seasons) { ref in
-                        ChipView(title: ref.label, isSelected: ref.season == currentSeason) {
-                            guard ref.season != currentSeason else { return }
-                            model.replace(movie: ref.movie,
-                                          site: store.site(for: ref.movie.siteKey) ?? store.activeSite)
-                            Task { await model.load(store: store) }
-                        }
+    /// 线路切换：放在「选集」标题同一行右侧，纯文字 + 下拉，无底色。
+    private var lineMenu: some View {
+        Menu {
+            ForEach(Array(model.groups.enumerated()), id: \.offset) { index, group in
+                Button {
+                    model.selectGroup(index)
+                } label: {
+                    if index == model.groupIndex {
+                        Label(group.from, systemImage: "checkmark")
+                    } else {
+                        Text(group.from)
                     }
                 }
-                .padding(.horizontal, 16)
             }
-        }
-        .padding(.top, 2)
-    }
-
-    private var currentSeason: Int {
-        max(1, TitleKey.seasonOf(model.movie.name, fallback: TitleKey.seasonOf(movie.name)))
-    }
-
-    private var groupSelector: some View {
-        VStack(alignment: .leading, spacing: 9) {
-            Text("线路")
-                .font(.system(size: AppTheme.fsBody, weight: .semibold))
-                .foregroundStyle(AppTheme.secondary)
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 8) {
-                    ForEach(Array(model.groups.enumerated()), id: \.offset) { index, group in
-                        ChipView(title: group.from, isSelected: model.groupIndex == index) {
-                            model.selectGroup(index)
-                        }
-                    }
-                }
-                .padding(.horizontal, 16)
+        } label: {
+            HStack(spacing: 4) {
+                Text(model.currentGroup?.from ?? "线路")
+                    .lineLimit(1)
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 9, weight: .semibold))
             }
+            .font(.system(size: AppTheme.fsLabel, weight: .medium))
+            .foregroundStyle(AppTheme.accent)
+            .contentShape(Rectangle())
         }
-        .padding(.top, 2)
+        .menuOrder(.fixed)
+        .accessibilityLabel("切换线路")
     }
 
     private func episodeGrid(_ group: PlayGroup) -> some View {
         VStack(alignment: .leading, spacing: 10) {
-            HStack {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Text("选集")
-                    .font(.system(size: AppTheme.fsBody, weight: .semibold))
-                    .foregroundStyle(AppTheme.secondary)
+                    .font(.system(size: AppTheme.fsTitle, weight: .bold))
+                    .foregroundStyle(AppTheme.text)
                 Text("\(group.episodes.count) 集")
                     .font(.system(size: AppTheme.fsCaption))
                     .foregroundStyle(AppTheme.tertiary)
@@ -560,65 +644,120 @@ struct DetailView: View {
                         .font(.system(size: AppTheme.fsCaption))
                         .foregroundStyle(AppTheme.tertiary)
                 }
+                if model.groups.count > 1 { lineMenu }
             }
-            .padding(.horizontal, 16)
 
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 62, maximum: 90), spacing: 8)], spacing: 8) {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 64, maximum: 92), spacing: 8)], spacing: 8) {
                 ForEach(Array(group.episodes.enumerated()), id: \.element.id) { index, episode in
                     let selected = index == model.episodeIndex
+                    let watched = isEpisodeWatched(index)
                     Button {
                         model.episodeIndex = index
                         if store.settings.autoPlayOnDetail { play() }
                     } label: {
-                        VStack(spacing: 2) {
-                            Text(episode.name)
-                                .font(.system(size: AppTheme.fsLabel, weight: selected ? .semibold : .regular))
-                                .foregroundStyle(selected ? Color.white : AppTheme.text)
-                                .lineLimit(1)
-                            if let spot = store.resume(movie: model.movie, episodeIndex: index),
-                               spot.positionMs > 5000 {
-                                Text(TitleMeta.durationText(spot.positionMs / 1000))
-                                    .font(.system(size: 8))
-                                    .foregroundStyle(selected ? Color.white.opacity(0.8) : AppTheme.accent)
+                        Text(episode.name)
+                            .font(.system(size: AppTheme.fsLabel, weight: selected ? .semibold : .medium))
+                            .foregroundStyle(selected ? Color.white : AppTheme.text)
+                            .lineLimit(1)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 10)
+                            .background(
+                                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                    .fill(selected ? AppTheme.accent : AppTheme.surfaceRaised)
+                            )
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                    .strokeBorder(selected ? Color.clear : AppTheme.divider, lineWidth: 0.5)
+                            )
+                            .overlay(alignment: .topTrailing) {
+                                // 已看过（有进度）的集数只打一个小圆点，不再显示时间；
+                                // 「上次看到几分几秒」只在选中后显示在上方播放按钮里。
+                                if watched {
+                                    Circle()
+                                        .fill(selected ? Color.white : AppTheme.accent)
+                                        .frame(width: 6, height: 6)
+                                        .padding(5)
+                                }
                             }
-                        }
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 8)
-                        .background(RoundedRectangle(cornerRadius: 7, style: .continuous)
-                            .fill(selected ? AppTheme.accent : AppTheme.surface))
-                        .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous)
-                            .strokeBorder(selected ? Color.clear : AppTheme.divider, lineWidth: 0.5))
                     }
                     .pressable(0.94)
+                    .accessibilityLabel("第\(index + 1)集 \(episode.name)")
+                    .accessibilityValue(watched ? "已看过" : "")
+                    .accessibilityAddTraits(selected ? .isSelected : [])
                 }
             }
-            .padding(.horizontal, 16)
         }
+        .padding(.horizontal, 16)
+    }
+
+    /// 这一集是否看过（历史最后观看的一集，或该集有续播点）。
+    private func isEpisodeWatched(_ index: Int) -> Bool {
+        if let history = store.history.first(where: { $0.movie.identity == model.movie.identity }),
+           history.episodeIndex == index, history.positionMs > 0 {
+            return true
+        }
+        if let spot = store.resume(movie: model.movie, episodeIndex: index), spot.positionMs > 0 {
+            return true
+        }
+        return false
     }
 
     // MARK: 简介
+
+    /// 只在 4 行装不下时才显示「展开全部」；用实际卡片宽度测量，不看字数猜。
+    private func summaryNeedsExpansion(_ text: String) -> Bool {
+        guard summaryWidth > 1 else { return false }
+        let font = UIFont.systemFont(ofSize: AppTheme.fsBody)
+        let style = NSMutableParagraphStyle()
+        style.lineSpacing = 4
+        let width = max(1, summaryWidth - 28) // 卡片左右各 14pt padding
+        let rect = (text as NSString).boundingRect(
+            with: CGSize(width: width, height: .greatestFiniteMagnitude),
+            options: [.usesLineFragmentOrigin, .usesFontLeading],
+            attributes: [.font: font, .paragraphStyle: style],
+            context: nil
+        )
+        let collapsed = ceil(font.lineHeight * 4 + 4 * 3)
+        return rect.height > collapsed + 1
+    }
 
     @ViewBuilder
     private var summaryBlock: some View {
         let text = TitleMeta.cleanedSummary(model.displaySummary)
         if !text.isEmpty {
-            VStack(alignment: .leading, spacing: 8) {
-                Text("简介")
-                    .font(.system(size: AppTheme.fsBody, weight: .semibold))
-                    .foregroundStyle(AppTheme.secondary)
-                Text(text)
-                    .font(.system(size: AppTheme.fsBody))
-                    .foregroundStyle(AppTheme.secondary)
-                    .lineSpacing(4)
-                    .lineLimit(summaryExpanded ? nil : 4)
-                Button(summaryExpanded ? "收起" : "展开全部") {
-                    withAnimation(.easeInOut(duration: 0.22)) { summaryExpanded.toggle() }
+            VStack(alignment: .leading, spacing: 10) {
+                SectionTitle(title: "简介")
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(text)
+                        .font(.system(size: AppTheme.fsBody))
+                        .foregroundStyle(AppTheme.secondary)
+                        .lineSpacing(4)
+                        .lineLimit(summaryExpanded ? nil : 4)
+                    if summaryNeedsExpansion(text) {
+                        Button(summaryExpanded ? "收起" : "展开全部") {
+                            withAnimation(.easeInOut(duration: 0.22)) { summaryExpanded.toggle() }
+                        }
+                        .font(.system(size: AppTheme.fsLabel, weight: .medium))
+                        .foregroundStyle(AppTheme.accent)
+                    }
                 }
-                .font(.system(size: AppTheme.fsLabel, weight: .medium))
-                .foregroundStyle(AppTheme.accent)
+                .padding(14)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(
+                    GeometryReader { proxy in
+                        Color.clear
+                            .onAppear { summaryWidth = proxy.size.width }
+                            .onChange(of: proxy.size.width) { _, width in summaryWidth = width }
+                    }
+                )
+                .background(
+                    RoundedRectangle(cornerRadius: 14, style: .continuous).fill(AppTheme.surfaceRaised)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .strokeBorder(AppTheme.divider, lineWidth: 0.5)
+                )
             }
-            .padding(14)
-            .background(RoundedRectangle(cornerRadius: AppTheme.radius, style: .continuous).fill(AppTheme.surface))
             .padding(.horizontal, 16)
         }
     }
@@ -659,16 +798,24 @@ struct DetailView: View {
 
 // MARK: - 换源
 
+private struct SourceSwitchRow: Identifiable {
+    var site: Site
+    var movies: [Movie] = []
+    var loading = true
+    var error: String?
+    var id: String { site.key }
+}
+
 struct SourceSwitchSheet: View {
     var movie: Movie
     var onPick: (Movie) -> Void
 
     @EnvironmentObject private var store: AppStore
     @Environment(\.dismiss) private var dismiss
-    @State private var keyword: String = ""
-    @State private var results: [Movie] = []
+    @State private var keyword = ""
+    @State private var rows: [SourceSwitchRow] = []
     @State private var loading = false
-    @State private var errors: [String] = []
+    @State private var generation = 0
 
     var body: some View {
         NavigationStack {
@@ -686,47 +833,29 @@ struct SourceSwitchSheet: View {
                 .background(RoundedRectangle(cornerRadius: 9).fill(AppTheme.surface))
                 .padding(16)
 
-                if results.isEmpty && !loading {
-                    EmptyStateView(icon: "arrow.triangle.2.circlepath",
-                                   title: "没有找到其他来源",
-                                   message: errors.first ?? "试试更短的关键词")
+                if visibleRows.isEmpty {
+                    if loading {
+                        VStack(spacing: 10) {
+                            ProgressView().tint(AppTheme.accent)
+                            Text("正在搜索可用片源…")
+                                .font(.system(size: AppTheme.fsCaption))
+                                .foregroundStyle(AppTheme.tertiary)
+                        }
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    } else {
+                        EmptyStateView(icon: "arrow.triangle.2.circlepath",
+                                       title: "没有找到其他来源",
+                                       message: "试试更短的关键词")
+                    }
                 } else {
                     ScrollView {
-                        LazyVStack(spacing: 0) {
-                            ForEach(results) { item in
-                                Button {
-                                    onPick(item)
-                                    dismiss()
-                                } label: {
-                                    HStack(spacing: 10) {
-                                        PosterImage(urlString: item.pic)
-                                            .frame(width: 48, height: 68)
-                                        VStack(alignment: .leading, spacing: 3) {
-                                            Text(item.name)
-                                                .font(.system(size: AppTheme.fsBody, weight: .medium))
-                                                .foregroundStyle(AppTheme.text)
-                                                .lineLimit(1)
-                                            Text(store.site(for: item.siteKey)?.displayName ?? item.siteKey)
-                                                .font(.system(size: AppTheme.fsCaption))
-                                                .foregroundStyle(AppTheme.accent)
-                                            Text(item.metaLine)
-                                                .font(.system(size: AppTheme.fsBadge))
-                                                .foregroundStyle(AppTheme.tertiary)
-                                                .lineLimit(1)
-                                        }
-                                        Spacer()
-                                        if item.identity == movie.identity {
-                                            Text("当前")
-                                                .font(.system(size: AppTheme.fsBadge))
-                                                .foregroundStyle(AppTheme.tertiary)
-                                        }
-                                    }
-                                    .padding(.horizontal, 16)
-                                    .padding(.vertical, 9)
-                                    .contentShape(Rectangle())
+                        LazyVStack(alignment: .leading, spacing: 0) {
+                            ForEach(visibleRows) { row in
+                                sourceHeader(row)
+                                ForEach(row.movies) { item in
+                                    movieRow(item)
                                 }
-                                .buttonStyle(.plain)
-                                RowDivider().padding(.leading, 74)
+                                RowDivider().padding(.leading, 16)
                             }
                         }
                     }
@@ -745,34 +874,92 @@ struct SourceSwitchSheet: View {
         .presentationDetents([.medium, .large])
     }
 
+    /// 只显示真正搜到内容的源；无结果/失败的源不占列表。
+    private var visibleRows: [SourceSwitchRow] {
+        rows.filter { !$0.movies.isEmpty }
+    }
+
+    private func sourceHeader(_ row: SourceSwitchRow) -> some View {
+        HStack(spacing: 8) {
+            Text(row.site.presentableName)
+                .font(.system(size: AppTheme.fsBody, weight: .semibold))
+                .foregroundStyle(AppTheme.text)
+            Text("\(row.movies.count) 个结果")
+                .font(.system(size: AppTheme.fsCaption))
+                .foregroundStyle(AppTheme.tertiary)
+            Spacer()
+        }
+        .padding(.horizontal, 16)
+        .padding(.top, 12)
+        .padding(.bottom, 6)
+    }
+
+    private func movieRow(_ item: Movie) -> some View {
+        VStack(spacing: 0) {
+        Button {
+            onPick(item)
+            dismiss()
+        } label: {
+            HStack(spacing: 10) {
+                PosterImage(urlString: item.pic, movie: item)
+                    .frame(width: 48, height: 68)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(item.name)
+                        .font(.system(size: AppTheme.fsBody, weight: .medium))
+                        .foregroundStyle(AppTheme.text)
+                        .lineLimit(1)
+                    Text(item.metaLine)
+                        .font(.system(size: AppTheme.fsBadge))
+                        .foregroundStyle(AppTheme.tertiary)
+                        .lineLimit(1)
+                }
+                Spacer()
+                if item.identity == movie.identity {
+                    Text("当前")
+                        .font(.system(size: AppTheme.fsBadge))
+                        .foregroundStyle(AppTheme.tertiary)
+                }
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 8)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        RowDivider().padding(.leading, 74)
+        }
+    }
+
     private func search() async {
-        loading = true
-        errors = []
+        generation += 1
+        let token = generation
         let query = keyword.trimmingCharacters(in: .whitespaces).isEmpty ? movie.name : keyword
-        let sites = store.playableSites.filter { $0.isEmby == false }
-        var collected: [Movie] = []
-        var failed: [String] = []
-        await withTaskGroup(of: Result<[Movie], Error>.self) { group in
+        let sites = store.playableSites.filter { !$0.isEmby }
+        // 先把源列表本身铺出来，再逐个填结果；不再等所有源搜完才显示。
+        rows = sites.map { SourceSwitchRow(site: $0) }
+        loading = true
+        await withTaskGroup(of: (String, Result<[Movie], Error>).self) { group in
             for site in sites {
                 group.addTask {
                     do {
                         let page = try await SourceService().search(site: site, keyword: query, page: 1)
-                        return .success(page.list)
+                        return (site.key, .success(page.list))
                     } catch {
-                        return .failure(error)
+                        return (site.key, .failure(error))
                     }
                 }
             }
-            for await result in group {
+            for await (key, result) in group {
+                guard token == generation else { return }
+                guard let index = rows.firstIndex(where: { $0.site.key == key }) else { continue }
+                rows[index].loading = false
                 switch result {
-                case .success(let list): collected.append(contentsOf: list)
-                case .failure(let error): failed.append(error.localizedDescription)
+                case .success(let list):
+                    rows[index].movies = list
+                case .failure(let error):
+                    rows[index].error = error.localizedDescription
                 }
             }
         }
-        results = collected.filter { TitleMeta.normalized($0.name).contains(TitleMeta.normalized(query).prefix(6)) || TitleMeta.normalized(query).contains(TitleMeta.normalized($0.name).prefix(6)) }
-        if results.isEmpty { results = collected }
-        errors = failed
-        loading = false
+        if token == generation { loading = false }
     }
 }

@@ -22,6 +22,29 @@ final class JSHostHTTP: @unchecked Sendable {
     private let session: URLSession
     private let sandboxRoot: URL
 
+    /// 当前站点的 UA 与自定义请求头。
+    ///
+    /// ★为什么放在 Swift 侧而不是往 host.js 注入全局：`host.js` 的 `http()` 只读
+    ///   `options.headers`，全仓并不存在 `__siteUA` / `__siteHeaders` 这类符号，
+    ///   单纯设全局是无效的（2026-11-29 核证）。而 `host.js` 是外部资产不能改（§5.7），
+    ///   所以只能在真正发请求的位置——这里——合并。
+    ///   优先级：JS 显式传入的 headers > 站点 header > 默认 UA。
+    private var siteHeaders: [String: String] = [:]
+    private let siteHeadersLock = NSLock()
+
+    /// JS 每次 eval 前由 JSSpider 设置，eval 结束清空。
+    func setSiteContext(headers: [String: String]) {
+        siteHeadersLock.lock()
+        siteHeaders = headers
+        siteHeadersLock.unlock()
+    }
+
+    private func currentSiteHeaders() -> [String: String] {
+        siteHeadersLock.lock()
+        defer { siteHeadersLock.unlock() }
+        return siteHeaders
+    }
+
     private init() {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.timeoutIntervalForRequest = 20
@@ -120,6 +143,10 @@ final class JSHostHTTP: @unchecked Sendable {
         request.httpMethod = method
         request.timeoutInterval = max(5, min(60, timeout))
         request.cachePolicy = .reloadIgnoringLocalCacheData
+        // 站点级 header 先铺底，JS 显式传入的覆盖它（JS 更了解这次请求要什么）。
+        for (key, value) in currentSiteHeaders() where headers[key] == nil {
+            request.setValue(value, forHTTPHeaderField: key)
+        }
         for (key, value) in headers { request.setValue(value, forHTTPHeaderField: key) }
         if request.value(forHTTPHeaderField: "User-Agent") == nil {
             request.setValue(NetworkClient.defaultUA, forHTTPHeaderField: "User-Agent")
