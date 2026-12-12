@@ -174,9 +174,13 @@ actor CatalogResolver {
                                        batch: batchIndex + 1, batches: batches,
                                        running: runningNames,
                                        finished: false))
-                    // 够数就收工：跳出 `for await` 会隐式取消这一批剩下的任务，
-                    // 用户不用再等慢源。
-                    if best.count >= enoughMatches { break }
+                    // 够数就收工：跳出 `for await` 前必须 `group.cancelAll()` ——
+                    // 跳出循环**不会**自动取消子任务，group 仍会等它们跑完；主动取消才能让
+                    // 用户不必等慢源。
+                    if best.count >= enoughMatches {
+                        group.cancelAll()
+                        break
+                    }
                 }
             }
             // 批次结束：够数了下一次循环会 break，不满就继续下一批。

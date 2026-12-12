@@ -80,7 +80,8 @@
    （健康分 = 可用性 45% / 可靠度 25% / 延迟 20% / 吞吐 10%，来自导入与复检探测；当前源置顶）。
    ★与 `searchableSites` 的唯一区别：**不按 `searchSiteLimit` 截断**。
 2. **多轮分批并发**：`CatalogResolver.resolve(_:sites:batchSize:onUpdate:)` 按 `searchConcurrency`
-   切批，一批不够 2 个命中就开下一批；够 2 个就跳出 `for await`（隐式取消剩余任务）。
+   切批，一批不够 2 个命中就开下一批；够 2 个就 `group.cancelAll()` 后跳出 `for await`
+   （★跳出循环不会自动取消子任务，group 会一直等它们，必须主动取消）。
    批次大小 = 设置里的「并发检索数」，设置页已把原来的「搜索源数量」行删掉，只留这一行。
 3. **增量结果**：每搜完一个源就 `onUpdate(Progress)`（含增量 `matches`、`tried/total`、
    `batch/batches`、还在查的源名），`ResolveSheet` 边搜边渲染，不等整轮。
