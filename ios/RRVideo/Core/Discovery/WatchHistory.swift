@@ -79,12 +79,56 @@ enum WatchKey {
         return CatalogIdentity.kindFamily(.movie)
     }
 
-    /// 两条身份是否指同一部：标题有交集 + 形态族相同 + 年份为空或相差 ≤1。
-    static func matches(_ a: Identity, _ b: Identity) -> Bool {
-        guard a.kindFamily == b.kindFamily else { return false }
-        if let ya = a.year, let yb = b.year, abs(ya - yb) > 1 { return false }
-        let setB = Set(b.titles)
-        return a.titles.contains { setB.contains($0) }
+    /// 外部 ID（IMDb `tt…` / 豆瓣 subject id / TMDB / AniList），与 `CatalogIdentity` 同一套规则。
+    /// 用它比标题更可靠：英文名 ↔ 中文名的两边记录只要有一方登记过 ID 就能对上。
+    static func externalIDs(_ work: CatalogWork) -> [String] {
+        CatalogIdentity.externalIDs(work).sorted()
+    }
+}
+
+/// 「已看过」的只读索引：首页一次加载要对几百张卡、十几遍重建做比对，
+/// 逐条线性扫 `entries`（最多 300 条）× 每条标题集会卡主线程。
+///
+/// 这里预先按**标题**建倒排表，`contains` 只查这张卡自己的 2~3 个标题，
+/// 每个标题下通常只有 1 条记录。索引是 `final class`，由页面在
+/// 「已看过变化 / 首次加载」时构建一次，之后所有比对都复用它。
+final class WatchIndex {
+    private let entriesByTitle: [String: [WatchHistoryStore.Entry]]
+    /// 外部 ID（`imdb:tt…` / `douban:…`），跨语言比分标题更可靠。
+    private let externals: Set<String>
+
+    init(_ store: WatchHistoryStore) {
+        var map: [String: [WatchHistoryStore.Entry]] = [:]
+        var ids: Set<String> = []
+        for entry in store.entries {
+            for title in entry.titles {
+                map[title, default: []].append(entry)
+            }
+            ids.formUnion(entry.externals ?? [])
+        }
+        entriesByTitle = map
+        externals = ids
+    }
+
+    func contains(_ work: CatalogWork) -> Bool {
+        if !externals.isDisjoint(with: CatalogIdentity.externalIDs(work)) { return true }
+        return contains(WatchKey.identity(for: work))
+    }
+
+    func contains(_ movie: Movie) -> Bool {
+        contains(WatchKey.identity(for: movie))
+    }
+
+    func contains(_ identity: WatchKey.Identity) -> Bool {
+        guard identity.isUsable else { return false }
+        for title in identity.titles {
+            guard let entries = entriesByTitle[title] else { continue }
+            for entry in entries where entry.kindFamily == identity.kindFamily {
+                if let ya = entry.year, let yb = identity.year, abs(ya - yb) > 1 { continue }
+                return true
+            }
+        }
+        return false
     }
 }
 
@@ -110,6 +154,9 @@ struct WatchHistoryStore: Codable, Equatable, Sendable {
         var progress: Double?
         /// 来源片源 key（手动标记或片源播放时才有），用于「哪一部片被我标过」的追溯。
         var siteKey: String?
+        /// 外部 ID（`imdb:tt…` / `douban:…`）。目录条目带这些 ID 时优先用它比对，
+        /// 跨语言（英文名 ↔ 中文名）也能成立，不用依赖标题对齐。
+        var externals: [String]?
 
         var identity: WatchKey.Identity {
             WatchKey.Identity(titles: titles, year: year, kindFamily: kindFamily)
@@ -127,15 +174,15 @@ struct WatchHistoryStore: Codable, Equatable, Sendable {
 
     func contains(_ identity: WatchKey.Identity) -> Bool {
         guard identity.isUsable else { return false }
-        return entries.contains { WatchKey.matches($0.identity, identity) }
+        return entries.contains { entry in
+            guard entry.kindFamily == identity.kindFamily else { return false }
+            if let ya = entry.year, let yb = identity.year, abs(ya - yb) > 1 { return false }
+            return identity.titles.contains { entry.titles.contains($0) }
+        }
     }
 
     func contains(_ work: CatalogWork) -> Bool {
-        // ① 外部 ID 直查（最高置信，跨语言也成立）。
-        if let imdb = work.sources.lazy.compactMap(\.imdbID).first(where: { !$0.isEmpty }) {
-            if entries.contains(where: { $0.siteKey == "imdb:\(imdb)" }) { return true }
-        }
-        // ② 身份比对。
+        if !externalIDSet.isDisjoint(with: WatchKey.externalIDs(work)) { return true }
         return contains(WatchKey.identity(for: work))
     }
 
@@ -143,29 +190,49 @@ struct WatchHistoryStore: Codable, Equatable, Sendable {
         contains(WatchKey.identity(for: movie))
     }
 
+    /// 当前记录里去重合并后的外部 ID 集合（每次调用都重建；页面走 `WatchIndex`）。
+    private var externalIDSet: Set<String> {
+        var output: Set<String> = []
+        for entry in entries { output.formUnion(entry.externals ?? []) }
+        return output
+    }
+
     // MARK: - 写入
 
     /// 标记一条。返回是否**新增**（已存在时只刷新时间，不算新增）。
     @discardableResult
     mutating func mark(_ identity: WatchKey.Identity, progress: Double? = nil,
-                       siteKey: String? = nil, at date: Date = Date()) -> Bool {
+                       siteKey: String? = nil, externals: [String] = [],
+                       at date: Date = Date()) -> Bool {
         guard identity.isUsable else { return false }
-        if let index = entries.firstIndex(where: { WatchKey.matches($0.identity, identity) }) {
+        if let index = entries.firstIndex(where: { entry in
+            guard entry.kindFamily == identity.kindFamily else { return false }
+            if let ya = entry.year, let yb = identity.year, abs(ya - yb) > 1 { return false }
+            return identity.titles.contains { entry.titles.contains($0) }
+        }) {
             entries[index].watchedAt = date
             if let progress { entries[index].progress = progress }
             if let siteKey, !siteKey.isEmpty { entries[index].siteKey = siteKey }
+            if !externals.isEmpty {
+                var merged = Set(entries[index].externals ?? [])
+                merged.formUnion(externals)
+                entries[index].externals = Array(merged).sorted()
+            }
             return false
         }
         entries.insert(Entry(titles: identity.titles, year: identity.year,
                              kindFamily: identity.kindFamily, watchedAt: date,
-                             progress: progress, siteKey: siteKey), at: 0)
+                             progress: progress, siteKey: siteKey,
+                             externals: externals.isEmpty ? nil : Array(Set(externals)).sorted()),
+                       at: 0)
         trim()
         return true
     }
 
     @discardableResult
     mutating func mark(_ work: CatalogWork, progress: Double? = nil) -> Bool {
-        mark(WatchKey.identity(for: work), progress: progress)
+        return mark(WatchKey.identity(for: work), progress: progress,
+                    externals: WatchKey.externalIDs(work))
     }
 
     @discardableResult
@@ -178,7 +245,11 @@ struct WatchHistoryStore: Codable, Equatable, Sendable {
     @discardableResult
     mutating func unmark(_ identity: WatchKey.Identity) -> Bool {
         let count = entries.count
-        entries.removeAll { WatchKey.matches($0.identity, identity) }
+        entries.removeAll { entry in
+            guard entry.kindFamily == identity.kindFamily else { return false }
+            if let ya = entry.year, let yb = identity.year, abs(ya - yb) > 1 { return false }
+            return identity.titles.contains { entry.titles.contains($0) }
+        }
         return entries.count != count
     }
 

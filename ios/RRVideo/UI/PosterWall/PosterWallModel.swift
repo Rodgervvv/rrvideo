@@ -87,6 +87,9 @@ final class PosterWallModel: ObservableObject {
     private var currentProfile = TasteProfile()
     /// 最近一次重建推荐用的「已看过」快照（译文回写后重算推荐池要用）。
     private var currentWatched = WatchHistoryStore()
+    /// 已看过的只读索引：`publish` 每行到达都要重扫一次全部卡片，
+    /// 直接用 300 条记录线性比对会卡主线程（20 行 × 400 卡 × 300 条）。
+    private var watchIndex = WatchIndex(WatchHistoryStore())
 
     func markQueued(_ texts: [String]) {
         for text in texts { queuedTexts.insert(text) }
@@ -118,6 +121,7 @@ final class PosterWallModel: ObservableObject {
         let profile = settings.tasteProfile
         currentProfile = profile
         currentWatched = watched
+        watchIndex = WatchIndex(watched)
         let service = self.service
 
         // ★行的顺序要保留：取数是并发的，但跨行去重必须按栏目优先级决定「谁留下」，
@@ -165,7 +169,7 @@ final class PosterWallModel: ObservableObject {
             // ③ 回填「已看过」标记（`watched` 不参与目录缓存，只在展示层贴标签）。
             published[list.id] = Array(tuned.prefix(Self.rowDisplayLimit)).map { work in
                 var copy = work
-                copy.watched = currentWatched.contains(work)
+                copy.watched = watchIndex.contains(work)
                 return copy
             }
         }
@@ -179,6 +183,7 @@ final class PosterWallModel: ObservableObject {
     func applyWatched(_ watched: WatchHistoryStore, profile: TasteProfile) {
         currentWatched = watched
         currentProfile = profile
+        watchIndex = WatchIndex(watched)
         rows = rows.mapValues { list in
             list.map { work in
                 var copy = work
@@ -241,6 +246,7 @@ final class PosterWallModel: ObservableObject {
     func rebuildRecommendations(profile: TasteProfile, watched: WatchHistoryStore = WatchHistoryStore()) {
         currentProfile = profile
         currentWatched = watched
+        watchIndex = WatchIndex(watched)
         recommendPool = recommendedPool(profile: profile, excludingWatched: watched)
         recommendWorks = Array(recommendPool.prefix(Self.recommendHomeLimit))
     }
