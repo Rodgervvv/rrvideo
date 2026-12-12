@@ -505,14 +505,8 @@ struct SettingsView: View {
                             router.push(.configs)
                         }
                         RowDivider()
-                        SettingRow(icon: "list.number", title: "搜索源数量",
-                                   subtitle: "一次最多并发检索的源",
-                                   accessory: .value("\(store.settings.searchSiteLimit) 个")) {
-                            editSearchSiteLimit()
-                        }
-                        RowDivider()
-                        SettingRow(icon: "arrow.triangle.2.circlepath", title: "并发检索数",
-                                   subtitle: "全局同时在飞的源请求上限",
+                        SettingRow(icon: "list.number", title: "并发检索数",
+                                   subtitle: "每一轮同时检索的源数量；不够数会自动开下一轮",
                                    accessory: .value("\(store.settings.searchConcurrency)")) {
                             editSearchConcurrency()
                         }
@@ -554,25 +548,10 @@ struct SettingsView: View {
     }
 
 
-    private func editSearchSiteLimit() {
-        dialogs.showPrompt(
-            title: "搜索源数量",
-            message: "一次搜索最多并发检索多少个源（1–40）。源很多时调小可以省流量、更快出结果。",
-            placeholder: "例如 12",
-            initial: "\(store.settings.searchSiteLimit)",
-            confirmTitle: "保存"
-        ) { value in
-            let number = max(1, min(40, Int(value) ?? store.settings.searchSiteLimit))
-            store.settings.searchSiteLimit = number
-            store.saveSettings()
-            dialogs.showToast("搜索源数量：\(number)", icon: "checkmark")
-        }
-    }
-
     private func editSearchConcurrency() {
         dialogs.showPrompt(
             title: "并发检索数",
-            message: "全局同时在飞的源请求上限（2–16）。调低更省流量，调高搜索更快但更容易被源站限流。",
+            message: "每一轮同时检索的源数量（2–16）；一轮没找够会自动开下一轮。调低更省流量，调高搜索更快但更容易被源站限流。",
             placeholder: "例如 8",
             initial: "\(store.settings.searchConcurrency)",
             confirmTitle: "保存"

@@ -4,6 +4,12 @@ import SwiftUI
 ///
 /// 首次点开展示简介 + 匹配进度 + 来源；解析缓存命中时由调用方直接进详情，不弹这里。
 /// 无匹配时提供「收藏到想看 / 手动搜索」。
+///
+/// ★2026-12-12 改造（用户四点）：
+///   1. 源按质量顺序（`AppStore.searchableSites` 已由 `SourcePlanner` 按健康分排好）分批并发；
+///   2. 边搜边出结果：每搜完一个源就刷新列表，不等整轮结束；
+///   3. 状态不再用进度条，改成标题旁的转圈 + 「批 2/3 · 已查 5/20」文字；
+///   4. 多轮：第一批没凑够 2 个来源就继续下一批，直到找够或源用完。
 struct ResolveSheet: View {
     var work: CatalogWork
     @EnvironmentObject private var store: AppStore
@@ -12,8 +18,11 @@ struct ResolveSheet: View {
     @Environment(\.dismiss) private var dismiss
 
     @State private var matches: [CatalogResolver.Match] = []
-    @State private var attempted = 0
+    @State private var tried = 0
     @State private var total = 0
+    @State private var batch = 1
+    @State private var batches = 1
+    @State private var running: [String] = []
     @State private var isSearching = false
     @State private var didFinish = false
     @State private var translatedTitle: String?
@@ -25,9 +34,11 @@ struct ResolveSheet: View {
             ScrollView(showsIndicators: false) {
                 VStack(alignment: .leading, spacing: 14) {
                     introCard
-                    progressBlock
-                    if didFinish {
+                    statusLine
+                    if !matches.isEmpty {
                         resultsBlock
+                    } else if didFinish {
+                        noResults
                     }
                 }
                 .padding(.horizontal, 18)
@@ -37,6 +48,8 @@ struct ResolveSheet: View {
         .background(AppTheme.background)
         .presentationDetents([.medium, .large])
         .presentationDragIndicator(.visible)
+        // `.task` 在视图消失时由 SwiftUI 自动取消；`CatalogResolver.resolve` 的批次循环
+        // 会在取消点退出，不会继续把后面的源一轮轮打完。
         .task { await resolve() }
     }
 
@@ -72,6 +85,15 @@ struct ResolveSheet: View {
                 }
             }
             Spacer(minLength: 0)
+            // ★搜索状态放在头部右侧：一个转圈，而不是进度条。
+            //   用户 2026-12-12：「搜索状态不应该是进度条，而是改成一个转圈的 loading 状态，
+            //   并放在其他合适的位置」——标题旁边是最自然的位置，进度文字仍在下方。
+            if isSearching {
+                ProgressView()
+                    .controlSize(.small)
+                    .tint(AppTheme.accent)
+                    .accessibilityIdentifier("resolve-spinner")
+            }
         }
         .padding(.horizontal, 18)
         .padding(.top, 18)
@@ -91,66 +113,75 @@ struct ResolveSheet: View {
         }
     }
 
-    // MARK: - 进度
+    // MARK: - 进度文字（状态用头部转圈，这里只放一行「正在查 X · 已查 n/m」）
 
-    private var progressBlock: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                Text(isSearching ? "正在 \(total) 个片源中查找…" : (didFinish ? "查找完成" : "准备查找"))
-                    .font(.system(size: AppTheme.fsCaption))
-                    .foregroundStyle(AppTheme.secondary)
-                Spacer()
-                if isSearching, total > 0 {
-                    Text("\(attempted) / \(total)")
-                        .font(.system(size: AppTheme.fsCaption, weight: .medium))
-                        .foregroundStyle(AppTheme.tertiary)
-                }
+    private var statusLine: some View {
+        HStack(spacing: 7) {
+            if !matches.isEmpty {
+                Image(systemName: "checkmark.circle.fill")
+                    .font(.system(size: 12))
+                    .foregroundStyle(AppTheme.green)
             }
-            ProgressView(value: total > 0 ? Double(attempted) / Double(total) : 0)
-                .tint(AppTheme.accent)
+            Text(statusText)
+                .font(.system(size: AppTheme.fsCaption))
+                .foregroundStyle(AppTheme.secondary)
+                .lineLimit(1)
+            Spacer(minLength: 0)
         }
+        .frame(height: 16)
+        .accessibilityIdentifier("resolve-status")
     }
 
-    // MARK: - 结果
-
-    @ViewBuilder
-    private var resultsBlock: some View {
-        if matches.isEmpty {
-            noResults
-        } else {
-            VStack(alignment: .leading, spacing: 8) {
-                Text("找到 \(matches.count) 个来源")
-                    .font(.system(size: AppTheme.fsSubtitle, weight: .semibold))
-                    .foregroundStyle(AppTheme.text)
-                ForEach(matches) { match in
-                    matchRow(match)
-                }
-                HStack(spacing: 10) {
-                    Button {
-                        play(matches[0])
-                    } label: {
-                        Text("播放（\(siteName(of: matches[0]))）")
-                            .font(.system(size: AppTheme.fsSubtitle, weight: .semibold))
-                            .foregroundStyle(.white)
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 12)
-                            .background(Capsule().fill(AppTheme.accent))
-                    }
-                    Button {
-                        router.showSearch = true
-                        dismiss()
-                    } label: {
-                        Text("手动搜索")
-                            .font(.system(size: AppTheme.fsSubtitle))
-                            .foregroundStyle(AppTheme.secondary)
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 12)
-                            .background(Capsule().fill(AppTheme.controlBackground))
-                    }
-                }
-                .buttonStyle(PressScaleButtonStyle(scale: 0.95))
-                .padding(.top, 6)
+    private var statusText: String {
+        if didFinish {
+            return matches.isEmpty ? "没有找到可播放的来源" : "已找到 \(matches.count) 个来源，已查 \(tried)/\(total)"
+        }
+        if isSearching {
+            var parts: [String] = []
+            if let name = running.first {
+                parts.append("正在查 \(name)")
+            } else {
+                parts.append("正在查找")
             }
+            if batches > 1 { parts.append("第 \(batch)/\(batches) 批") }
+            parts.append("已查 \(tried)/\(total)")
+            return parts.joined(separator: " · ")
+        }
+        return "准备查找"
+    }
+
+    // MARK: - 结果（边搜边显示）
+
+    private var resultsBlock: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            ForEach(matches) { match in
+                matchRow(match)
+            }
+            HStack(spacing: 10) {
+                Button {
+                    play(matches[0])
+                } label: {
+                    Text("播放（\(siteName(of: matches[0]))）")
+                        .font(.system(size: AppTheme.fsSubtitle, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 12)
+                        .background(Capsule().fill(AppTheme.accent))
+                }
+                Button {
+                    router.showSearch = true
+                    dismiss()
+                } label: {
+                    Text("手动搜索")
+                        .font(.system(size: AppTheme.fsSubtitle))
+                        .foregroundStyle(AppTheme.secondary)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 12)
+                        .background(Capsule().fill(AppTheme.controlBackground))
+                }
+            }
+            .buttonStyle(PressScaleButtonStyle(scale: 0.95))
+            .padding(.top, 6)
         }
     }
 
@@ -252,25 +283,33 @@ struct ResolveSheet: View {
 
     private func resolve() async {
         guard !isSearching else { return }
-        let sites = store.searchableSites
+        // ★源顺序 = 质量顺序：`store.resolveSites` 由 `SourcePlanner.resolveCandidates` 产出，
+        //   已经按健康分（可用性/可靠度/延迟/吞吐，来自导入与复检的探测结果）降序排好，
+        //   当前源置顶；这里不截断，分批由 `CatalogResolver` 按并发数切。
+        let sites = store.resolveSites
         total = sites.count
-        attempted = 0
+        tried = 0
         if sites.isEmpty {
             didFinish = true
             return
         }
         isSearching = true
-        let optionTitle = work.title
-        let outcome = await CatalogResolver.shared.resolve(work, sites: sites) { done, all in
+        let batchSize = max(2, min(16, store.settings.searchConcurrency))
+        let outcome = await CatalogResolver.shared.resolve(work, sites: sites,
+                                                           batchSize: batchSize) { progress in
             Task { @MainActor in
-                attempted = done
-                total = all
+                matches = progress.matches
+                tried = progress.tried
+                total = progress.total
+                batch = progress.batch
+                batches = progress.batches
+                running = progress.running
+                if progress.finished { didFinish = true }
             }
         }
         matches = outcome.matches
         didFinish = true
         isSearching = false
-        _ = optionTitle
         await translateIfNeeded()
     }
 

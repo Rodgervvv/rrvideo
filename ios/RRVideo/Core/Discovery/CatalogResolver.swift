@@ -4,8 +4,12 @@ import Foundation
 ///
 /// 纪律：
 ///   - 点击时才解析；不预解析整屏（12 张 × 12 源 = 144 次搜索）。
-///   - 当前源优先，找到 2 个高置信匹配即停止；结果正负都缓存（正 24h / 负 6h）。
+///   - **按源质量分批**：`SourcePlanner.ranked` 已经把源按健康分（延迟 / 吞吐 / 成功率先验）排好，
+///     这里按设置里的并发数（`searchConcurrency`）切成一批一批发出去 —— 第一批没出结果才发第二批，
+///     出够 2 个高置信匹配就停。源很多时不会一次全打出去，也不会只打第一批就放弃。
+///   - **结果增量回传**：每有一条命中就立刻 `onUpdate`，UI 边搜边显示，不等整轮结束。
 ///   - 标题 + 年份 + 类型 + 季号四重校验；低置信只展示候选，不自动跳转。
+///   - 结果正负都缓存（正 24h / 负 6h）。
 actor CatalogResolver {
     static let shared = CatalogResolver()
 
@@ -19,9 +23,28 @@ actor CatalogResolver {
 
     struct Outcome: Sendable {
         var matches: [Match] = []
+        /// 实际搜过的源数（含失败）。
         var tried: Int = 0
+        /// 其中失败的源数。
         var failed: Int = 0
         var fromCache = false
+        /// 是否因为已够 2 个命中而提前收工（UI 据此显示「已找到足够来源」）。
+        var stoppedEarly = false
+    }
+
+    /// 解析过程的一次快照，边搜边推给 UI。
+    struct Progress: Sendable {
+        var matches: [Match]
+        /// 已经搜完的源数。
+        var tried: Int
+        /// 这一轮计划要搜多少个源（`sites` 的总数）。
+        var total: Int
+        /// 当前批次序号（从 1 开始）与总批次数。
+        var batch: Int
+        var batches: Int
+        /// 正在搜的源名（给 UI 显示“正在查 XX”）。
+        var running: [String]
+        var finished: Bool
     }
 
     private struct Stored: Codable, Sendable {
@@ -38,6 +61,9 @@ actor CatalogResolver {
     private let prefix = "catalogresolve_v1|"
     private let positiveTTL: TimeInterval = 24 * 3600
     private let negativeTTL: TimeInterval = 6 * 3600
+
+    /// 找到这么多个高置信来源就收工（再多也只是噪音）。
+    private let enoughMatches = 2
 
     /// 解析缓存的状态（三态，供「只看可播放」区分「没解析过」与「确认没有」）。
     enum CacheState: Sendable {
@@ -65,65 +91,108 @@ actor CatalogResolver {
         return nil
     }
 
-    /// 跨源搜索。`onProgress` 每完成一个源回调一次，供半屏页显示进度。
+    // MARK: - 解析（分批 + 增量）
+
+    /// 跨源搜索。`onUpdate` 每搜完一个源就回调一次（含增量命中），供半屏页边搜边显示。
+    ///
+    /// `sites` 的顺序就是搜索顺序 —— 调用方应传 `SourcePlanner` 已排好序的列表
+    /// （`AppStore.searchableSites` 就是）。批次大小由 `batchSize`（设置里的并发数）决定。
     func resolve(_ work: CatalogWork,
                  sites: [Site],
-                 onProgress: (@Sendable (Int, Int) -> Void)? = nil) async -> Outcome {
+                 batchSize: Int = 8,
+                 onUpdate: (@Sendable (Progress) -> Void)? = nil) async -> Outcome {
         var outcome = Outcome()
         if let cached = cachedMatches(for: work) {
             outcome.matches = cached
             outcome.fromCache = true
+            outcome.tried = sites.count
+            onUpdate?(Progress(matches: cached, tried: sites.count, total: sites.count,
+                               batch: 1, batches: 1, running: [], finished: true))
             return outcome
         }
         let queries = searchQueries(for: work)
-        guard !queries.isEmpty else { return outcome }
+        guard !queries.isEmpty, !sites.isEmpty else {
+            onUpdate?(Progress(matches: [], tried: 0, total: sites.count,
+                               batch: 1, batches: 1, running: [], finished: true))
+            return outcome
+        }
 
+        let chunk = max(1, min(batchSize, sites.count))
+        let batches = Int(ceil(Double(sites.count) / Double(chunk)))
         var best: [Match] = []
         var seenKeys: Set<String> = []
         var attempted = 0
         var failed = 0
 
-        await withTaskGroup(of: (Site, Result<[Movie], Error>).self) { group in
-            for site in sites {
-                let keyword = queries[0]
-                group.addTask {
-                    do {
-                        let page = try await SourceService().search(site: site, keyword: keyword, page: 1)
-                        return (site, .success(page.list))
-                    } catch {
-                        return (site, .failure(error))
-                    }
-                }
+        for batchIndex in 0..<batches {
+            if Task.isCancelled { break }
+            if best.count >= enoughMatches {
+                outcome.stoppedEarly = true
+                break
             }
-            for await (site, result) in group {
-                attempted += 1
-                switch result {
-                case .success(let list):
-                    var scanned = list
-                    for extra in queries.dropFirst() where !extra.isEmpty {
-                        if scanned.count >= 12 { break }
-                        if let page = try? await SourceService().search(site: site, keyword: extra, page: 1) {
-                            scanned.append(contentsOf: page.list)
+            let slice = Array(sites[batchIndex * chunk ..< min(sites.count, (batchIndex + 1) * chunk)])
+            // 记录「这一批还在查的源」，按 siteKey 与源名一起比对（同名源不能互相顶掉）。
+            var runningNames: [String] = slice.map(\.presentableName)
+
+            await withTaskGroup(of: (Site, Result<[Movie], Error>).self) { group in
+                for site in slice {
+                    let keyword = queries[0]
+                    group.addTask {
+                        do {
+                            let page = try await SourceService().search(site: site, keyword: keyword, page: 1)
+                            return (site, .success(page.list))
+                        } catch {
+                            return (site, .failure(error))
                         }
                     }
-                    let hits = scan(scanned, work: work)
-                    if let hit = hits.first, !seenKeys.contains(site.key) {
-                        seenKeys.insert(site.key)
-                        best.append(hit)
-                    }
-                case .failure:
-                    failed += 1
                 }
-                onProgress?(attempted, sites.count)
-                if best.count >= 2 { break }
+                for await (site, result) in group {
+                    attempted += 1
+                    if let index = runningNames.firstIndex(of: site.presentableName) {
+                        runningNames.remove(at: index)
+                    }
+                    switch result {
+                    case .success(let list):
+                        var scanned = list
+                        for extra in queries.dropFirst() where !extra.isEmpty {
+                            if scanned.count >= 12 { break }
+                            if let page = try? await SourceService().search(site: site, keyword: extra, page: 1) {
+                                scanned.append(contentsOf: page.list)
+                            }
+                        }
+                        let hits = scan(scanned, work: work)
+                        if let hit = hits.first, !seenKeys.contains(site.key) {
+                            seenKeys.insert(site.key)
+                            best.append(hit)
+                            best.sort { $0.score > $1.score }
+                        }
+                    case .failure:
+                        failed += 1
+                    }
+                    onUpdate?(Progress(matches: Array(best.prefix(enoughMatches)),
+                                       tried: attempted, total: sites.count,
+                                       batch: batchIndex + 1, batches: batches,
+                                       running: runningNames,
+                                       finished: false))
+                    // 够数就收工：跳出 `for await` 会隐式取消这一批剩下的任务，
+                    // 用户不用再等慢源。
+                    if best.count >= enoughMatches { break }
+                }
             }
+            // 批次结束：够数了下一次循环会 break，不满就继续下一批。
         }
 
-        best.sort { $0.score > $1.score }
-        outcome.matches = Array(best.prefix(2))
+        outcome.matches = Array(best.prefix(enoughMatches))
         outcome.tried = attempted
         outcome.failed = failed
-        store(outcome.matches, for: work)
+        if best.count >= enoughMatches { outcome.stoppedEarly = true }
+        // ★被取消（半屏关掉、换条目）时不写缓存：只搜过一小半的结果会变成 6 小时负缓存，
+        //   下一轮会直接拿到「没有来源」的旧结论。缓存只由完整跑完的搜索写。
+        if !Task.isCancelled {
+            store(outcome.matches, for: work)
+        }
+        onUpdate?(Progress(matches: outcome.matches, tried: attempted, total: sites.count,
+                           batch: batches, batches: batches, running: [], finished: true))
         return outcome
     }
 

@@ -72,6 +72,34 @@ final class SourcePlanner {
         return Array(candidates.prefix(limit))
     }
 
+    // MARK: - 目录解析用源集（多轮分批）
+
+    /// 新版首页「找片源」用的源集：**不按 `searchSiteLimit` 截断**。
+    ///
+    /// 与 `searchableSites` 的区别只在数量：目录解析是「一批一批往下找」，
+    /// 批次大小由调用方按 `searchSiteLimit` 切（见 `ResolveSheet` / `CatalogResolver.resolve`）。
+    /// 过滤条件与排序与搜索完全一致（当前源置顶、健康分降序、排除 blocked/banned/demoted）。
+    func resolveCandidates(_ input: Input) -> [Site] {
+        var candidates = input.sites.filter { site in
+            guard isUsable(site) else { return false }
+            guard site.searchable else { return false }
+            guard SourceCapabilityResolver.resolve(site).searchable else { return false }
+            if health.state(for: site.key) == .demoted, !input.settings.includeDemotedInSearch {
+                return false
+            }
+            return true
+        }
+        candidates = ranked(candidates)
+        if let key = input.activeSiteKey,
+           let current = input.sites.first(where: { $0.key == key }),
+           current.searchable, isUsable(current),
+           candidates.contains(where: { $0.key == current.key }) {
+            candidates.removeAll { $0.key == current.key }
+            candidates.insert(current, at: 0)
+        }
+        return candidates
+    }
+
     // MARK: - 换源候选
 
     /// 换源面板与自动换源用：全部可播源，按分数排序，失败原因随行带出。

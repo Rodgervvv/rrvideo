@@ -108,6 +108,12 @@ final class AppStore: ObservableObject {
         planner.searchableSites(plannerInput)
     }
 
+    /// 目录解析（新版首页「找片源」）用的源集：**不按 `searchSiteLimit` 截断**，
+    /// 由 `CatalogResolver` 按并发数分批往下找。过滤与排序同 `searchableSites`。
+    var resolveSites: [Site] {
+        planner.resolveCandidates(plannerInput)
+    }
+
     /// 换源面板与自动换源候选（按健康分排序）。
     var switchCandidates: [Site] {
         planner.switchCandidates(plannerInput)

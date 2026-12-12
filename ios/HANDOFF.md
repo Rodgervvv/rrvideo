@@ -75,6 +75,19 @@
   （原先只服务类型/年代/片单三种模式）；`PlaylistDetailView` / `PosterGridView` 仍由每行的「全部」进入。
 - UI 回归：`testPosterWallFeaturedRowsAreRich`（至少 8 个栏目 + 能滚到末尾的 IMDb/当季行）。
 
+**半屏找源（2026-12-12 重做，用户四点）**：
+1. **按源质量排序**：`Store.resolveSites` → `SourcePlanner.resolveCandidates`，与搜索同一套排序
+   （健康分 = 可用性 45% / 可靠度 25% / 延迟 20% / 吞吐 10%，来自导入与复检探测；当前源置顶）。
+   ★与 `searchableSites` 的唯一区别：**不按 `searchSiteLimit` 截断**。
+2. **多轮分批并发**：`CatalogResolver.resolve(_:sites:batchSize:onUpdate:)` 按 `searchConcurrency`
+   切批，一批不够 2 个命中就开下一批；够 2 个就跳出 `for await`（隐式取消剩余任务）。
+   批次大小 = 设置里的「并发检索数」，设置页已把原来的「搜索源数量」行删掉，只留这一行。
+3. **增量结果**：每搜完一个源就 `onUpdate(Progress)`（含增量 `matches`、`tried/total`、
+   `batch/batches`、还在查的源名），`ResolveSheet` 边搜边渲染，不等整轮。
+4. **UI**：进度条换成头部右侧的 `ProgressView` 转圈（`resolve-spinner`）+ 一行文字
+   「正在查 X · 第 2/3 批 · 已查 5/20」；命中先出结果卡，无命中且搜完才显示空态。
+   ★取消（半屏关掉）时**不写解析缓存**——只搜过一小半的结果会变成 6 小时负缓存。
+
 **卡片布局纪律（2026-12-12 修「一周口碑榜海报重叠」）**：
 - 海报必须有确定尺寸：固定宽度用 `frame(width:height:)`，网格用 `aspectRatio`（列宽已定）；
   两条路径都 `.clipped()`，卡片自身再 `.clipped()` 一次。
