@@ -2,7 +2,7 @@ import Foundation
 
 /// TMDB 目录 provider（双主源之一），2026-12-06 本机实测通过。
 ///
-/// 凭据：优先 v4 读访问令牌（Bearer），兼容 v3 API Key；都从 Keychain 读。
+/// 凭据：只需一个 —— v3 API Key 或 v4 读访问令牌（自动识别格式）；存 Keychain 单槽位。
 /// 统一 `language=zh-CN`，中文标题/简介/演员名直接可用，减少端侧翻译量。
 struct TMDBProvider: CatalogProvider {
     let source: CatalogSource = .tmdb
@@ -11,22 +11,64 @@ struct TMDBProvider: CatalogProvider {
     private static let base = "https://api.themoviedb.org/3"
     static let imageBase = "https://image.tmdb.org/t/p/"
 
-    /// Keychain 键：v4 令牌与 v3 key 分开存。
+    /// TMDB 只需要**一个**凭据：v3 API Key 与 v4 读访问令牌是同一种授权的两种写法
+    /// （API Key 拼 `api_key=` 查询参数，读访问令牌放 `Authorization: Bearer` 头）。
+    /// 所以 Keychain 只留一个槽位，用格式识别是哪一种。
+    enum CredentialKind: String, Sendable {
+        case bearer
+        case apiKey
+    }
+
+    struct Credential: Sendable {
+        var value: String
+        var kind: CredentialKind
+
+        var isEmpty: Bool { value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    }
+
     enum Credentials {
-        static let tokenKey = "tmdb.accessToken"
-        static let apiKeyKey = "tmdb.apiKey"
+        /// 单槽位：`tmdb.credential`。旧版本曾分 `tmdb.accessToken` / `tmdb.apiKey` 两槽，
+        /// 读取时做一次迁移，成功后删掉旧键。
+        static let key = "tmdb.credential"
 
-        static var accessToken: String { KeychainStore.load(key: tokenKey) }
-        static var apiKey: String { KeychainStore.load(key: apiKeyKey) }
+        static var credential: Credential {
+            let stored = KeychainStore.load(key: key)
+            if !stored.isEmpty { return Credential(value: stored, kind: kind(of: stored)) }
+            // 旧槽位迁移：优先读访问令牌，其次 API Key。
+            for legacy in ["tmdb.accessToken", "tmdb.apiKey"] {
+                let value = KeychainStore.load(key: legacy)
+                if !value.isEmpty {
+                    KeychainStore.save(value, key: key)
+                    KeychainStore.delete(key: legacy)
+                    return Credential(value: value, kind: kind(of: value))
+                }
+            }
+            return Credential(value: "", kind: .bearer)
+        }
 
-        static var isConfigured: Bool { !accessToken.isEmpty || !apiKey.isEmpty }
+        static var isConfigured: Bool { !credential.isEmpty }
+
+        /// 保存前调用方已经做过在线校验；这里只做格式识别。
+        static func save(_ raw: String) {
+            let value = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            KeychainStore.delete(key: key)
+            KeychainStore.delete(key: "tmdb.accessToken")
+            KeychainStore.delete(key: "tmdb.apiKey")
+            guard !value.isEmpty else { return }
+            KeychainStore.save(value, key: key)
+        }
+
+        /// v4 读访问令牌是 JWT（含 `.` 分隔段，且通常 > 100 字符）；v3 Key 是 32 位十六进制。
+        static func kind(of value: String) -> CredentialKind {
+            value.contains(".") ? .bearer : .apiKey
+        }
     }
 
     private var headers: [String: String] {
         var headers = ["Accept": "application/json"]
-        let token = Self.Credentials.accessToken
-        if !token.isEmpty {
-            headers["Authorization"] = "Bearer \(token)"
+        let credential = Self.Credentials.credential
+        if credential.kind == .bearer, !credential.isEmpty {
+            headers["Authorization"] = "Bearer \(credential.value)"
         }
         return headers
     }
@@ -35,8 +77,9 @@ struct TMDBProvider: CatalogProvider {
         var items = [URLQueryItem(name: "language", value: "zh-CN"),
                      URLQueryItem(name: "include_adult", value: "false")]
         items.append(contentsOf: params.map { URLQueryItem(name: $0.key, value: $0.value) })
-        if Self.Credentials.accessToken.isEmpty, !Self.Credentials.apiKey.isEmpty {
-            items.append(URLQueryItem(name: "api_key", value: Self.Credentials.apiKey))
+        let credential = Self.Credentials.credential
+        if credential.kind == .apiKey, !credential.isEmpty {
+            items.append(URLQueryItem(name: "api_key", value: credential.value))
         }
         let query = items.map { item -> String in
             let raw = item.value ?? ""

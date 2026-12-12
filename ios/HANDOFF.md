@@ -41,7 +41,17 @@
 - 测试：`UITests/PosterWallUITests.swift` + `scripts/rrmock/server.py`；
   启动参数 `-posterWallMock`（DEBUG）会打开开关、写入假源，`-tmdbToken <token>` 写入 Keychain。
 
-**设计文档**：`../docs/design/home-v2/DESIGN.md`、`wireframes.html`（已定方向版 + TMDB 实测）。
+**凭据（2026-12-12 定稿）**：
+- **TMDB 只需一个凭据**：v3 API Key（`api_key=` 查询参数）与 v4 读访问令牌（`Authorization: Bearer`）是同一种授权的两种写法。
+  Keychain 单槽位 `tmdb.credential`，按内容自动识别（含 `.` → Bearer），旧的双槽位读取时迁移并删除。
+- **Trakt 只需 Client ID**：公开接口用 `trakt-api-key` 头，不需要 OAuth。
+- 录入页 `UI/PosterWall/CredentialEditorView.swift`：输入 → 点「验证」→ 三态结果 → 通过才可保存。
+  `Core/Discovery/CredentialValidator.swift` 区分 `valid` / `invalid(401/403)` / `unreachable(超时/DNS)`；
+  **超时类失败允许保存**（凭据无法判定对错，国内网络下 TMDB 经常整体不可达），401/403 禁止保存。
+  已有凭据打开页面会自动验证一次；输入改动会作废上一次校验结果。
+- 设置页两个入口都改为推入凭据录入页，不再用 `dialogs.showPrompt` 弹窗。
+
+**设计文档**
 
 **第二轮收尾（2026-12-12）**：
 - 下拉刷新走 `forceRefresh`（绕过 30 分钟列表缓存）；首屏用 `.task(id:)` 跟随数据源开关 / 口味变化。

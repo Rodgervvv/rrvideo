@@ -65,7 +65,7 @@ final class AppStore: ObservableObject {
             settings.posterWallEnabled = true
             if let index = args.firstIndex(of: "-tmdbToken"), args.indices.contains(index + 1) {
                 let token = args[index + 1]
-                KeychainStore.save(token, key: TMDBProvider.Credentials.tokenKey)
+                TMDBProvider.Credentials.save(token)
             }
             if !configs.contains(where: { $0.sourceURL.contains("127.0.0.1:8799") }) {
                 try? addCMSSource(name: "假源", apiURL: "http://127.0.0.1:8799/api.php/provide/vod/")

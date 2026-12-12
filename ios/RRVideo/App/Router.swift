@@ -14,6 +14,8 @@ enum Route: Hashable {
     case preferences
     /// 海报墙口味：按媒体站分类选择（海报墙）
     case tasteProfile
+    /// 凭据录入：TMDB / Trakt
+    case credentialEditor(CredentialService)
     /// 海报墙片单详情
     case playlist(CatalogPlaylist)
     /// 海报墙类型/年代网格
@@ -43,6 +45,12 @@ struct PosterGridRoute: Hashable {
     static func recommend(kind: CatalogKind?, genres: [String], regions: [String]) -> PosterGridRoute {
         PosterGridRoute(kind: kind, title: "为你推荐", genres: genres, regions: regions)
     }
+}
+
+/// 凭据录入页的服务类型。路由只存枚举，取值在页面里读。
+enum CredentialService: Hashable {
+    case tmdb
+    case trakt
 }
 
 struct CategoryRoute: Hashable {

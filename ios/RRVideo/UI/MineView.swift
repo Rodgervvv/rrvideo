@@ -485,12 +485,12 @@ struct SettingsView: View {
                         SettingRow(icon: "square.stack.3d.up", title: "新版首页",
                                    accessory: .toggle($store.settings.posterWallEnabled))
                         RowDivider()
-                        SettingRow(icon: "key.fill", title: "TMDB 读访问令牌 / Key",
+                        SettingRow(icon: "key.fill", title: "TMDB 凭据",
                                    subtitle: TMDBProvider.Credentials.isConfigured
-                                    ? "已配置，用于类型 / 年代 / 地区与中文元数据"
-                                    : "未配置，海报墙将没有 TMDB 数据",
+                                    ? "已配置（API Key 或读访问令牌），用于类型 / 年代 / 地区与中文元数据"
+                                    : "未配置，新版首页将没有 TMDB 数据",
                                    accessory: .value(TMDBProvider.Credentials.isConfigured ? "已配置" : "未配置")) {
-                            editTMDBToken()
+                            router.push(.credentialEditor(.tmdb))
                         }
                         RowDivider()
                         SettingRow(icon: "globe", title: "IMDb 榜单",
@@ -512,7 +512,7 @@ struct SettingsView: View {
                                     ? "未设置，详情页不显示 Trakt 评分"
                                     : "已设置，仅用于读取公开评分",
                                    accessory: .value(store.settings.traktClientId.isEmpty ? "未设置" : "已启用")) {
-                            editTrakt()
+                            router.push(.credentialEditor(.trakt))
                         }
                     }
 
@@ -568,21 +568,6 @@ struct SettingsView: View {
         .onAppear { refreshTranslationCacheCount() }
     }
 
-    private func editTrakt() {
-        dialogs.showPrompt(
-            title: "Trakt Client ID",
-            message: "在 trakt.tv 的 API 应用页注册一个应用即可拿到 Client ID。留空表示不使用 Trakt 评分。",
-            placeholder: "例如 0123abc…",
-            initial: store.settings.traktClientId,
-            confirmTitle: "保存"
-        ) { value in
-            store.settings.traktClientId = value
-            store.saveSettings()
-            dialogs.showToast(value.isEmpty ? "已清除 Trakt 凭据" : "Trakt 评分已启用",
-                              icon: value.isEmpty ? nil : "checkmark")
-        }
-    }
-
     @State private var translationCacheCount = 0
 
     private func refreshTranslationCacheCount() {
@@ -599,32 +584,6 @@ struct SettingsView: View {
                 translationCacheCount = 0
                 dialogs.showToast("已清除翻译缓存", icon: "checkmark")
             }
-        }
-    }
-
-    private func editTMDBToken() {
-        dialogs.showPrompt(
-            title: "TMDB 读访问令牌 / Key",
-            message: "填 v4 读访问令牌（推荐）或 v3 API Key。只保存在本机 Keychain，不写入备份。",
-            placeholder: "粘贴令牌",
-            initial: TMDBProvider.Credentials.accessToken.isEmpty
-                ? TMDBProvider.Credentials.apiKey
-                : TMDBProvider.Credentials.accessToken,
-            confirmTitle: "保存"
-        ) { value in
-            let text = value.trimmingCharacters(in: .whitespacesAndNewlines)
-            KeychainStore.delete(key: TMDBProvider.Credentials.tokenKey)
-            KeychainStore.delete(key: TMDBProvider.Credentials.apiKeyKey)
-            if !text.isEmpty {
-                // v4 读访问令牌通常是 JWT（两段点），v3 Key 是 32 位十六进制。
-                if text.contains(".") {
-                    KeychainStore.save(text, key: TMDBProvider.Credentials.tokenKey)
-                } else {
-                    KeychainStore.save(text, key: TMDBProvider.Credentials.apiKeyKey)
-                }
-            }
-            dialogs.showToast(text.isEmpty ? "已清除 TMDB 凭据" : "TMDB 凭据已保存",
-                              icon: text.isEmpty ? nil : "checkmark")
         }
     }
 

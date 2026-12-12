@@ -120,6 +120,23 @@ struct RootView: View {
     #endif
 
     @ViewBuilder
+    private func credentialDestination(_ service: CredentialService) -> some View {
+        switch service {
+        case .tmdb:
+            CredentialEditorView(service: .tmdb,
+                                 currentValue: TMDBProvider.Credentials.credential.value) { value in
+                TMDBProvider.Credentials.save(value)
+            }
+        case .trakt:
+            CredentialEditorView(service: .trakt,
+                                 currentValue: store.settings.traktClientId) { value in
+                store.settings.traktClientId = value
+                store.saveSettings()
+            }
+        }
+    }
+
+    @ViewBuilder
     private func destination(_ route: Route) -> some View {        Group {
         switch route {
         case .category(let info):
@@ -140,6 +157,8 @@ struct RootView: View {
             PreferenceView()
         case .tasteProfile:
             TasteProfileView()
+        case .credentialEditor(let service):
+            credentialDestination(service)
         case .playlist(let playlist):
             PlaylistDetailView(playlist: playlist)
         case .posterGrid(let route):
