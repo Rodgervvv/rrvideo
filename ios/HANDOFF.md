@@ -111,6 +111,27 @@
   重新去重、重新打分；取数失败（离线 / 限流）才退化为旋转，保证按钮永远有反馈。
 - **探针**：新增 `ios/scripts/catalog-dedupe-probe/`（真实 fixture + 桥接闸门断言）；
   `source-format` / `source-label` / `source-scheduler` 三个探针补上「编译前裁掉 `AppSettings`」。
+
+**「已看过」标记（2026-12-13，2.3.0）**：
+- **存储**：`Core/Discovery/WatchHistory.swift` 的 `WatchHistoryStore` 存进
+  `AppSnapshot.watchHistory`（Optional，旧快照解码后为 nil → 空表）；
+  `LooseSnapshot` 里也做了兜底，标记数据坏掉只丢标记，不让整份快照降级。
+- **身份**：两边条目编号体系不同（目录是豆瓣 subject / IMDb tt，片源是 vodId），
+  只能在「归一标题 + 年份 + 形态族」上对齐。`WatchKey.titleKey` **两边共用同一个函数**：
+  `TitleKey.seriesKey`（会剥「国语/粤光/更新至第N集」这类片源站噪声）+ 季号后缀。
+  季 0 与季 1 同档，第 2 季及以后加后缀（「熊家餐馆2」），所以「第 1 季看过」不会把第 2 季标掉。
+- **自动标记**：`AppStore.updateProgress` 里 `duration > 0 && position/duration > 0.95`
+  → `markWatched`（网络完成也算）。播完自动跳下一集时，上一集已经标掉了。
+- **手动标记**：海报卡长按菜单、片单网格、`RecommendView`、详情页播放键旁的「标记看过」。
+- **推荐过滤**：`PosterWallModel.recommendedPool(profile:excludingWatched:)` 剔除已看过；
+  **只剔除「为你推荐」**，首页其它栏目是编辑榜单，把看过的藏掉会让行变短、也让用户找不到。
+- **标记不参与编码**：`CatalogWork` 显式列出 `CodingKeys` 并漏掉 `watched`，
+  目录缓存里永远不会落这个展示态字段（否则缓存 30 分钟内的标记会过期）。
+- **刷新链路**：`store.watchHistory` 是 `@Published` 的 struct，必须**整份替换**
+  （`var copy = …; copy.mark(…); watchHistory = copy`）才会触发 `objectWillChange`；
+  各海报页 `onChange(of: store.watchHistory)` 重贴角标并重算推荐池，不重新取数。
+- **探针**：`ios/scripts/watch-history-probe/`（24 条断言：跨源对齐、季区分、去噪、
+  重复标记不膨胀、300 条上限、编码往返、`watched` 不入缓存、95% 边界、推荐池剔除）。
 - **卡片间距**：`CatalogPosterCard` 的 VStack 间距 6 → 4，标题区 `padding(.top, 2)`，
   消除「单行标题时标题与副标题之间被撑开的空档」。
 

@@ -11,6 +11,9 @@ final class AppStore: ObservableObject {
     @Published private(set) var resumes: [String: ResumeSpot]
     @Published private(set) var watchlist: [WatchlistItem]
     @Published private(set) var playlistBookmarks: [PlaylistBookmark]
+    /// 已看过（2026-12-13）：手动标记 + 播放完成度 >95% 自动标记。
+    /// `@Published` 让海报墙（`PosterWallModel`）与卡片标记能随标记变化刷新。
+    @Published private(set) var watchHistory: WatchHistoryStore
     @Published var settings: AppSettings
     @Published var lastError: String?
 
@@ -47,6 +50,7 @@ final class AppStore: ObservableObject {
         resumes = loaded.resumes
         watchlist = loaded.watchlist
         playlistBookmarks = loaded.playlistBookmarks
+        watchHistory = loaded.watchHistory ?? WatchHistoryStore()
         settings = loaded.settings
         // 启动时把并发上限交给调度器（以后由 saveSettings 持续同步）。
         let initialConcurrency = loaded.settings.searchConcurrency
@@ -58,6 +62,7 @@ final class AppStore: ObservableObject {
         if ProcessInfo.processInfo.arguments.contains("-resetPlaybackHistory") {
             history = []
             resumes = [:]
+            watchHistory = WatchHistoryStore()
         }
         // 海报墙：用假源 + 打开开关，跑「精选 → 片单 → 找片源」的可达性回归。
         let args = ProcessInfo.processInfo.arguments
@@ -718,6 +723,7 @@ final class AppStore: ObservableObject {
         favorites = []
         history = []
         resumes = [:]
+        watchHistory = WatchHistoryStore()
         settings = AppSettings()
         persist()
     }
@@ -781,6 +787,70 @@ final class AppStore: ObservableObject {
             history[index].durationMs = duration * 1000
             history[index].updatedAt = Date()
         }
+        // 完成度 >95%：自动标记「已看过」。播完一集（或一部电影）就是看过了，
+        // 不需要用户再手动点一次；被标记后推荐池会把它排除。
+        if duration > 0, position / duration > 0.95 {
+            markWatched(movie, progress: min(1, position / duration))
+        }
+        persist()
+    }
+
+    // MARK: - 已看过
+
+    func isWatched(_ work: CatalogWork) -> Bool {
+        watchHistory.contains(work)
+    }
+
+    func isWatched(_ movie: Movie) -> Bool {
+        watchHistory.contains(movie)
+    }
+
+    /// 手动标记 / 取消标记（卡片长按菜单、详情页按钮）。
+    ///
+    /// ★不要直接原地改 `watchHistory` 再 `persist()`：`@Published` 是 struct，
+    ///   原地改不触发 `objectWillChange`，海报墙的卡片标记不会刷新。先拷一份改完再赋值。
+    @discardableResult
+    func toggleWatched(_ work: CatalogWork) -> Bool {
+        var copy = watchHistory
+        let nowWatched: Bool
+        if copy.contains(work) {
+            copy.unmark(work)
+            nowWatched = false
+        } else {
+            copy.mark(work)
+            nowWatched = true
+        }
+        watchHistory = copy
+        persist()
+        return nowWatched
+    }
+
+    @discardableResult
+    func toggleWatched(_ movie: Movie) -> Bool {
+        var copy = watchHistory
+        let nowWatched: Bool
+        if copy.contains(movie) {
+            copy.unmark(movie)
+            nowWatched = false
+        } else {
+            copy.mark(movie)
+            nowWatched = true
+        }
+        watchHistory = copy
+        persist()
+        return nowWatched
+    }
+
+    /// 标记「已看过」（播放完成度 >95% 时调用；手动入口走 `toggleWatched`）。
+    ///
+    /// ★刷新的粒度：只有**新标记**才推 `objectWillChange` 之外的额外动作 ——
+    ///   `@Published` 每次赋值都会触发，所以只在真正新增时才写回并持久化，
+    ///   否则每 12 秒一次的存进度都会把整页海报重绘一遍。
+    func markWatched(_ movie: Movie, progress: Double) {
+        guard !watchHistory.contains(movie) else { return }
+        var copy = watchHistory
+        guard copy.mark(movie, progress: progress) else { return }
+        watchHistory = copy
         persist()
     }
 
@@ -873,7 +943,8 @@ final class AppStore: ObservableObject {
         let snapshot = AppSnapshot(configs: sanitizedConfigs, activeConfigID: activeConfigID,
                                    activeSiteKey: activeSiteKey, favorites: favorites,
                                    history: history, resumes: resumes, settings: settings,
-                                   watchlist: watchlist, playlistBookmarks: playlistBookmarks)
+                                   watchlist: watchlist, playlistBookmarks: playlistBookmarks,
+                                   watchHistory: watchHistory)
         do {
             try fileStore.save(snapshot)
         } catch {

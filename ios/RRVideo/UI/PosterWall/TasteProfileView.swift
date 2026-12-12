@@ -98,7 +98,8 @@ struct TasteProfileView: View {
         .navigationBarTitleDisplayMode(.inline)
         // 选项变化后立即重建推荐池（首页的「为你推荐」也跟着换）。
         .onChange(of: profile) { _, new in
-            PosterWallModel.shared.rebuildRecommendations(profile: new)
+            PosterWallModel.shared.rebuildRecommendations(profile: new,
+                                                         watched: store.watchHistory)
         }
     }
 

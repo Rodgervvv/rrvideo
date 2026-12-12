@@ -5,6 +5,7 @@ struct PosterGridView: View {
     var route: PosterGridRoute
     @EnvironmentObject private var store: AppStore
     @EnvironmentObject private var router: AppRouter
+    @EnvironmentObject private var dialogs: DialogCenter
 
     @State private var works: [CatalogWork] = []
     @State private var isLoading = false
@@ -22,14 +23,17 @@ struct PosterGridView: View {
                                     GridItem(.flexible(), spacing: 12),
                                     GridItem(.flexible(), spacing: 12)], spacing: 14) {
                     ForEach(works) { work in
-                        CatalogPosterCard(work: work, width: nil) { open(work) }
-                            // 用下标触发翻页：同一部片在详情页/收藏里被改写后 id 可能重复，
-                            // `id == last?.id` 会在中段提前触发翻页。
-                            .onAppear {
-                                guard hasMore, let index = works.firstIndex(where: { $0.id == work.id }),
-                                      index >= works.count - 3 else { return }
-                                Task { await loadNext() }
-                            }
+                        CatalogPosterCard(work: work, width: nil,
+                                          onToggleWatched: { toggleWatched(work) }) {
+                            open(work)
+                        }
+                        // 用下标触发翻页：同一部片在详情页/收藏里被改写后 id 可能重复，
+                        // `id == last?.id` 会在中段提前触发翻页。
+                        .onAppear {
+                            guard hasMore, let index = works.firstIndex(where: { $0.id == work.id }),
+                                  index >= works.count - 3 else { return }
+                            Task { await loadNext() }
+                        }
                     }
                 }
                 .padding(.horizontal, 16)
@@ -45,8 +49,25 @@ struct PosterGridView: View {
         .navigationTitle(route.title)
         .navigationBarTitleDisplayMode(.inline)
         .task { await firstLoad() }
+        .onChange(of: store.watchHistory) { _, _ in
+            works = stampWatched(works)
+        }
         .sheet(item: $resolveSheet) { work in
             ResolveSheet(work: work)
+        }
+    }
+
+    private func toggleWatched(_ work: CatalogWork) {
+        let watched = store.toggleWatched(work)
+        dialogs.showToast(watched ? "已标记看过" : "已取消标记",
+                          icon: watched ? "checkmark.circle.fill" : "checkmark.circle")
+    }
+
+    private func stampWatched(_ list: [CatalogWork]) -> [CatalogWork] {
+        list.map { work in
+            var copy = work
+            copy.watched = store.isWatched(work)
+            return copy
         }
     }
 
@@ -70,7 +91,7 @@ struct PosterGridView: View {
                                                         yearFrom: route.yearFrom,
                                                         yearTo: route.yearTo,
                                                         offset: 0, limit: pageSize)
-        works = page.works
+        works = stampWatched(page.works)
         hasMore = page.hasMore
         isLoading = false
     }
@@ -86,7 +107,7 @@ struct PosterGridView: View {
                                                         offset: works.count, limit: pageSize)
         // 去重：豆瓣/ TMDB 翻页偶有重复条目，重复会撑大 id 集合、让「滚动到底」提前触发。
         let known = Set(works.map(\.id))
-        works.append(contentsOf: page.works.filter { !known.contains($0.id) })
+        works.append(contentsOf: stampWatched(page.works).filter { !known.contains($0.id) })
         hasMore = page.hasMore
         loadMore = false
     }

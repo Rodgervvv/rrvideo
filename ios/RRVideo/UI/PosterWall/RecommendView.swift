@@ -44,7 +44,8 @@ struct RecommendView: View {
             ToolbarItem(placement: .topBarTrailing) {
                 Button {
                     Task {
-                        await model.rerollRecommendations(settings: store.settings)
+                        await model.rerollRecommendations(settings: store.settings,
+                                                          watched: store.watchHistory)
                         dialogs.showToast("已换一批推荐", icon: "sparkles")
                     }
                 } label: {
@@ -61,8 +62,12 @@ struct RecommendView: View {
         // 口味在别处改过、但推荐池还没重算（例如改了设置又回到这里）：补一次。
         .task {
             if model.recommendPool.isEmpty, !model.rows.isEmpty {
-                model.rebuildRecommendations(profile: profile)
+                model.rebuildRecommendations(profile: profile, watched: store.watchHistory)
             }
+        }
+        // 「已看过」变化：剔除已看过的、重贴角标。
+        .onChange(of: store.watchHistory) { _, new in
+            model.applyWatched(new, profile: profile)
         }
     }
 
@@ -89,10 +94,19 @@ struct RecommendView: View {
                             GridItem(.flexible(), spacing: 12),
                             GridItem(.flexible(), spacing: 12)], spacing: 14) {
             ForEach(works) { work in
-                CatalogPosterCard(work: work, width: nil) { open(work) }
+                CatalogPosterCard(work: work, width: nil,
+                                  onToggleWatched: { toggleWatched(work) }) {
+                    open(work)
+                }
             }
         }
         .padding(.horizontal, 16)
+    }
+
+    private func toggleWatched(_ work: CatalogWork) {
+        let watched = store.toggleWatched(work)
+        dialogs.showToast(watched ? "已标记看过" : "已取消标记",
+                          icon: watched ? "checkmark.circle.fill" : "checkmark.circle")
     }
 
     private func open(_ work: CatalogWork) {

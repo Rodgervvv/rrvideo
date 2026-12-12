@@ -11,6 +11,7 @@ import SwiftUI
 struct PosterWallHomeView: View {
     @EnvironmentObject private var store: AppStore
     @EnvironmentObject private var router: AppRouter
+    @EnvironmentObject private var dialogs: DialogCenter
     // ★与「为你推荐」详情页共用同一个模型（推荐池与排序在那里定义）。
     @ObservedObject private var model = PosterWallModel.shared
 
@@ -55,7 +56,11 @@ struct PosterWallHomeView: View {
         }
         // ★首屏也要跟着设置变：数据源开关 / 口味变化后重新取，而不是等冷启动。
         .task(id: featuredTaskKey) {
-            await model.loadFeatured(settings: store.settings)
+            await model.loadFeatured(settings: store.settings, watched: store.watchHistory)
+        }
+        // 「已看过」变化（手动标记 / 播放到 95%）后重贴卡片标记并重算推荐池。
+        .onChange(of: store.watchHistory) { _, new in
+            model.applyWatched(new, profile: store.settings.tasteProfile)
         }
         .modifier(CatalogTranslationHost(model: model))
         .sheet(item: $resolveWork) { work in
@@ -66,7 +71,6 @@ struct PosterWallHomeView: View {
     private var featuredTaskKey: String {
         "\(store.settings.posterWallEnabled)|\(store.settings.imdbChartsEnabled)|\(store.settings.aniListEnabled)|taste:\(store.settings.tasteProfile.summary)|cred:\(TMDBProvider.Credentials.isConfigured)"
     }
-
     // MARK: - 精选
 
     private var featuredContent: some View {
@@ -85,14 +89,16 @@ struct PosterWallHomeView: View {
                     source: .douban, items: recommend.count),
                            works: recommend,
                            onSeeAll: { router.push(.recommend) },
-                           onSelect: { open($0) })
+                           onSelect: { open($0) },
+                           onToggleWatched: { toggleWatched($0) })
             }
             ForEach(model.featuredRows) { playlist in
                 let works = (model.rows[playlist.id] ?? []).filter { $0.id != model.heroWork?.id }
                 if !works.isEmpty {
                     CatalogRow(playlist: playlist, works: works,
                                onSeeAll: { router.push(.playlist(playlist)) },
-                               onSelect: { open($0) })
+                               onSelect: { open($0) },
+                               onToggleWatched: { toggleWatched($0) })
                 }
             }
             // 加载中的占位行：只在这一行还没数据时出现（某一行永久取不到就永远不画，
@@ -189,6 +195,14 @@ struct PosterWallHomeView: View {
     }
 
     // MARK: - 行为
+
+    /// 长按「标记 / 取消已看过」：写进 store，`onChange(of: store.watchHistory)`
+    /// 会重贴卡片角标并重建推荐池（已看过的从「为你推荐」里剔除）。
+    private func toggleWatched(_ work: CatalogWork) {
+        let watched = store.toggleWatched(work)
+        let icon = watched ? "checkmark.circle.fill" : "checkmark.circle"
+        dialogs.showToast(watched ? "已标记看过" : "已取消标记", icon: icon)
+    }
 
     /// 点海报：解析缓存命中直接进详情；否则半屏找片源。
     private func open(_ work: CatalogWork) {

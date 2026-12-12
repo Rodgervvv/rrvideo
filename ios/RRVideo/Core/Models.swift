@@ -409,6 +409,9 @@ struct AppSnapshot: Codable, Sendable {
     var watchlist: [WatchlistItem] = []
     /// 海报墙：收藏片单书签（v1 只做书签）。
     var playlistBookmarks: [PlaylistBookmark] = []
+    /// 已看过（2026-12-13）：手动标记 + 播放完成度 >95% 自动标记。
+    /// ★Optional：旧快照没有这个键，解码后为 nil，读取方一律 `?? WatchHistoryStore()`。
+    var watchHistory: WatchHistoryStore? = nil
 }
 
 struct PlaybackRequest: Identifiable, Sendable {

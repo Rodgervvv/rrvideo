@@ -373,25 +373,48 @@ struct DetailView: View {
                     .minimumScaleFactor(0.85)
                 }
 
-                Button {
-                    play()
-                } label: {
-                    HStack(spacing: 7) {
-                        Image(systemName: "play.fill").font(.system(size: 13, weight: .bold))
-                        Text(playButtonTitle(resume: currentResume))
-                            .font(.system(size: AppTheme.fsSubtitle, weight: .semibold))
-                            .lineLimit(1)
+                HStack(spacing: 10) {
+                    Button {
+                        toggleWatched()
+                    } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: store.isWatched(model.movie)
+                                  ? "checkmark.circle.fill" : "checkmark.circle")
+                                .font(.system(size: 13, weight: .semibold))
+                            Text(store.isWatched(model.movie) ? "已看过" : "标记看过")
+                                .font(.system(size: AppTheme.fsLabel, weight: .semibold))
+                                .lineLimit(1)
+                        }
+                        .foregroundStyle(store.isWatched(model.movie) ? AppTheme.accent : AppTheme.secondary)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 11)
+                        .background(Capsule().fill(AppTheme.surface.opacity(0.9)))
+                        .contentShape(Capsule())
                     }
-                    .foregroundStyle(.white)
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 14)
-                    .background(Capsule().fill(AppTheme.accent))
-                    .shadow(color: AppTheme.accent.opacity(0.34), radius: 16, y: 6)
-                    .contentShape(Capsule())
+                    .pressable(0.97)
+                    .accessibilityIdentifier("detail-watched")
+                    .accessibilityLabel(store.isWatched(model.movie) ? "取消已看过" : "标记已看过")
+
+                    Button {
+                        play()
+                    } label: {
+                        HStack(spacing: 7) {
+                            Image(systemName: "play.fill").font(.system(size: 13, weight: .bold))
+                            Text(playButtonTitle(resume: currentResume))
+                                .font(.system(size: AppTheme.fsSubtitle, weight: .semibold))
+                                .lineLimit(1)
+                        }
+                        .foregroundStyle(.white)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 14)
+                        .background(Capsule().fill(AppTheme.accent))
+                        .shadow(color: AppTheme.accent.opacity(0.34), radius: 16, y: 6)
+                        .contentShape(Capsule())
+                    }
+                    .pressable(0.97)
+                    .accessibilityLabel(playButtonTitle(resume: currentResume))
                 }
-                .pressable(0.97)
                 .padding(.top, 4)
-                .accessibilityLabel(playButtonTitle(resume: currentResume))
             }
             .padding(.horizontal, 22)
             .padding(.bottom, 22)
@@ -556,8 +579,14 @@ struct DetailView: View {
         store.resume(movie: model.movie, episodeIndex: model.episodeIndex)
     }
 
-    private func playButtonTitle(resume: ResumeSpot?) -> String {
-        if let resume, resume.positionMs > 5000 {
+    /// 手动标记「已看过」：只影响推荐池，不影响播放/续播。
+    private func toggleWatched() {
+        let watched = store.toggleWatched(model.movie)
+        dialogs.showToast(watched ? "已标记看过" : "已取消标记",
+                          icon: watched ? "checkmark.circle.fill" : "checkmark.circle")
+    }
+
+    private func playButtonTitle(resume: ResumeSpot?) -> String {        if let resume, resume.positionMs > 5000 {
             return "继续播放 · 上次看到 \(TitleMeta.durationText(resume.positionMs / 1000))"
         }
         if let episode = model.currentEpisode {

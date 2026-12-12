@@ -90,6 +90,19 @@ struct CatalogWork: Identifiable, Hashable, Codable, Sendable {
     /// 片单里带出的名次（榜单类）。
     var rank: Int?
 
+    /// 「已看过」标记（2026-12-13）。**不参与编解码**（见 `CodingKeys`）：
+    /// 它来自 `WatchHistoryStore`，展示前由页面按身份回填 —— 若存进目录缓存，
+    /// 同一个 `CatalogWork` 会在缓存有效期内带着过期状态（比如用户刚取消标记）。
+    var watched: Bool = false
+
+    /// 显式列出编码字段并**故意漏掉 `watched`**：Swift 对未列入 CodingKeys、
+    /// 且有默认值的属性会跳过编解码并保留默认值，所以旧缓存照常解码、新缓存也不带标记。
+    private enum CodingKeys: String, CodingKey {
+        case id, title, originalTitle, aliases, year, poster, posterAlternates
+        case rating, ratingSource, ratingCount, kind, genres, regions, intro
+        case titleIsTranslated, introIsTranslated, episodes, sources, rank
+    }
+
     var metaLine: String {
         var parts: [String] = []
         if let year { parts.append(String(year)) }

@@ -105,6 +105,8 @@ struct CatalogPosterCard: View {
     /// 固定宽度；传 nil 时跟随网格列宽。
     var width: CGFloat? = 164
     var showRank: Bool = false
+    /// 长按菜单：标记 / 取消「已看过」。传 nil 时不显示菜单（详情页等自有点击语义的地方）。
+    var onToggleWatched: (() -> Void)? = nil
     var action: () -> Void
 
     var body: some View {
@@ -117,9 +119,10 @@ struct CatalogPosterCard: View {
                     .overlay(alignment: .topLeading) { rankBadge }
                     .overlay(alignment: .topTrailing) { ratingBadge }
                     .overlay(alignment: .bottomTrailing) { translatedBadge }
+                    .overlay(alignment: .bottomLeading) { watchedBadge }
                 Text(work.title)
                     .font(.system(size: AppTheme.fsBody, weight: .medium))
-                    .foregroundStyle(AppTheme.text)
+                    .foregroundStyle(work.watched ? AppTheme.secondary : AppTheme.text)
                     // 固定两行：1 行与 2 行标题的卡片高度一致，行内不会错位。
                     // （行内等高靠的是每张卡都预留两行，不是靠这个 spacing。）
                     .lineLimit(2, reservesSpace: true)
@@ -135,6 +138,7 @@ struct CatalogPosterCard: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(PressScaleButtonStyle(scale: 0.96))
+        .modifier(WatchedContextMenu(isWatched: work.watched, action: onToggleWatched))
         .accessibilityIdentifier("catalog-\(work.id)")
         .accessibilityLabel(accessibilityText)
     }
@@ -197,13 +201,57 @@ struct CatalogPosterCard: View {
         }
     }
 
+    /// 已看过：海报左下角的小勾。★只做角标、不把海报压暗 ——
+    /// 首页栏目是编辑榜单，压暗会让整行看起来像「全部失效」；
+    /// 标题颜色略降一档表示状态。
+    @ViewBuilder
+    private var watchedBadge: some View {
+        if work.watched {
+            HStack(spacing: 3) {
+                Image(systemName: "checkmark")
+                    .font(.system(size: 8, weight: .bold))
+                Text("看过")
+                    .font(.system(size: 9, weight: .semibold))
+            }
+            .foregroundStyle(.white.opacity(0.95))
+            .padding(.horizontal, 5)
+            .padding(.vertical, 2)
+            .background(Capsule().fill(AppTheme.accent.opacity(0.9)))
+            .padding(6)
+            .accessibilityLabel("已看过")
+        }
+    }
+
     private var accessibilityText: String {
         var parts = [work.title]
+        if work.watched { parts.append("已看过") }
         if let rating = work.rating, rating > 0 {
             parts.append("\(work.ratingSource) \(String(format: "%.1f", rating))")
         }
         if !work.metaLine.isEmpty { parts.append(work.metaLine) }
         return parts.joined(separator: "，")
+    }
+}
+
+/// 长按菜单：标记 / 取消「已看过」。
+///
+/// 单独抽成 `ViewModifier`，因为 `contextMenu` 只有在 `action` 非空时才该挂上 ——
+/// 详情页、片单网格里有的地方点击语义不同，不能无条件接管长按。
+private struct WatchedContextMenu: ViewModifier {
+    var isWatched: Bool
+    var action: (() -> Void)?
+
+    func body(content: Content) -> some View {
+        if let action {
+            content.contextMenu {
+                Button(action: action) {
+                    Label(isWatched ? "取消已看过" : "标记已看过",
+                          systemImage: isWatched ? "checkmark.circle.fill" : "checkmark.circle")
+                }
+            }
+        } else {
+            content
+        }
     }
 }
 
@@ -214,6 +262,8 @@ struct CatalogRow: View {
     var works: [CatalogWork]
     var onSeeAll: () -> Void
     var onSelect: (CatalogWork) -> Void
+    /// 长按标记「已看过」。首页传入；片单详情页等不需要的地方留空。
+    var onToggleWatched: ((CatalogWork) -> Void)? = nil
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -224,7 +274,12 @@ struct CatalogRow: View {
                 // ★纵向 .top：卡片在屏幕外/不同标题行数时，海报顶边也必须严格齐平。
                 HStack(alignment: .top, spacing: 10) {
                     ForEach(works) { work in
-                        CatalogPosterCard(work: work, width: 108) { onSelect(work) }
+                        CatalogPosterCard(
+                            work: work, width: 108,
+                            onToggleWatched: onToggleWatched.map { toggle in { toggle(work) } }
+                        ) {
+                            onSelect(work)
+                        }
                     }
                 }
                 .padding(.horizontal, 16)

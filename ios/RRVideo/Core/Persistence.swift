@@ -63,6 +63,8 @@ struct LooseSnapshot: Decodable {
     var settings: LooseSettings?
     var watchlist: [Failable<WatchlistItem>]?
     var playlistBookmarks: [Failable<PlaylistBookmark>]?
+    /// 已看过：整段坏掉就丢整段（它只是过滤用的辅助数据，不能让快照整体降级）。
+    var watchHistory: WatchHistoryStore?
 
     struct LooseSettings: Decodable {
         private enum CodingKeys: String, CodingKey {
@@ -246,6 +248,7 @@ final class AppFileStore {
         snapshot.settings = loose.settings?.settings ?? AppSettings()
         snapshot.watchlist = (loose.watchlist ?? []).compactMap { $0.value }
         snapshot.playlistBookmarks = (loose.playlistBookmarks ?? []).compactMap { $0.value }
+        snapshot.watchHistory = loose.watchHistory
         return snapshot
     }
 

@@ -80,12 +80,13 @@ final class PosterWallModel: ObservableObject {
         }
         // 译文让「英文名 / 罗马音」变成中文名，归一化结果随之改变（去重与排序都按新标题重算）。
         titleCache = [:]
-        let profile = currentProfile
-        rebuildRecommendations(profile: profile)
+        rebuildRecommendations(profile: currentProfile, watched: currentWatched)
     }
 
     /// 最近一次 `loadFeatured` 用的偏好（译文回写后重算推荐池要用）。
     private var currentProfile = TasteProfile()
+    /// 最近一次重建推荐用的「已看过」快照（译文回写后重算推荐池要用）。
+    private var currentWatched = WatchHistoryStore()
 
     func markQueued(_ texts: [String]) {
         for text in texts { queuedTexts.insert(text) }
@@ -97,6 +98,12 @@ final class PosterWallModel: ObservableObject {
     // MARK: - 精选
 
     func loadFeatured(settings: AppSettings, forceRefresh: Bool = false) async {
+        await loadFeatured(settings: settings, watched: WatchHistoryStore(),
+                           forceRefresh: forceRefresh)
+    }
+
+    func loadFeatured(settings: AppSettings, watched: WatchHistoryStore,
+                      forceRefresh: Bool = false) async {
         generation += 1
         let token = generation
         isLoading = true
@@ -110,6 +117,7 @@ final class PosterWallModel: ObservableObject {
         heroWork = nil
         let profile = settings.tasteProfile
         currentProfile = profile
+        currentWatched = watched
         let service = self.service
 
         // ★行的顺序要保留：取数是并发的，但跨行去重必须按栏目优先级决定「谁留下」，
@@ -154,10 +162,34 @@ final class PosterWallModel: ObservableObject {
                 unique.append(work)
             }
             let tuned = applyTaste(unique, profile: profile)
-            published[list.id] = Array(tuned.prefix(Self.rowDisplayLimit))
+            // ③ 回填「已看过」标记（`watched` 不参与目录缓存，只在展示层贴标签）。
+            published[list.id] = Array(tuned.prefix(Self.rowDisplayLimit)).map { work in
+                var copy = work
+                copy.watched = currentWatched.contains(work)
+                return copy
+            }
         }
         rows = published
         refreshDerived(profile: profile)
+    }
+
+    /// 「已看过」标记变化后调用：重贴每行卡片的标记，并重建推荐池。
+    ///
+    /// 不重新取数 —— 标记只影响展示与推荐筛选，不需要再打一遍豆瓣。
+    func applyWatched(_ watched: WatchHistoryStore, profile: TasteProfile) {
+        currentWatched = watched
+        currentProfile = profile
+        rows = rows.mapValues { list in
+            list.map { work in
+                var copy = work
+                copy.watched = watched.contains(work)
+                return copy
+            }
+        }
+        if let hero = heroWork {
+            heroWork = rows.values.flatMap { $0 }.first { $0.id == hero.id } ?? hero
+        }
+        rebuildRecommendations(profile: profile, watched: watched)
     }
 
     /// 归一化标题（带缓存）。翻译回写后标题会变，所以缓存以**当前字符串**为键。
@@ -198,15 +230,18 @@ final class PosterWallModel: ObservableObject {
     ///   - 不依赖 `Dictionary` 的遍历顺序，结果每次一致。
     private func refreshDerived(profile: TasteProfile) {
         if heroWork == nil { heroWork = heroPriorityWork() }
-        rebuildRecommendations(profile: profile)
+        rebuildRecommendations(profile: profile, watched: currentWatched)
     }
 
     /// 重建推荐：候选池（已按口味排序）+ 首页前 20 条。
     ///
     /// 首页与详情页都读同一份 `recommendPool`，所以**顺序天然一致**；
     /// 轮换偏移只在用户点「刷新」时推进（见 `rotateRecommendations`）。
-    func rebuildRecommendations(profile: TasteProfile) {
-        recommendPool = recommendedPool(profile: profile)
+    /// `watched` 里的条目会被剔除（「已看过的不再推荐」）。
+    func rebuildRecommendations(profile: TasteProfile, watched: WatchHistoryStore = WatchHistoryStore()) {
+        currentProfile = profile
+        currentWatched = watched
+        recommendPool = recommendedPool(profile: profile, excludingWatched: watched)
         recommendWorks = Array(recommendPool.prefix(Self.recommendHomeLimit))
     }
 
@@ -215,9 +250,10 @@ final class PosterWallModel: ObservableObject {
     /// 为什么不是「把候选池旋转一段」：用户点刷新想要的是「换一批我没看过的」，
     /// 旋转只会把同一批片子的顺序打乱。重新取榜 + 跨行去重后，候选池本身就变了；
     /// 万一取数失败（离线 / 豆瓣限流），回退到旋转，保证按钮永远有可见反馈。
-    func rerollRecommendations(settings: AppSettings) async {
+    func rerollRecommendations(settings: AppSettings, watched: WatchHistoryStore) async {
         let profile = settings.tasteProfile
         currentProfile = profile
+        currentWatched = watched
         generation += 1
         let token = generation
         isLoading = true
@@ -243,7 +279,7 @@ final class PosterWallModel: ObservableObject {
         guard token == generation else { return }
         isLoading = false
         didLoadOnce = true
-        let pool = recommendedPool(profile: profile)
+        let pool = recommendedPool(profile: profile, excludingWatched: currentWatched)
         if pool.count <= Self.recommendHomeLimit {
             // 重新取数没有拿到更多候选（离线 / 全部命中旧缓存）：退化为旋转，
             // 至少让用户看到「换了一批」。
@@ -264,12 +300,11 @@ final class PosterWallModel: ObservableObject {
         recommendWorks = Array(rotated.prefix(Self.recommendHomeLimit))
     }
 
-    /// 推荐候选池（已按口味排好序，未截断）。首页与「全部」页都从这里取。
-    ///
-    /// 候选按**行列轮流取**（每行第 1 张、第 2 张……）：多个角度混排，不会让某一行的
-    /// 片子霸屏；去重走 `CatalogIdentity`（行内已去过一遍，这里防「同一部片在不同栏目
-    /// 以中英文两版各出现一次」）。不依赖 `Dictionary` 的遍历顺序，结果每次一致。
-    func recommendedPool(profile: TasteProfile) -> [CatalogWork] {
+    /// 「为你推荐」详情页的候选池：**已看过的条目直接剔除**（用户明确要求：
+    /// 「已看过的节目就不需要再推荐了」）。首页那一行仍然保留已看过的片，
+    /// 因为栏目是有编辑意图的榜单/题材，把它们藏掉会让行变短、也会让用户
+    /// 找不到自己刚看过的片；只有「为你推荐」这种「猜你想看」才是纯推荐语义。
+    func recommendedPool(profile: TasteProfile, excludingWatched watched: WatchHistoryStore) -> [CatalogWork] {
         var index = CatalogIdentity.DedupeIndex()
         var mix: [CatalogWork] = []
         var round = 0
@@ -278,6 +313,7 @@ final class PosterWallModel: ObservableObject {
             for list in featuredRows {
                 guard let works = rows[list.id], round < works.count else { continue }
                 let work = works[round]
+                guard !watched.contains(work) else { continue }
                 if index.insert(work, titles: titles(for: work)) {
                     mix.append(work)
                     added = true
