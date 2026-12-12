@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # 工程清理脚本（2026-10-16 新增，2026-11-26 补 iOS 侧，2026-11-28 目录收整后仍在仓库根）
 #
-# 它同时管鸿蒙与 iOS → 留在仓库根的 scripts/（鸿蒙专属脚本在 harmony/scripts/，iOS 的在 ios/scripts/）。
+# 鸿蒙已于 2026-12-12 归档到 harmony-archive/（只读），这里仍保留它的一键清理；iOS 脚本在 ios/scripts/。
 #
 #   scripts/clean.sh soft   —— 只清"纯噪音"：构建日志、构建报告、Finder 元数据、
 #                              编译器中断留下的临时目录。
@@ -18,10 +18,10 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 soft() {
-  # --- 鸿蒙 ---
-  rm -rf .hvigor/outputs .hvigor/report
-  # --- 鸿蒙 JS 宿主测试台（harmony/tools/build_jshost_test.sh 的产物在根 build/）---
-  rm -rf build/jshost_obj
+  # --- 鸿蒙（harmony-archive/） ---
+  rm -rf harmony-archive/.hvigor/outputs harmony-archive/.hvigor/report
+  # --- 鸿蒙 JS 宿主测试台（harmony-archive/docs/tools/build_jshost_test.sh 的产物）---
+  rm -rf harmony-archive/build/jshost_obj
   # --- iOS：只清日志/索引/中断残留，保留 Build 增量缓存 ---
   rm -rf ios/build/Logs
   rm -rf ios/build/*/Logs 2>/dev/null || true
@@ -34,7 +34,7 @@ soft() {
 
 deep() {
   soft
-  rm -rf entry/build entry/.cxx .hvigor/cache .hvigor/dependencyMap build
+  rm -rf harmony-archive/entry/build harmony-archive/entry/.cxx harmony-archive/.hvigor/cache harmony-archive/.hvigor/dependencyMap harmony-archive/build build
   echo "  · 鸿蒙：已清构建产物与增量缓存（下次全量约 26s）"
   rm -rf ios/build
   echo "  · iOS ：已清 ios/build（下次全量约 3–5 分钟）"

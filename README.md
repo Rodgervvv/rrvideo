@@ -6,6 +6,9 @@
 
 > 当前版本 **2.0.0**。仓库**不内置任何片源** —— 导入你自己的订阅地址后才有内容，
 > 详见 [新手引导](#新手引导从零到能播) 与 [常见问题](#常见问题)。
+>
+> 本仓库现在只维护 **iOS** 一端。早期并行开发的鸿蒙 ArkTS 版已整体归档到
+> [`harmony-archive/`](harmony-archive/HANDOFF-总览.md)，只读保留、不参与构建。
 
 ---
 
@@ -256,8 +259,7 @@ RRVideo/
 │   │   └── Resources/       Info.plist、JS 运行时、图标
 │   ├── scripts/             离线探针 + 本地假源 + VLCKit 下载脚本
 │   └── HANDOFF.md           ★ iOS 侧完整交接文档（想看设计取舍就看它）
-├── entry/                   鸿蒙 ArkTS 版（历史平台，已定格）
-├── harmony/                 鸿蒙文档
+├── harmony-archive/         鸿蒙 ArkTS 版（2026-12-12 归档，只读，不参与 iOS 构建）
 └── docs/                    设计稿、截图、归档
 ```
 

@@ -24,6 +24,7 @@ import struct
 import sys
 
 # ★仓库根：脚本在 harmony/tools/，往上三层
+# ★ROOT = harmony-archive/（2026-12-12 归档后，脚本从 harmony/tools/ 移到 harmony-archive/docs/tools/）
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 ETS = os.path.join(ROOT, 'entry/src/main/ets')
 

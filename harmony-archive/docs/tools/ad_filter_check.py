@@ -39,6 +39,7 @@ for _k in ('http_proxy', 'https_proxy', 'HTTP_PROXY', 'HTTPS_PROXY', 'all_proxy'
     os.environ.pop(_k, None)
 
 # ★仓库根：脚本在 harmony/tools/，往上三层
+# ★ROOT = harmony-archive/（2026-12-12 归档后，脚本从 harmony/tools/ 移到 harmony-archive/docs/tools/）
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 CACHE = '/tmp/ad_cache'
 POOL = '/tmp/m3u8_list.json'

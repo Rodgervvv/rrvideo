@@ -1,16 +1,18 @@
 # RR影视 版本控制忽略规则（2026-10-16 新增，2026-11-28 目录收整）
 # 目的：只把「源码 + 文档 + 配置」纳入版本管理，构建产物/IDE/凭据一律不入库。
-# 布局：entry/ = 鸿蒙工程根（hvigor 要求）；harmony/ = 鸿蒙文档与工具；ios/ = iOS 工程；
+# 布局：ios/ = iOS 工程（当前唯一在维护的平台）；harmony-archive/ = 鸿蒙工程及其文档（2026-12-12 归档，只读）；
 #       docs/ = 文档（ios/ harmony/ archive/ brand/ screenshots/）；scripts/ 只留跨平台的 clean.sh。
 
 # ---- 构建产物与增量缓存（可再生；交接或打包时用 scripts/clean.sh deep）----
-/entry/build/
-/entry/.cxx/
+/harmony-archive/entry/build/
+/harmony-archive/entry/.cxx/
 /.hvigor/
-/oh_modules/
-/entry/oh_modules/
+/harmony-archive/.hvigor/
+/harmony-archive/oh_modules/
+/harmony-archive/entry/oh_modules/
 /node_modules/
 /build/
+/harmony-archive/build/
 *.hap
 *.app
 *.abc
@@ -32,7 +34,9 @@
 
 # ---- 合规红线资产（绝不携带/公开：原始 101 源与净化快照，已移出工程）----
 /R18.json
+/harmony-archive/R18.json
 /yw_clean.json
+/harmony-archive/yw_clean.json
 
 # ---- iOS 工程（XcodeGen 生成，第三方二进制不入库）----
 /ios/build/
@@ -49,5 +53,5 @@
 /ios/scripts/rrmock/media/
 
 # ---- 内置源清单（公开仓不携带；本地自用产物也不入库）----
-/entry/src/main/resources/rawfile/*.json
-/harmony/tools/out/
+/harmony-archive/entry/src/main/resources/rawfile/*.json
+/harmony-archive/docs/tools/out/

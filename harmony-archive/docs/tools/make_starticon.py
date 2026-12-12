@@ -6,13 +6,13 @@
 4x 超采样绘制后 LANCZOS 缩回 1024，保证边缘与圆角抗锯齿。
 
 用法: python harmony/tools/make_starticon.py
-输出: entry/src/main/resources/base/media/startIcon.png
+输出: entry/src/main/resources/base/media/startIcon.png（相对 harmony-archive/）
 """
 from pathlib import Path
 
 from PIL import Image, ImageChops, ImageDraw
 
-ROOT = Path(__file__).resolve().parent.parent.parent  # ★仓库根（脚本在 harmony/tools/）
+ROOT = Path(__file__).resolve().parent.parent.parent  # ★harmony-archive/（归档后脚本在 docs/tools/）
 OUT = ROOT / "entry/src/main/resources/base/media/startIcon.png"
 
 S = 4096  # 4x of 1024

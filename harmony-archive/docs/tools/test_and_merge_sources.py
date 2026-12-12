@@ -29,10 +29,10 @@ import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent.parent.parent  # ★仓库根（脚本在 harmony/tools/）
-# ★不再写进 entry rawfile：公开仓不携带片源。产物落在工具目录下，按需手工拷进 rawfile。
-OUT_MERGED = ROOT / "harmony/tools/out/merged.json"
-OUT_REPO = ROOT / "harmony/tools/out/repo.json"
+ROOT = Path(__file__).resolve().parent.parent.parent  # ★harmony-archive/（归档后脚本在 docs/tools/）
+# ★不再写进 entry rawfile：公开仓不携带片源。产物落在 docs/tools/out/，按需手工拷进 rawfile。
+OUT_MERGED = ROOT / "docs/tools/out/merged.json"
+OUT_REPO = ROOT / "docs/tools/out/repo.json"
 TMP = ROOT.parent / ".zcode_tmp/repos"
 
 UA = {"User-Agent": "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36"}

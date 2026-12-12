@@ -112,7 +112,7 @@
 > - 功能清单与「已知边界」→ `README.md`
 > - 逐项功能盘点、平台取舍、142 条验收点、分阶段门禁 → `../docs/ios/IOS_PORT_PLAN.md`
 > - 搜索链路的完整解析（含 Cloudflare 那道坎的根因）→ `../docs/ios/搜索实现解析.md`
-> - 鸿蒙原工程的权威文档 → `../harmony/HANDOFF.md`（**仅作行为基线参考**，不要照它的 ArkUI 结论改 iOS 代码）
+> - 鸿蒙原工程的权威文档 → `../harmony-archive/docs/HANDOFF.md`（**已归档，仅作行为基线参考**；不要照它的 ArkUI 结论改 iOS 代码）
 >
 > 最后更新：**2026-11-28（第三十二批：搜索框保留关键词 / 多仓切换生效）**。当前验证到
 > 「iPhoneOS 目标编译通过 + **九个 macOS 侧回归脚本**通过 + `testHomeFlow` 等 **11 条 XCUITest 全绿**
@@ -127,7 +127,7 @@
 
 | 项 | 值 |
 |---|---|
-| 工程位置 | `ios/`（与原鸿蒙工程 `entry/` 同级，**互不影响**，iOS 改动不碰 `entry/`） |
+| 工程位置 | `ios/`（鸿蒙工程已归档到 `harmony-archive/entry/`，**互不影响**，iOS 改动不碰归档目录） |
 | Bundle ID | `com.rodger.rrvideo`（与鸿蒙版相同字符串，但两者是不同平台的独立应用） |
 | 目标设备 | iPhone 15 Pro Max（430 × 932 pt），iPhone-only（`TARGETED_DEVICE_FAMILY=1`） |
 | 最低系统 | iOS 17.0 |
@@ -160,7 +160,7 @@ xcodegen generate               # 生成 .xcodeproj（是生成物，不要手�
 
 ★**仓库不携带任何片源**（2026-12-12 结项时剔除）：`BuiltinSources.json` 缺席是正常状态，
 `bootstrapIfNeeded()` 找不到文件就静默跳过，App 启动后需要你自己添加订阅地址。
-想在本机放一份私有清单：`bash scripts/sync-builtin-sources.sh` 会从 `../entry/rawfile` 合并生成
+想在本机放一份私有清单：`bash scripts/sync-builtin-sources.sh` 会从 `../harmony-archive/entry/.../rawfile` 合并生成
 `RRVideo/Resources/BuiltinSources.json`（该文件已被 `.gitignore` 排除，**不要在仓库里保留**）。
 
 `.gitignore` 已排除：`ios/build/`、`ios/Vendor/`（VLCKit 二进制 1GB）、`xcuserdata`、`*.ipa`、
@@ -241,7 +241,7 @@ bash scripts/homehero-probe/run.sh      # 首页横幅：系列去重 / 打分 /
 
 ### 2.3 与鸿蒙版的关系
 
-| | 鸿蒙版 `entry/` | iOS `ios/` |
+| | 鸿蒙版 `harmony-archive/entry/` | iOS `ios/` |
 |---|---|---|
 | 角色 | **行为基线**（做什么、怎么反应、文案、阈值） | 独立实现 |
 | 可复用 | 业务规则、常量、正则、算法、协议契约 | —— |
@@ -1436,20 +1436,23 @@ v6 的由来：v5 上线后用户仍觉得「海报位置偏上」，希望「�
 多设备多 Agent 长期维护后，仓库根堆了十几种东西（`HANDOFF.md`、`tools/`、`scripts/`、
 `archive/`、`brand/`、`docs/` 三个平台的文档混在一起）。这次只搬文件与改引用，**一行功能代码没动**。
 
-**新布局**（`entry/` 是 hvigor 工程根要求的固定结构，不能搬）：
+**新布局**（★2026-12-12 再调整：`entry/` 是 hvigor 工程根要求的固定结构，不能拆开重建，
+但可以整棵搬 —— 现在它在 `harmony-archive/`，仓库根只剩 iOS 与它的文档）：
 
 ```text
 RRVideo/
-├── entry/          鸿蒙工程根（ets / cpp / rawfile）—— 不能动
-├── harmony/        鸿蒙侧的文档与开发工具（不参与构建）
-│   ├── HANDOFF.md      ★鸿蒙权威交接文档（顺手删了标题下 850 行已并入正文的改动流水）
-│   ├── docs/           影视仓逆向移植规划 / AbilityKit 评估 / 附录(DoH·审计·核对)
-│   ├── tools/          jshost_test / ad_filter_check / cover_chain / 图标 / 源合并
-│   └── scripts/        build.sh / genicon.py
 ├── ios/            iOS 工程（RRVideo / ThirdParty / Tests / UITests / scripts）
 ├── docs/           ios/（IOS_PORT_PLAN、搜索实现解析）· archive/ · brand/logo/ · screenshots/ios/
 ├── scripts/clean.sh  ★跨平台清理（两侧产物一起管）
-└── 根：AppScope/ hvigor/ *.json5 hvigorfile.ts .clangd .clang-tidy  ← 鸿蒙工程根配置
+└── harmony-archive/        鸿蒙（2026-12-12 归档，只读）
+    ├── entry/              鸿蒙工程根（ets / cpp / rawfile）—— 结构与 hvigor 要求绑定
+    ├── AppScope/ hvigor/ *.json5 hvigorfile.ts .clangd .clang-tidy
+    ├── HANDOFF-总览.md       两平台合并时代的交接总览（历史）
+    └── docs/
+        ├── HANDOFF.md        ★鸿蒙权威交接文档
+        ├── HarmonyDocs/      影视仓逆向移植规划 / AbilityKit 评估 / 附录(DoH·审计·核对)
+        ├── tools/            jshost_test / ad_filter_check / cover_chain / 图标 / 源合并
+        └── scripts/          build.sh / genicon.py
 ```
 
 **顺带修的真实缺陷**：`scripts/build.sh` 一直是 **CRLF 行尾**（Windows 时代遗留），
@@ -1461,9 +1464,23 @@ RRVideo/
 `.workbuddy/memory/MEMORY.md` 的入口行都已同步。
 
 **验证**：九个 iOS 离线探针全绿；鸿蒙 `BUILD SUCCESSFUL`；iOS `xcodegen generate` + 编译
-`BUILD SUCCEEDED`；鸿蒙 JS 测试台 `01_basic` 用例通过（用例路径 `harmony/tools/jshost_cases/`）。
+`BUILD SUCCEEDED`；鸿蒙 JS 测试台 `01_basic` 用例通过（用例路径 `harmony-archive/docs/tools/jshost_cases/`）。
 
 ---
+
+### 5.48.1 鸿蒙归档到 `harmony-archive/`（2026-12-12 结项）
+
+用户要求：「鸿蒙版本暂不更新，先归档。现在暂时只更新 iOS 体系的内容，同时将鸿蒙的项目归档到统一的文件夹里，
+不要暴露在顶层根目录」。执行如下（**只搬目录与改引用，不动任何功能代码**）：
+
+- `entry/`、`AppScope/`、`hvigor/`、`hvigorfile.ts`、`oh-package.json5`、`build-profile.json5`、
+  `.clangd`、`.clang-tidy` → `harmony-archive/`；`harmony/` → `harmony-archive/docs/`
+  （其中 `harmony/docs/` → `harmony-archive/docs/HarmonyDocs/`）；`HANDOFF-总览.md` 一并归档。
+- 仓库根现在只剩 `ios/`、`docs/`、`scripts/`、`README.md`、`.gitignore`。
+- 连带改动：`harmony-archive/docs/{scripts,tools}` 的 root 推导（多上提一层到仓库根再进归档目录）、
+  `clean.sh` 与 `.gitignore` 的鸿蒙路径、`ios/scripts/sync-builtin-sources.sh` 的输入路径
+  （找不到本地清单时**安静退出**，不再报错）。
+- **鸿蒙版本号保持 1.0.0 不变**（用户明确：鸿蒙暂不更新）；iOS 版本为 2.0.0。
 
 ### 5.49 搜索页原生重构（2026-11-29 三十三改）
 

@@ -19,7 +19,7 @@
 
 | 平台 | 目录 | 技术栈 | 代码规模 | 状态 |
 |---|---|---|---|---|
-| HarmonyOS | `entry/`（工程根） | ArkTS / ArkUI Stage，API 26 | 89 个 `.ets` / 33.7k 行 | **按需求已做完**，停在「待真机验收」 |
+| HarmonyOS（**已归档**） | `harmony-archive/entry/` | ArkTS / ArkUI Stage，API 26 | 89 个 `.ets` / 33.7k 行 | **按需求已做完**，停在「待真机验收」；2026-12-12 归档，版本停在 1.0.0 |
 | iOS | `ios/` | SwiftUI + UIKit，iOS 17+ | 56 个 `.swift` / 16.8k 行 | **主力在推**，模拟器全绿，真机基础验证 |
 
 两侧是**独立工程**，互相不影响（iOS 改动不碰 `entry/`，反之亦然）。
@@ -147,6 +147,7 @@ RRVideo/
 ├── HANDOFF-总览.md          ★本文（一页纸入口，先读这个）
 ├── README.md               仓库入口页
 ├── entry/                  鸿蒙工程：ets 源码 / cpp(QuickJS) / rawfile JS 运行时（不含片源清单）
+    ★2026-12-12 起整棵位于 harmony-archive/，仓库根不再暴露鸿蒙目录
 ├── harmony/                鸿蒙侧的文档与开发工具（不参与构建）
 │   ├── HANDOFF.md          ★鸿蒙侧权威交接文档（约 730 行）
 │   ├── docs/               鸿蒙专属调研：影视仓逆向移植规划 / AbilityKit 评估 / 附录(DoH·审计·核对)
@@ -166,11 +167,11 @@ RRVideo/
 │   └── brand/logo/         品牌标识探索（SVG 源 + 各尺寸 PNG 渲染）
 ├── scripts/clean.sh        ★跨平台：soft / deep 清理（两侧的构建产物一起管）
 ├── .workbuddy/memory/      Agent 长期记忆（人类请看 HANDOFF）
-├── AppScope/ hvigor/ oh-package.json5 hvigorfile.ts build-profile.json5   ← 鸿蒙工程根配置
+├── AppScope/ hvigor/ oh-package.json5 hvigorfile.ts build-profile.json5   ← 鸿蒙工程根配置（同在 harmony-archive/）
 └── .clangd .clang-tidy     ← 鸿蒙 C++ 的 clangd / tidy 配置（与 entry/src/main/cpp 配套）
 ```
 
-> **目录约定（2026-11-28 收整后）**：`entry/` 是鸿蒙 hvigor 工程根需要的固定结构，不能搬；
+> **目录约定（2026-11-28 收整后）**：`entry/` 是鸿蒙 hvigor 工程根需要的固定结构，不能拆开重建（2026-12-12 已整棵搬进 `harmony-archive/`）；
 > iOS 独立成 `ios/`；**鸿蒙专属的文档与工具一律进 `harmony/`**，iOS 文档进 `docs/ios/`，
 > 两侧都要用的（如 `scripts/clean.sh`）留在根。新增文件按这个规矩放，别再往根目录堆。
 

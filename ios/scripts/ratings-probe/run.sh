@@ -23,5 +23,17 @@ for f in Models.swift TextUtils.swift TitleMeta.swift TitleKey.swift MetaCache.s
 done
 cp "$HERE/main.swift" "$OUT/main.swift"
 
+# ★探针只用到 Movie/Site 段；AppSettings 现在引用 Discovery 层的 TasteProfile（首页 v2）。
+#   在编译前把这段裁掉，避免为一份数据模型把整套目录层拖进来。
+python3 - "$OUT/Models.swift" <<'PYFIX'
+import sys
+path = sys.argv[1]
+text = open(path).read()
+start = text.index("struct AppSettings: Codable, Hashable, Sendable {")
+end = text.index("struct PlaybackRequest: Identifiable, Sendable {")
+open(path, "w").write(text[:start] + text[end:])
+PYFIX
+
+
 xcrun -sdk macosx swiftc -O "$OUT"/*.swift -o "$OUT/probe"
 "$OUT/probe" "$@"

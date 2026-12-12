@@ -37,13 +37,24 @@ for source in "${C_SOURCES[@]}"; do
   C_OBJECTS+=("$object")
 done
 
+OUTMODEL="$(mktemp -d)"
+trap 'rm -rf "$OUTMODEL"' EXIT
+# ★AppSettings 引用了 Discovery 层的 TasteProfile（首页 v2）；探针不需要它，编译前裁掉。
+python3 - "$ROOT/RRVideo/Core/Models.swift" "$OUTMODEL/Models.swift" <<'PYFIX'
+import sys
+text = open(sys.argv[1]).read()
+start = text.index("struct AppSettings: Codable, Hashable, Sendable {")
+end = text.index("struct PlaybackRequest: Identifiable, Sendable {")
+open(sys.argv[2], "w").write(text[:start] + text[end:])
+PYFIX
+
 swiftc -parse-as-library -O \
   -I "$ROOT/ThirdParty/quickjs" \
   -I "$ROOT/RRVideo/Core/JSEngine" \
   -Xcc -I -Xcc "$ROOT/ThirdParty/quickjs" \
   -Xcc -I -Xcc "$ROOT/RRVideo/Core/JSEngine" \
   -import-objc-header "$ROOT/RRVideo/RRVideo-Bridging-Header.h" \
-  "$ROOT/RRVideo/Core/Models.swift" \
+  "$OUTMODEL/Models.swift" \
   "$ROOT/RRVideo/Core/TextUtils.swift" \
   "$ROOT/RRVideo/Core/NetworkClient.swift" \
   "$ROOT/RRVideo/Core/CMSParser.swift" \

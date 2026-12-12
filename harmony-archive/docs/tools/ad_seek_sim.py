@@ -39,6 +39,7 @@ COOLDOWN_MS = 1500              # Player.ets:1651 内联：now + 1500
 SWITCH_THROTTLE_MS = 1000       # adSkipActive：1s 节流
 
 # ★仓库根：脚本在 harmony/tools/，往上三层
+# ★ROOT = harmony-archive/（2026-12-12 归档后，脚本从 harmony/tools/ 移到 harmony-archive/docs/tools/）
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 PLAYER_ETS = os.path.join(ROOT, 'entry/src/main/ets/pages/Player.ets')
 

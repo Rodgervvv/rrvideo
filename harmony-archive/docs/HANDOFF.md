@@ -697,6 +697,17 @@ grep -n "EXT-X-DISCONTINUITY" ep.m3u8
 
 ## 8. 内置仓 / 源维护 / 接口管线
 
+### 8.0 归档（2026-12-12）
+
+用户决定：**鸿蒙版本暂不更新，整体归档**，仓库只维护 iOS。执行要点：
+- `entry/`、`AppScope/`、`hvigor/`、`hvigorfile.ts`、`oh-package.json5`、`build-profile.json5`、
+  `.clangd`、`.clang-tidy` 全部移入仓库根下的 `harmony-archive/`；本文档从 `harmony/HANDOFF.md`
+  移到 `harmony-archive/docs/HANDOFF.md`，`harmony/docs/` 移到 `harmony-archive/docs/HarmonyDocs/`。
+- **版本号停在 1.0.0 / versionCode 1000000**（用户明确鸿蒙不随 iOS 的 2.0.0 更新）。
+- 归档后在**新路径**下再跑一次 `hvigor assembleHap` 才叫验证；本次只搬目录，未重装
+  （DevEco Studio 不在本机 `/Applications`，环境里也没有 `DEVECO_SDK_HOME`）。
+- 脚本的 root 推导已随目录调整（`docs/scripts/build.sh` 与 `docs/tools/*` 都多上提一层）。
+
 ### 8.1 内置仓与源维护（**2026-12-12 已从仓库移除**）
 
 - **结项时删除了** `rawfile/config.json`（R18 内置 11 源）、`rawfile/merged.json`（多仓合并 18 源）、
