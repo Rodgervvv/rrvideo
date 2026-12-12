@@ -4,8 +4,8 @@ import SwiftUI
 ///
 /// ★与首页共用 `PosterWallModel.shared` 的推荐池与打分规则，所以**进页看到的顺序
 ///   和首页完全一致**（2026-12-12 修「首页一组、点进去另一组」）。
-/// 右上角「刷新」按同一套规则把候选池整体旋转一段，换一批同样符合口味的片子，
-/// 同时把首页的「为你推荐」一起换掉。
+/// 右上角「刷新」= 绕过列表缓存重新取一遍各榜（并重新去重、重新按口味打分），
+/// 换一批**候选**而不只是换顺序；取数失败时退化为候选池旋转，保证按钮有反馈。
 struct RecommendView: View {
     @EnvironmentObject private var store: AppStore
     @EnvironmentObject private var router: AppRouter
@@ -43,13 +43,15 @@ struct RecommendView: View {
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Button {
-                    model.rotateRecommendations(profile: profile)
-                    dialogs.showToast("已换一批推荐", icon: "sparkles")
+                    Task {
+                        await model.rerollRecommendations(settings: store.settings)
+                        dialogs.showToast("已换一批推荐", icon: "sparkles")
+                    }
                 } label: {
                     Image(systemName: "arrow.triangle.2.circlepath")
                         .foregroundStyle(AppTheme.accent)
                 }
-                .accessibilityLabel("刷新推荐")
+                .accessibilityLabel("换一批推荐")
                 .accessibilityIdentifier("recommend-refresh")
             }
         }
@@ -69,7 +71,7 @@ struct RecommendView: View {
             Text(profileSummary)
                 .font(.system(size: AppTheme.fsCaption))
                 .foregroundStyle(AppTheme.tertiary)
-            Text("共 \(works.count) 部 · 点右上角可以换一批")
+            Text("共 \(works.count) 部 · 点右上角重新取一轮")
                 .font(.system(size: AppTheme.fsBadge))
                 .foregroundStyle(AppTheme.tertiary.opacity(0.8))
         }

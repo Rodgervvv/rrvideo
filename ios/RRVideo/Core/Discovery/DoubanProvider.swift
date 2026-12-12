@@ -228,6 +228,127 @@ struct DoubanProvider: CatalogProvider {
                            hasMore: filtered.hasMore, total: filtered.total)
     }
 
+    // MARK: - 中文桥接（英文/日文条目 → 豆瓣中文条目）
+
+    /// 跨语言反查：`subject_suggest`（标题前缀检索，返回中文名与原名）→
+    /// rexxar `search/subjects`（相关性检索，对日文/英文名更宽容）。
+    ///
+    /// 只返回**通过严格闸门**的那一条：形态兼容 + 年份 ±1 + 标题能对上
+    /// （中文与原始标题相等，或「外文查询命中的唯一中文候选」且随标题带季号规则）。
+    /// 任何一步可疑都返回 nil —— 宁可不桥接，也不要把《进击的巨人》接到同名的另一部片。
+    ///
+    /// ★**所有查询都失败**（限流 403 / 网络错误）时 throw，而不是返回 nil：
+    ///   调用方据此区分「确认查不到」与「这次不可信」，后者不能写负缓存 ——
+    ///   否则一次限流会让整行英文条目整整 7 天都停在英文。
+    func bridge(query rawQuery: String, kind: CatalogKind, year: Int?,
+                season: Int = 0) async throws -> CatalogRecord? {
+        let queries = DoubanBridge.queries(rawQuery)
+        guard !queries.isEmpty else { return nil }
+        var lastError: Error?
+        var answered = false
+
+        // ① subject_suggest：直接带 `sub_title`（原名），是精度最高的一路。
+        //    ★它是**标题前缀检索**：外文原名必须命中前缀才返回结果；
+        //    但它命中时结果很干净（「Frieren」→《葬送的芙莉莲》），
+        //    所以对「通过形态/年份/季闸门后只剩一条」的查询允许接。
+        for query in queries.prefix(2) {
+            do {
+                let list = try await suggest(query)
+                answered = true
+                if !list.isEmpty,
+                   let hit = DoubanBridge.pick(list, kind: kind, year: year, season: season,
+                                               queries: queries, allowUniquePrefixHit: true) {
+                    return hit
+                }
+            } catch {
+                lastError = error
+            }
+        }
+
+        // ② rexxar search/subjects：跨语言相关性检索。候选里只有中文名，和英文查询词
+        //    天然对不上，所以这里放行「第一条通过全部闸门」的候选
+        //    （闸门仍是形态兼容 + 年份 ±1 + 季号一致 + 候选标题含中文）。
+        for query in queries.prefix(2) {
+            do {
+                let list = try await searchSubjects(query)
+                answered = true
+                if !list.isEmpty,
+                   let hit = DoubanBridge.pick(list, kind: kind, year: year, season: season,
+                                               queries: queries, allowFirstRelevantHit: true) {
+                    return hit
+                }
+            } catch {
+                lastError = error
+            }
+        }
+        if let lastError, !answered { throw lastError }
+        return nil
+    }
+
+    /// `subject_suggest`：`movie.douban.com/j/subject_suggest`，返回中文名 + 原名 + 年份。
+    /// （这是标题前缀检索，不是全文检索，所以外文原名必须命中前缀或前几个词。）
+    func suggest(_ query: String) async throws -> [CatalogRecord] {
+        let encoded = query.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? query
+        let url = "https://movie.douban.com/j/subject_suggest?q=\(encoded)"
+        let json = try await CatalogHTTP.json(url, headers: Self.headers, gate: gate)
+        guard let items = json as? [Any] else { return [] }
+        return items.compactMap { item -> CatalogRecord? in
+            guard let dict = item as? [String: Any] else { return nil }
+            let title = dict.str("title")
+            let id = dict.str("id")
+            guard !title.isEmpty, !id.isEmpty else { return nil }
+            let year = Int(dict.str("year"))
+            let type = dict.str("type")
+            let kind: CatalogKind = type == "tv" ? .tv : .movie
+            return CatalogRecord(
+                source: .douban, sourceID: id, title: title,
+                originalTitle: dict.str("sub_title"),
+                year: year,
+                poster: Self.stableCover(dict.str("img")),
+                kind: kind)
+        }
+    }
+
+    /// rexxar `search/subjects`：跨语言相关性检索（`target` 里带中文名、年份、封面、评分）。
+    func searchSubjects(_ query: String) async throws -> [CatalogRecord] {
+        let encoded = query.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? query
+        let url = "https://m.douban.com/rexxar/api/v2/search/subjects?q=\(encoded)&start=0&count=8"
+        let json = try await CatalogHTTP.json(url, headers: Self.mobileHeaders, gate: gate)
+        guard let root = json as? [String: Any],
+              let subjects = root.dict("subjects"),
+              let items = subjects.array("items") else { return [] }
+        var output: [CatalogRecord] = []
+        for item in items {
+            guard let dict = item as? [String: Any],
+                  let target = dict.dict("target") else { continue }
+            let uri = target.str("uri")
+            guard uri.contains("/movie/") || uri.contains("/tv/") else { continue }
+            let title = target.str("title")
+            let id = target.str("id")
+            guard !title.isEmpty, !id.isEmpty else { return [] }
+            let parsed = Self.parseCardSubtitle(target.str("card_subtitle"))
+            let ratingNode = target.dict("rating")
+            let value = ratingNode?.double("value")
+            output.append(CatalogRecord(
+                source: .douban, sourceID: id, title: title,
+                originalTitle: "",
+                year: Int(target.str("year")) ?? parsed.year,
+                poster: Self.stableCover(target.str("cover_url")),
+                rating: (value ?? 0) > 0 ? value : nil,
+                ratingCount: ratingNode?.int("count"),
+                kind: uri.contains("/tv/") ? .tv : .movie,
+                genres: parsed.genres.map(CatalogTaxonomy.normalizeGenre),
+                regions: parsed.regions))
+        }
+        return output
+    }
+
+    /// 签名图床 URL 会过期（`qnmob3-sign` 带 `sa_ct` 时间戳），缓存前换成稳定图床。
+    /// 规则见 `DoubanBridge.stableCover`（探针同样覆盖那一份）。
+    static func stableCover(_ raw: String) -> String {
+        DoubanBridge.stableCover(raw)
+    }
+
     // MARK: - 详情
 
     func detail(_ record: CatalogRecord) async throws -> CatalogRecord {

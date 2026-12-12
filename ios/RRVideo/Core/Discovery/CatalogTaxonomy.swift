@@ -124,6 +124,112 @@ enum CatalogTaxonomy {
         regions.first { $0.name == name }
     }
 
+    /// ISO 3166-1 国家/地区代码 → 中文地区名。
+    ///
+    /// ★卡片第二行必须中文：TMDB `origin_country` 与 AniList `countryOfOrigin` 给的都是
+    /// `US` / `JP` / `CN` 这类代码，IMDb 的 `countriesOfOrigin` 也是。直接拼进
+    /// `metaLine` 会显示「1994 · United States · 剧情」，所以统一在解析层换成中文。
+    /// 认不出的代码返回原文（设置页/详情页仍可追溯到源数据）。
+    static func regionName(isoCode raw: String) -> String {
+        let code = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        // 已经是中文（豆瓣 `countries` 直接给「美国」「中国大陆」）就原样返回。
+        if containsCJK(code) { return code }
+        switch raw.trimmingCharacters(in: .whitespacesAndNewlines).uppercased() {
+        case "US", "USA": return "美国"
+        case "CN", "CHN": return "中国大陆"
+        case "HK", "HKG": return "中国香港"
+        case "TW", "TWN": return "中国台湾"
+        case "MO", "MAC": return "中国澳门"
+        case "JP", "JPN": return "日本"
+        case "KR", "KOR": return "韩国"
+        case "KP": return "朝鲜"
+        case "GB", "UK", "GBR": return "英国"
+        case "IE", "IRL": return "爱尔兰"
+        case "FR", "FRA": return "法国"
+        case "DE", "DEU": return "德国"
+        case "DD": return "东德"
+        case "AT", "AUT": return "奥地利"
+        case "CH", "CHE": return "瑞士"
+        case "IT", "ITA": return "意大利"
+        case "ES", "ESP": return "西班牙"
+        case "PT", "PRT": return "葡萄牙"
+        case "NL", "NLD": return "荷兰"
+        case "BE", "BEL": return "比利时"
+        case "SE", "SWE": return "瑞典"
+        case "NO", "NOR": return "挪威"
+        case "DK", "DNK": return "丹麦"
+        case "FI", "FIN": return "芬兰"
+        case "IS", "ISL": return "冰岛"
+        case "PL", "POL": return "波兰"
+        case "CZ", "CZE": return "捷克"
+        case "SK": return "斯洛伐克"
+        case "HU", "HUN": return "匈牙利"
+        case "RO": return "罗马尼亚"
+        case "BG": return "保加利亚"
+        case "GR", "GRC": return "希腊"
+        case "RU", "RUS", "SU", "SUN": return "俄罗斯"
+        case "UA": return "乌克兰"
+        case "TR", "TUR": return "土耳其"
+        case "IR", "IRN": return "伊朗"
+        case "IL", "ISR": return "以色列"
+        case "IN", "IND": return "印度"
+        case "TH", "THA": return "泰国"
+        case "VN", "VNM": return "越南"
+        case "MY", "MYS": return "马来西亚"
+        case "SG", "SGP": return "新加坡"
+        case "PH", "PHL": return "菲律宾"
+        case "ID", "IDN": return "印度尼西亚"
+        case "MM": return "缅甸"
+        case "KH": return "柬埔寨"
+        case "CA", "CAN": return "加拿大"
+        case "MX", "MEX": return "墨西哥"
+        case "BR", "BRA": return "巴西"
+        case "AR", "ARG": return "阿根廷"
+        case "CL": return "智利"
+        case "CO": return "哥伦比亚"
+        case "PE": return "秘鲁"
+        case "AU", "AUS": return "澳大利亚"
+        case "NZ", "NZL": return "新西兰"
+        case "ZA", "ZAF": return "南非"
+        case "EG": return "埃及"
+        case "NG": return "尼日利亚"
+        case "MA": return "摩洛哥"
+        case "YU", "YUG": return "南斯拉夫"
+        case "CS", "CSK": return "捷克斯洛伐克"
+        case "USSR": return "苏联"
+        default: return raw
+        }
+    }
+
+    /// 是否含中文（地区名归一用；不依赖 TextCJK，避免分类表被平台条件编译牵连）。
+    private static func containsCJK(_ text: String) -> Bool {
+        text.unicodeScalars.contains { (0x4E00...0x9FFF).contains($0.value) }
+    }
+
+    /// 反向：中文地区名 → ISO 代码（探针与前端筛选用）。
+    static func regionCode(named name: String) -> String? {
+        if let option = region(named: name), let first = option.tmdbCodes.first { return first }
+        switch name {
+        case "中国大陆": return "CN"
+        case "中国香港": return "HK"
+        case "中国台湾": return "TW"
+        case "日本": return "JP"
+        case "韩国": return "KR"
+        case "美国": return "US"
+        case "英国": return "GB"
+        case "法国": return "FR"
+        case "德国": return "DE"
+        case "意大利": return "IT"
+        case "西班牙": return "ES"
+        case "印度": return "IN"
+        case "泰国": return "TH"
+        case "加拿大": return "CA"
+        case "澳大利亚": return "AU"
+        case "苏联": return "SU"
+        default: return nil
+        }
+    }
+
     static func kind(named key: String) -> KindOption? {
         kinds.first { $0.key == key }
     }

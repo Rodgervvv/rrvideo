@@ -43,7 +43,7 @@ struct AniListProvider: CatalogProvider {
         filters.append("sort: \(sort)")
 
         let body = """
-        {"query":"query { Page(page: \(page), perPage: \(pageSize)) { pageInfo { hasNextPage lastPage } media(\(filters.joined(separator: ", "))) { id title { native romaji english } synonyms coverImage { extraLarge } averageScore popularity startDate { year } genres format episodes idMal } } }"}
+        {"query":"query { Page(page: \(page), perPage: \(pageSize)) { pageInfo { hasNextPage lastPage } media(\(filters.joined(separator: ", "))) { id title { native romaji english } synonyms countryOfOrigin coverImage { extraLarge } averageScore popularity startDate { year } genres format episodes idMal } } }"}
         """
         let json = try await CatalogHTTP.postJSON(Self.endpoint, body: body, gate: gate)
         guard let root = json as? [String: Any],
@@ -65,6 +65,9 @@ struct AniListProvider: CatalogProvider {
             // 它只作为别名保留，供后续手动搜索/相似推荐参考。
             let idMal = dict.int("idMal").map { "MyAnimeList#\($0)" } ?? ""
             let original = titleNode.str("native").isEmpty ? titleNode.str("romaji") : titleNode.str("native")
+            // 出品国：`countryOfOrigin` 是 ISO 代码（JP / CN / KR…），归一成中文地区名。
+            // 卡片第二行要展示中文元信息，不能留 "JP"。
+            let region = CatalogTaxonomy.regionName(isoCode: dict.str("countryOfOrigin"))
             return CatalogRecord(
                 source: .anilist, sourceID: String(id),
                 title: title, originalTitle: original,
@@ -74,6 +77,7 @@ struct AniListProvider: CatalogProvider {
                 ratingCount: dict.int("popularity"),
                 kind: .anime,
                 genres: dict.strings("genres").map(CatalogTaxonomy.normalizeGenre),
+                regions: region.isEmpty ? [] : [region],
                 episodes: dict.int("episodes"))
         }
         let pageInfo = pageNode.dict("pageInfo")

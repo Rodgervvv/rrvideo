@@ -39,7 +39,7 @@ struct IMDbProvider: CatalogProvider {
         while pageCount > 0 {
             pageCount -= 1
             let body = """
-            {"query":"query { chartTitles(first: \(pageSize)\(cursor.isEmpty ? "" : ", after: \"\(cursor)\""), chart: {chartType: \(chart)}) { pageInfo { hasNextPage endCursor } edges { node { id titleText { text } releaseYear { year } ratingsSummary { aggregateRating voteCount } primaryImage { url } } } } }"}
+            {"query":"query { chartTitles(first: \(pageSize)\(cursor.isEmpty ? "" : ", after: \"\(cursor)\""), chart: {chartType: \(chart)}) { pageInfo { hasNextPage endCursor } edges { node { id titleText { text } releaseYear { year } ratingsSummary { aggregateRating voteCount } primaryImage { url } genres { genres { id text } } countriesOfOrigin { countries { id text } } } } } }"}
             """
             let json = try await CatalogHTTP.postJSON(Self.endpoint, body: body,
                                                       headers: Self.headers, gate: gate)
@@ -72,9 +72,26 @@ struct IMDbProvider: CatalogProvider {
         let rating = node.dict("ratingsSummary")?.double("aggregateRating")
         let votes = node.dict("ratingsSummary")?.int("voteCount")
         let poster = node.dict("primaryImage")?.str("url") ?? ""
+        // 题材 / 出品国都取英文名，交给 `CatalogTaxonomy` 归一成中文：
+        // 卡片第二行要展示的是中文元信息，不能留 "Drama / Crime / US"。
+        let genres = (node.dict("genres")?.dict("genres")?.array("genres") ?? [])
+            .compactMap { item -> String? in
+                guard let dict = item as? [String: Any] else { return nil }
+                let text = dict.str("text").isEmpty ? dict.str("id") : dict.str("text")
+                guard !text.isEmpty else { return nil }
+                return CatalogTaxonomy.normalizeGenre(text)
+            }
+        let countries = (node.dict("countriesOfOrigin")?.dict("countries")?
+            .array("countries") ?? [])
+            .compactMap { item -> String? in
+                guard let dict = item as? [String: Any] else { return nil }
+                let text = dict.str("id").isEmpty ? dict.str("text") : dict.str("id")
+                return CatalogTaxonomy.regionName(isoCode: text)
+            }
         return CatalogRecord(source: .imdb, sourceID: id, title: title,
                              year: year, poster: poster,
                              rating: rating, ratingCount: votes,
-                             kind: kind, intro: "")
+                             kind: kind, genres: genres, regions: countries,
+                             intro: "")
     }
 }

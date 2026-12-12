@@ -154,9 +154,12 @@ struct TMDBProvider: CatalogProvider {
         return makePage(from: root, kind: kind, pageNumber: page)
     }
 
-    /// 外部 ID 反查中文条目。目前只支持 IMDb `tt…`：
-    /// TMDB 的 `/find` 没有 MyAnimeList 外部源（传 TVDB 编号会张冠李戴），
-    /// AniList 的 MAL 编号留着做搜索关键词，不做 find。
+    /// 外部 ID 反查中文条目（IMDb `tt…`）。
+    ///
+    /// 用途（2026-12-13）：首页 IMDb 行要把英文条目换成中文展示。豆瓣搜索对纯英文标题
+    /// 经常只返回同名外文条目，而 TMDB `/find` 按 IMDb ID 直查，命中率高且
+    /// `language=zh-CN` 直接给中文名 —— 先走这一路，拿到中文标题再去豆瓣反查。
+    /// 没有想像 MyAnimeList 的外部源：传 TVDB 编号会张冠李戴，所以只支持 `tt`。
     func findByExternalID(_ id: String) async throws -> CatalogRecord? {
         guard Self.Credentials.isConfigured, id.hasPrefix("tt") else { return nil }
         let json = try await CatalogHTTP.json(
@@ -171,10 +174,6 @@ struct TMDBProvider: CatalogProvider {
             return makeRecord(from: tv, kind: .tv)
         }
         return nil
-    }
-
-    func findByIMDb(_ imdbID: String) async throws -> CatalogRecord? {
-        try await findByExternalID(imdbID)
     }
 
     // MARK: - 解析
@@ -202,7 +201,11 @@ struct TMDBProvider: CatalogProvider {
             guard let id = raw as? Int, let name = Self.genreName(id) else { return nil }
             return CatalogTaxonomy.normalizeTMDBGenre(name)
         }
+        // ★`origin_country` 是 ISO 代码（US / CN / JP…），展示层要求中文，
+        //   所以在解析时就统一换成中文地区名；认不出的代码保留原文。
         let regions = dict.strings("origin_country")
+            .map(CatalogTaxonomy.regionName(isoCode:))
+            .filter { !$0.isEmpty }
         return CatalogRecord(
             source: .tmdb,
             sourceID: "\(dict.int("id") ?? 0)",

@@ -36,9 +36,9 @@ actor CatalogService {
         do {
             let page = try await provider(playlist.source).fetch(playlist.query, offset: offset, limit: limit)
             var works = page.works
-            // IMDb 英文榜单 + AniList 日文标题：用 TMDB 反查中文标题/海报（不阻塞失败）。
+            // IMDb / AniList：英文、日文条目先用豆瓣换成中文条目（查不到就保留原文 + 「译」）。
             if playlist.source == .imdb || playlist.source == .anilist {
-                works = await localize(works)
+                works = await chineseRecords(works)
             }
             let result = CatalogPage(works: works, hasMore: page.hasMore, total: page.total)
             CatalogCache.shared.write(key, CachedPage(page: result))
@@ -146,41 +146,159 @@ actor CatalogService {
 
     // MARK: - 中文补全
 
-    /// IMDb / AniList 的英文/日文条目：用 TMDB `find` / 搜索补中文。
-    private func localize(_ works: [CatalogWork]) async -> [CatalogWork] {
-        guard TMDBProvider.Credentials.isConfigured else {
-            return works.map { work in
-                var copy = work
-                copy.titleIsTranslated = !TextCJK.contains(work.title)
-                return copy
+    /// 中文桥接缓存：`源:ID` → 豆瓣条目（或「确认没有」）。内存 + 跨行共享，
+    /// 首页有 IMDb Top 250 / IMDb 热门 / 当季新番三行，同一部片可能出现在多行，
+    /// 不能每行都去豆瓣查一遍。负结果也缓存（一段时间内不重复打豆瓣）。
+    private var bridgeCache: [String: BridgedEntry] = [:]
+    private let bridgeTTL: TimeInterval = 7 * 24 * 3600
+
+    struct BridgedEntry: Sendable {
+        var record: CatalogRecord?
+        var storedAt: Double
+    }
+
+    /// IMDb / AniList：先用豆瓣反查中文条目，查到就**整条换成中文元信息**。
+    ///
+    /// 为什么不是「补字段」而是「换记录」：
+    ///   - 用户要的是「以中文片名和中文信息展示」；
+    ///   - 豆瓣条目自带中文片名、中文题材、中文地区、中文简介与可用的封面；
+    ///   - 片源站点检索也以中文名为主 —— 换成中文标题后，点海报找源的成功率更高；
+    ///   - 换掉之后首页去重（`CatalogIdentity`）能按豆瓣 subject ID 认出「这就是 Top 250 里那部」。
+    ///
+    /// 反查并发进行（豆瓣闸门保证不会把请求一次全打出去）。
+    /// 查不到时保留原记录，由端侧翻译兜底（卡片仍带「译」标记）。
+    ///
+    /// ★时间预算：首页 IMDb 行原本要等这 50 条全部反查完才上屏，豆瓣限流时能把首屏
+    ///   拖到半分钟。这里给反查设 12 秒总预算，超时还没回来的条目先按原文上屏，
+    ///   下次刷新会命中缓存（或重新补查）。
+    private func chineseRecords(_ works: [CatalogWork]) async -> [CatalogWork] {
+        var bridged: [Int: CatalogRecord?] = [:]
+        let deadline = Date().addingTimeInterval(12)
+        await withTaskGroup(of: (Int, CatalogRecord?).self) { group in
+            for (index, work) in works.enumerated() {
+                guard let record = work.sources.first else { continue }
+                group.addTask {
+                    (index, await self.chineseRecord(for: record))
+                }
+            }
+            for await (index, record) in group {
+                bridged[index] = record
+                if Date() > deadline {
+                    group.cancelAll()
+                    break
+                }
             }
         }
         var output: [CatalogWork] = []
-        for work in works {
-            var record = work.sources.first
-            // 反查只用 IMDb ID；AniList 的 MAL 编号进搜索词（见 CatalogResolver），不做 find。
-            if let imdbID = record?.imdbID, !imdbID.isEmpty,
-               let hit = try? await tmdb.findByExternalID(imdbID) {
-                record = mergeRecords(hit, record)
+        for (index, work) in works.enumerated() {
+            guard let record = work.sources.first else { output.append(work); continue }
+            // ① 本次窗口内的结果（nil = 确认查不到）；② 之前刷新留下的缓存；
+            // ③ 都没有：保留原文，由端侧翻译兜底。
+            let bridgedRecord: CatalogRecord?
+            if let value = bridged[index] {
+                bridgedRecord = value
+            } else {
+                bridgedRecord = cachedBridge(for: record)
             }
-            var updated = work
-            if let record, TextCJK.contains(record.title) {
-                updated.title = record.title
-                updated.titleIsTranslated = false
-                if updated.poster.isEmpty, !record.poster.isEmpty { updated.poster = record.poster }
-            }
-            output.append(updated)
+            output.append(applyBridged(bridgedRecord, to: work, original: record))
         }
         return output
     }
 
-    private func mergeRecords(_ tmdb: CatalogRecord, _ existing: CatalogRecord?) -> CatalogRecord {
-        guard let existing else { return tmdb }
-        var merged = tmdb
-        merged.aliases = existing.aliases + tmdb.aliases
-        if merged.rating == nil { merged.rating = existing.rating }
-        if merged.intro.isEmpty { merged.intro = existing.intro }
-        return merged
+    /// 单条反查（先看缓存）。`nil` = 确认查不到。
+    ///
+    /// 顺序（2026-12-13 线上实测后调整）：
+    ///   ① IMDb 条目且配了 TMDB 凭据：`/find/{tt}` 直接给中文标题 + 中文元信息 → 用一个中文名；
+    ///   ② 豆瓣 `subject_suggest`：前缀检索，命中时干净（`Frieren` → 《葬送的芙莉莲》）；
+    ///   ③ 豆瓣 `search/subjects`：跨语言相关性检索；对纯英文标题经常只给同名外文条目，
+    ///      所以要求「唯一候选 + 年份 + 候选标题含中文」三重闸门。
+    private func chineseRecord(for record: CatalogRecord) async -> CatalogRecord? {
+        let key = "\(record.source.rawValue):\(record.sourceID)"
+        if let cached = cachedBridge(for: record) { return cached }
+
+        var queries: [String] = record.aliases.filter { !$0.hasPrefix("MyAnimeList#") }
+        queries.append(record.title)
+        queries.append(record.originalTitle)
+
+        // ① IMDb → TMDB `/find`：拿中文名当新的查询词（TMDB 也能直接给整条中文记录）。
+        var tmdbRecord: CatalogRecord?
+        if let imdbID = record.imdbID ?? (record.source == .imdb ? record.sourceID : nil),
+           !imdbID.isEmpty,
+           let hit = try? await tmdb.findByExternalID(imdbID) {
+            tmdbRecord = hit
+            if CatalogIdentity.hasCJK(hit.title) {
+                queries.insert(hit.title, at: 0)
+            }
+        }
+
+        var hit: CatalogRecord?
+        var unreliable = false
+        for query in queries.prefix(3) where !query.trimmingCharacters(in: .whitespaces).isEmpty {
+            do {
+                if let found = try await douban.bridge(query: query, kind: record.kind,
+                                                       year: record.year, season: seasonOf(record)) {
+                    hit = found
+                    break
+                }
+            } catch {
+                // 限流 / 网络错误：这次的结果不可信，不能写进「确认查不到」的负缓存。
+                unreliable = true
+            }
+        }
+        // 豆瓣实在没有：退回 TMDB 的中文记录（元信息可能不如豆瓣全，但标题是中文的）。
+        if hit == nil, let tmdbRecord, CatalogIdentity.hasCJK(tmdbRecord.title) {
+            hit = tmdbRecord
+        }
+        // ★确认查不到才缓存负结果；限流导致的失败不缓存，下次刷新会再试。
+        if hit != nil || !unreliable {
+            bridgeCache[key] = BridgedEntry(record: hit, storedAt: Date().timeIntervalSince1970)
+        }
+        return hit
+    }
+
+    private func seasonOf(_ record: CatalogRecord) -> Int {
+        let title = CatalogIdentity.title(record.title)
+        return title.season > 0 ? title.season
+            : CatalogIdentity.seasonNumber(in: record.title) ?? 0
+    }
+
+    /// 缓存里最近 7 天的桥接结果（含「确认查不到」）。
+    private func cachedBridge(for record: CatalogRecord) -> CatalogRecord? {
+        let key = "\(record.source.rawValue):\(record.sourceID)"
+        guard let entry = bridgeCache[key],
+              Date().timeIntervalSince1970 - entry.storedAt < bridgeTTL else { return nil }
+        return entry.record
+    }
+
+    /// 用豆瓣记录替换原条目：标题/元信息全部换成中文，原名与英文别名保留，
+    /// 原来源（IMDb / AniList）仍留在 `sources` 里（详情页多源评分不受影响）。
+    private func applyBridged(_ bridged: CatalogRecord?, to work: CatalogWork,
+                              original: CatalogRecord) -> CatalogWork {
+        guard let bridged else {
+            var copy = work
+            copy.titleIsTranslated = !TextCJK.contains(work.title)
+            return copy
+        }
+        var records = work.sources
+        if records.isEmpty { records = [original] }
+        records.append(bridged)
+        var updated = CatalogMerger.build(records)
+        updated.rank = work.rank
+        updated.titleIsTranslated = false
+        // 海报：豆瓣封面优先，原来源海报留作备选。
+        if !bridged.poster.isEmpty { updated.poster = bridged.poster }
+        if !original.poster.isEmpty, updated.poster != original.poster,
+           !updated.posterAlternates.contains(original.poster) {
+            updated.posterAlternates.append(original.poster)
+        }
+        return updated
+    }
+
+
+    /// 清掉中文桥接缓存：只有「换一批推荐」这类用户主动刷新时才调，
+    /// 让下次取 IMDb / AniList 行重新去豆瓣反查（可能补上之前没查到的条目）。
+    func clearBridgeCache() {
+        bridgeCache.removeAll()
     }
 
     // MARK: - 缓存载体

@@ -75,6 +75,42 @@
   `TasteScorer` 打分维度 = 题材 2.2 / 形态 1.6 / 地区 0.9 / 年代 0.7 / 评分 ≤0.6 /
   高票 0.3 / 新鲜度 0.6，门槛不足是**降权 1.5** 而不是删除。偏好页改成设置页版式，
   **去掉右上角「清空」**。
+
+**跨源去重与中文展示（2026-12-13，2.2.0）**：
+- **重复根因**：首页同时挂豆瓣 / TMDB / IMDb / AniList，同一部片以中文名、英文名、
+  日文名各出现一次；豆瓣内部 Top 250 / 题材行 / 年代行也大量重叠
+  （实测 323 条里 65 条是跨栏目重复）。
+- **`Core/Discovery/CatalogIdentity.swift`**（新）：统一身份判断 —— 外部 ID
+  （IMDb tt / 豆瓣 subject / TMDB id / AniList id）相同，或归一标题相同 + 年份 ±1 +
+  形态兼容。归一标题**保留季号**（`TitleMeta.normalized` 会剥季号，直接用会把
+  「熊家餐馆 第五季」并进「第一季」），季 0 与季 1 同档；「包含」规则只对中文名、
+  短名 ≥4 字、长度差 ≤3、两边都有年份才生效。
+- **首页去重**（`PosterWallModel`）：取数从每行 20 条改成 30 条（去重会砍掉一部分），
+  各行到齐后按**栏目顺序**做「行内去重 → 跨行去重（保留先到的栏目）」，再落进 `rows`。
+  推荐池改用同一个 `DedupeIndex`，标题归一化结果按字符串缓存（一次加载会重建十几遍）。
+  `scripts/catalog-dedupe-probe` 用真实抓包 fixture 回归：323 → 258 条，任意两栏目之间
+  重复对数为 0，且不同年份的特别集不会被误并。
+- **中文展示**（`CatalogService.chineseRecords` / `DoubanBridge.swift`）：IMDb / AniList
+  条目展示前先用豆瓣换中文条目，顺序是
+  **① IMDb → TMDB `/find/{tt}`（配了凭据时最准，直接给中文标题）→
+  ② 豆瓣 `subject_suggest`（前缀检索，`Frieren` → 《葬送的芙莉莲》）→
+  ③ 豆瓣 `search/subjects`（相关性检索，放行「第一条通过闸门」的候选）**。
+  闸门：形态兼容 + 年份 ±1 + 季号一致 + 候选标题含中文；同名同年多版本一个都不接。
+  豆瓣查不到时退回 TMDB 中文记录，再不行保留原文 + 「译」。
+- **限流不写负缓存**：`DoubanProvider.bridge` 在**所有查询都失败**时 throw，
+  `chineseRecord` 据此区分「确认查不到」（写 7 天负缓存）与「这次不可信」（不写）。
+  否则一次 403 会让整行英文条目整整一周停在英文（线上实测踩到过）。
+- **首屏时间预算**：反查 12 秒总预算，超时未回的条目先按原文上屏，下次刷新命中缓存。
+- **中文元信息**：`CatalogTaxonomy.regionName(isoCode:)` 把 TMDB `origin_country`、
+  IMDb `countriesOfOrigin`、AniList `countryOfOrigin` 的 ISO 代码换成中文地区名；
+  IMDb 图表额外取了 `genres` / `countriesOfOrigin`，AniList 取了 `countryOfOrigin`。
+  卡片第二行不再出现「1994 · US · Drama」。
+- **封面**：豆瓣签名图床（`qnmob3-sign` 带 `sa_ct`）会过期，`DoubanBridge.stableCover`
+  归一成 `img3.doubanio.com/view/photo/l_ratio_poster/...`（`s_`/`m_` 一并升 `l_`）。
+- **推荐页刷新**：从「池内旋转」改成 `rerollRecommendations` —— 绕过列表缓存重新取各榜、
+  重新去重、重新打分；取数失败（离线 / 限流）才退化为旋转，保证按钮永远有反馈。
+- **探针**：新增 `ios/scripts/catalog-dedupe-probe/`（真实 fixture + 桥接闸门断言）；
+  `source-format` / `source-label` / `source-scheduler` 三个探针补上「编译前裁掉 `AppSettings`」。
 - **卡片间距**：`CatalogPosterCard` 的 VStack 间距 6 → 4，标题区 `padding(.top, 2)`，
   消除「单行标题时标题与副标题之间被撑开的空档」。
 

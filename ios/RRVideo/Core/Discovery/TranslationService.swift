@@ -62,21 +62,6 @@ actor TranslationService {
         return String(format: "%016llx", hash)
     }
 }
-
-/// CJK 判断：中文（含扩展 A、兼容区与常用标点）。
-enum TextCJK {
-    static func contains(_ text: String) -> Bool {
-        text.unicodeScalars.contains { scalar in
-            switch scalar.value {
-            case 0x4E00...0x9FFF, 0x3400...0x4DBF, 0xF900...0xFAFF,
-                 0x3000...0x303F, 0xFF00...0xFFEF:
-                return true
-            default:
-                return false
-            }
-        }
-    }
-}
 #else
 /// 无 Translation 框架（iOS 17 目标或未链接）时的空实现。
 actor TranslationService {
@@ -89,19 +74,5 @@ actor TranslationService {
     func cachedCount() -> Int { 0 }
 
     private struct Entry: Codable { var text: String; var storedAt: Double }
-}
-
-enum TextCJK {
-    static func contains(_ text: String) -> Bool {
-        text.unicodeScalars.contains { scalar in
-            switch scalar.value {
-            case 0x4E00...0x9FFF, 0x3400...0x4DBF, 0xF900...0xFAFF,
-                 0x3000...0x303F, 0xFF00...0xFFEF:
-                return true
-            default:
-                return false
-            }
-        }
-    }
 }
 #endif
