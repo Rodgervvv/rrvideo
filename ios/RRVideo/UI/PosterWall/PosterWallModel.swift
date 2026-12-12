@@ -99,10 +99,31 @@ final class PosterWallModel: ObservableObject {
     }
 
     /// 主推卡 + 为你推荐：都从当前已到的行里算。
+    ///
+    /// 「为你推荐」按**行列轮流取**（每行第 1 张、第 2 张……），再按口味重排：
+    ///   - 多个角度混排，不会让某一行的片子霸屏；
+    ///   - 同 id 去重（豆瓣 Top 250 与题材行常有同一部片）；
+    ///   - 不依赖 `Dictionary` 的遍历顺序，结果每次一致。
     private func refreshDerived(profile: TasteProfile) {
         if heroWork == nil { heroWork = heroPriorityWork() }
-        let all = rows.values.flatMap { $0 }
-        recommendWorks = Array(applyTaste(all, profile: profile).prefix(20))
+        var seen = Set<String>()
+        var mix: [CatalogWork] = []
+        var round = 0
+        while mix.count < 60 {
+            var added = false
+            for list in featuredRows {
+                guard let works = rows[list.id], round < works.count else { continue }
+                let work = works[round]
+                if seen.insert(work.id).inserted {
+                    mix.append(work)
+                    added = true
+                }
+                if mix.count >= 60 { break }
+            }
+            guard added else { break }
+            round += 1
+        }
+        recommendWorks = Array(applyTaste(mix, profile: profile).prefix(20))
     }
 
     /// 主推卡：按 `HomeCatalog.heroPriority` 取第一个有内容的行。

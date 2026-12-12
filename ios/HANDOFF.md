@@ -66,6 +66,8 @@
   IMDb Top 250 / IMDb 热门、AniList 当季新番。**加栏目只改这一张表**。
 - 渐进式渲染：`PosterWallModel.loadFeatured` 用 task group 逐行上屏，主推卡按
   `HomeCatalog.heroPriority` 先到先得；页面用 `LazyVStack`，不会一次性下发 20×20 张图。
+- 「为你推荐」常驻第一行：口味为空也不隐藏，退化为各榜**行列轮流混排 + 去重**；
+  口味非空时再按口味重排。取数不依赖 `Dictionary` 遍历顺序，每次结果一致。
 - 豆瓣标签行的 `type` 由 `kind` 决定：综艺/剧集/动画 → `tv`，电影/纪录片 → `movie`
   （实测 `tv/综艺`、`tv/热门`、`movie/纪录片` 各 20 条；`tv/纪录片` 也能取到）。
 - 行内 `kind` 沿用查询声明，方便「只看可播放」按正确类型解析。
