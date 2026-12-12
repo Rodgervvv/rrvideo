@@ -73,10 +73,14 @@ struct PosterWallHomeView: View {
             if let hero = model.heroWork {
                 heroCard(hero)
             }
-            if !store.settings.tasteProfile.isEmpty, !model.recommendWorks.isEmpty {
+            // 「为你推荐」常驻第一行：口味为空时退化成「按热度与评分」的全行混排，
+            // 这样第一个栏目永远是用户最想要的「猜你喜欢」，而不是某一张固定榜单。
+            if !model.recommendWorks.isEmpty {
                 let recommend = model.recommendWorks
+                let tuned = !store.settings.tasteProfile.isEmpty
                 CatalogRow(playlist: CatalogPlaylist.makeCustom(
-                    id: "taste.recommend", title: "为你推荐", subtitle: "按你的口味排序",
+                    id: "taste.recommend", title: "为你推荐",
+                    subtitle: tuned ? "按你的口味排序" : "按热度与评分 · 可到「口味设置」调",
                     source: .douban, items: recommend.count),
                            works: recommend,
                            onSeeAll: { router.push(.posterGrid(.recommend(kind: recommendKind,
