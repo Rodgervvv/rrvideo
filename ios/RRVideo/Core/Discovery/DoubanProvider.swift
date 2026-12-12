@@ -240,48 +240,54 @@ struct DoubanProvider: CatalogProvider {
     /// ★**所有查询都失败**（限流 403 / 网络错误）时 throw，而不是返回 nil：
     ///   调用方据此区分「确认查不到」与「这次不可信」，后者不能写负缓存 ——
     ///   否则一次限流会让整行英文条目整整 7 天都停在英文。
+    ///
+    /// ★每条约**最多 2 个请求**（suggest 一次 + search 一次）：IMDb 一行 50 条 × 多路
+    ///   查询会把豆瓣匿名配额瞬间打爆（线上实测连续 403），而配额是按 IP 计、
+    ///   恢复要几分钟。少查几次但每次更准，比"查得多但全被限流"划算。
     func bridge(query rawQuery: String, kind: CatalogKind, year: Int?,
                 season: Int = 0) async throws -> CatalogRecord? {
         let queries = DoubanBridge.queries(rawQuery)
-        guard !queries.isEmpty else { return nil }
+        guard let primary = queries.first else { return nil }
+        var answered = 0
+        var attempted = 0
         var lastError: Error?
-        var answered = false
 
-        // ① subject_suggest：直接带 `sub_title`（原名），是精度最高的一路。
-        //    ★它是**标题前缀检索**：外文原名必须命中前缀才返回结果；
-        //    但它命中时结果很干净（「Frieren」→《葬送的芙莉莲》），
-        //    所以对「通过形态/年份/季闸门后只剩一条」的查询允许接。
-        for query in queries.prefix(2) {
-            do {
-                let list = try await suggest(query)
-                answered = true
-                if !list.isEmpty,
-                   let hit = DoubanBridge.pick(list, kind: kind, year: year, season: season,
-                                               queries: queries, allowUniquePrefixHit: true) {
-                    return hit
-                }
-            } catch {
-                lastError = error
+        // ① subject_suggest：标题前缀检索，命中时干净（`Frieren` → 《葬送的芙莉莲》）；
+        //    返回 `sub_title`（原名），是精度最高的一路。
+        attempted += 1
+        do {
+            let list = try await suggest(primary)
+            answered += 1
+            if !list.isEmpty,
+               let hit = DoubanBridge.pick(list, kind: kind, year: year, season: season,
+                                           queries: queries, allowUniquePrefixHit: true) {
+                return hit
             }
+        } catch {
+            lastError = error
         }
 
         // ② rexxar search/subjects：跨语言相关性检索。候选里只有中文名，和英文查询词
-        //    天然对不上，所以这里放行「第一条通过全部闸门」的候选
+        //    天然对不上，所以放行「第一条通过全部闸门」的候选
         //    （闸门仍是形态兼容 + 年份 ±1 + 季号一致 + 候选标题含中文）。
-        for query in queries.prefix(2) {
-            do {
-                let list = try await searchSubjects(query)
-                answered = true
-                if !list.isEmpty,
-                   let hit = DoubanBridge.pick(list, kind: kind, year: year, season: season,
-                                               queries: queries, allowFirstRelevantHit: true) {
-                    return hit
-                }
-            } catch {
-                lastError = error
+        attempted += 1
+        do {
+            let list = try await searchSubjects(primary)
+            answered += 1
+            if !list.isEmpty,
+               let hit = DoubanBridge.pick(list, kind: kind, year: year, season: season,
+                                           queries: queries, allowFirstRelevantHit: true) {
+                return hit
             }
+        } catch {
+            lastError = error
         }
-        if let lastError, !answered { throw lastError }
+
+        if answered == 0, let lastError { throw lastError }
+        if answered < attempted {
+            // 部分路径失败：不能断定"豆瓣没有"，交给调用方决定不写负缓存。
+            throw CatalogError.unavailable("bridge partially failed")
+        }
         return nil
     }
 

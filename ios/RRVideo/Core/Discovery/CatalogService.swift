@@ -151,6 +151,10 @@ actor CatalogService {
     /// 不能每行都去豆瓣查一遍。负结果也缓存（一段时间内不重复打豆瓣）。
     private var bridgeCache: [String: BridgedEntry] = [:]
     private let bridgeTTL: TimeInterval = 7 * 24 * 3600
+    /// 豆瓣限流后的整体冷却（秒）。限流期间所有行都不再尝试桥接 ——
+    /// 否则 3 个 IMDb/AniList 行 × 每行 8 条 × 2 请求会把配额越打越死。
+    private var bridgeCooldownUntil = Date.distantPast
+    private let bridgeCooldown: TimeInterval = 180
 
     struct BridgedEntry: Sendable {
         var record: CatalogRecord?
@@ -171,11 +175,25 @@ actor CatalogService {
     /// ★时间预算：首页 IMDb 行原本要等这 50 条全部反查完才上屏，豆瓣限流时能把首屏
     ///   拖到半分钟。这里给反查设 12 秒总预算，超时还没回来的条目先按原文上屏，
     ///   下次刷新会命中缓存（或重新补查）。
+    ///
+    /// ★**每行只查一小批**（默认 8 条）：豆瓣匿名配额按 IP 计，IMDb 一行 50 条 × 2 个请求
+    ///   实测会连续 403，恢复要几分钟。第一批只解决最靠前的几条（用户最先看到的），
+    ///   其余先按原文 + 「译」上屏；命中结果进 `bridgeCache` 保留 7 天，
+    ///   后续刷新/再看这一行时这批已经缓存，可以继续往前推进。
     private func chineseRecords(_ works: [CatalogWork]) async -> [CatalogWork] {
+        // 豆瓣刚限流过：这一轮整行不再尝试，直接按原文 + 「译」上屏。
+        guard Date() >= bridgeCooldownUntil else {
+            return works.map { work in
+                var copy = work
+                copy.titleIsTranslated = !TextCJK.contains(work.title)
+                return copy
+            }
+        }
+        let budget = 8
         var bridged: [Int: CatalogRecord?] = [:]
         let deadline = Date().addingTimeInterval(12)
         await withTaskGroup(of: (Int, CatalogRecord?).self) { group in
-            for (index, work) in works.enumerated() {
+            for (index, work) in works.prefix(budget).enumerated() {
                 guard let record = work.sources.first else { continue }
                 group.addTask {
                     (index, await self.chineseRecord(for: record))
@@ -243,6 +261,17 @@ actor CatalogService {
             } catch {
                 // 限流 / 网络错误：这次的结果不可信，不能写进「确认查不到」的负缓存。
                 unreliable = true
+                if case CatalogError.throttled = error {
+                    bridgeCooldownUntil = max(bridgeCooldownUntil,
+                                              Date().addingTimeInterval(bridgeCooldown))
+                    break
+                }
+                if case CatalogError.unavailable(let message) = error,
+                   message.contains("403") || message.contains("418") {
+                    bridgeCooldownUntil = max(bridgeCooldownUntil,
+                                              Date().addingTimeInterval(bridgeCooldown))
+                    break
+                }
             }
         }
         // 豆瓣实在没有：退回 TMDB 的中文记录（元信息可能不如豆瓣全，但标题是中文的）。
@@ -299,6 +328,7 @@ actor CatalogService {
     /// 让下次取 IMDb / AniList 行重新去豆瓣反查（可能补上之前没查到的条目）。
     func clearBridgeCache() {
         bridgeCache.removeAll()
+        bridgeCooldownUntil = Date.distantPast
     }
 
     // MARK: - 缓存载体
