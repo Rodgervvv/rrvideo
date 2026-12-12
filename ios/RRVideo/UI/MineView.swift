@@ -1,5 +1,7 @@
 import SwiftUI
+#if canImport(UIKit)
 import UIKit
+#endif
 
 // MARK: - 我的
 
@@ -782,7 +784,17 @@ struct DataSettingsView: View {
 }
 
 /// 系统分享面板（导出备份用）。
-struct ShareSheet: UIViewControllerRepresentable {
+/// iOS = `UIActivityViewController`；macOS 走 `NSSharingServicePicker`（见 AppRuntime.share）。
+#if os(iOS)
+struct ShareSheet: View {
+    let url: URL
+
+    var body: some View {
+        ShareSheetController(url: url)
+    }
+}
+
+private struct ShareSheetController: UIViewControllerRepresentable {
     let url: URL
 
     func makeUIViewController(context: Context) -> UIActivityViewController {
@@ -791,6 +803,29 @@ struct ShareSheet: UIViewControllerRepresentable {
 
     func updateUIViewController(_ controller: UIActivityViewController, context: Context) {}
 }
+#else
+struct ShareSheet: View {
+    let url: URL
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        VStack(spacing: 16) {
+            Text("分享备份")
+                .font(.system(size: AppTheme.fsTitle, weight: .semibold))
+            Button("用系统分享面板打开…") {
+                AppRuntime.share(url: url)
+                dismiss()
+            }
+            .pressable()
+            Text(url.lastPathComponent)
+                .font(.system(size: AppTheme.fsCaption))
+                .foregroundStyle(AppTheme.tertiary)
+        }
+        .padding(28)
+        .frame(minWidth: 320, minHeight: 180)
+    }
+}
+#endif
 
 struct DiagnosticsView: View {
     @EnvironmentObject private var store: AppStore
@@ -833,7 +868,7 @@ struct DiagnosticsView: View {
 
                     SettingsGroup(title: "工具") {
                         SettingRow(icon: "doc.on.doc", title: "复制诊断信息") {
-                            UIPasteboard.general.string = diagnosticsText
+                            AppRuntime.copyToPasteboard(diagnosticsText)
                             dialogs.showToast("已复制到剪贴板", icon: "doc.on.doc")
                         }
                         RowDivider()
@@ -909,7 +944,7 @@ struct DiagnosticsView: View {
     private var diagnosticsText: String {
         """
         RR影视 iOS \(AppInfo.version) (\(AppInfo.build))
-        设备: \(UIDevice.current.model) / iOS \(UIDevice.current.systemVersion)
+        设备: \(AppRuntime.deviceSummary)
         配置数: \(store.configs.count) 可用源: \(store.playableSites.count)
         当前源: \(store.activeSite?.name ?? "无") [\(store.activeSite?.sourceLabel ?? "-")] \(store.activeSite?.api ?? "")
         收藏: \(store.favoriteCount) 历史: \(store.historyCount)

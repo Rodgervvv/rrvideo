@@ -344,6 +344,7 @@ struct CategoryView: View {
     /// 低版本直接排 HStack（按钮内部各有兜底胶囊底色）。
     @ViewBuilder
     private var filterButtonRow: some View {
+        #if os(iOS)
         if #available(iOS 26.0, *) {
             GlassEffectContainer(spacing: 8) {
                 filterButtons
@@ -351,6 +352,9 @@ struct CategoryView: View {
         } else {
             filterButtons
         }
+        #else
+        filterButtons
+        #endif
     }
 
     private var filterButtons: some View {
@@ -443,6 +447,7 @@ private struct FilterGlassCapsule: ViewModifier {
     var isActive: Bool
 
     func body(content: Content) -> some View {
+        #if os(iOS)
         if #available(iOS 26.0, *) {
             content
                 .glassEffect(
@@ -465,5 +470,15 @@ private struct FilterGlassCapsule: ViewModifier {
                                            lineWidth: 0.6)
                 )
         }
+        #else
+        content
+            .background(
+                Capsule().fill(isActive ? AppTheme.accent.opacity(0.16) : AppTheme.surfaceRaised)
+            )
+            .overlay(
+                Capsule().strokeBorder(isActive ? AppTheme.accent.opacity(0.45) : AppTheme.divider,
+                                       lineWidth: 0.6)
+            )
+        #endif
     }
 }

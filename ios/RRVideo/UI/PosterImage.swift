@@ -1,5 +1,9 @@
 import SwiftUI
+#if canImport(UIKit)
 import UIKit
+#elseif canImport(AppKit)
+import AppKit
+#endif
 
 /// 全 App 统一的海报组件。
 ///
@@ -50,7 +54,7 @@ struct PosterImage: View {
     /// 加载完成回调：逻辑地址 + 原始像素尺寸（px 以内的点尺寸，配合 scale 计算）
     var onLoadedSize: (String, CGFloat, CGFloat) -> Void = { _, _, _ in }
 
-    @State private var image: UIImage?
+    @State private var image: PlatformImage?
     @State private var failed = false
     @State private var loadedURL: String = ""
     @State private var portraitURL: String?
@@ -73,14 +77,15 @@ struct PosterImage: View {
     /// 低清判定：源像素 / 实际绘制像素。
     /// Cover 的放大倍率是 max(cw/w, ch/h)，实际像素比就是它的倒数取 min；Contain 反之取 max。
     /// 判定输入不可用时一律不算低清 —— 误判会导致本来清晰的图被反复请求高清。
-    private func isLowRes(_ img: UIImage, drawn: CGSize) -> Bool {
+    private func isLowRes(_ img: PlatformImage, drawn: CGSize) -> Bool {
         guard drawn.width > 1, drawn.height > 1 else { return false }
         // ★必须比「屏幕物理像素」而不是「点」：`geo.size` 是 pt，`UIImage.size` 对远程图
         //   基本等于像素；3x 机上一张 640px 的图铺 440pt 时，按 pt 算 640/440=1.45 会误判清晰，
         //   实际 640/(440×3)=0.48 已经发虚。旧实现正是踩了这个单位差，
         //   只有 270px 左右的小图才会触发升清（用户反馈「高清化好像没生效」）。
-        let pixelWidth = CGFloat(img.cgImage?.width ?? Int(img.size.width * img.scale))
-        let pixelHeight = CGFloat(img.cgImage?.height ?? Int(img.size.height * img.scale))
+        let pixels = platformImagePixelSize(img)
+        let pixelWidth = pixels.width
+        let pixelHeight = pixels.height
         guard pixelWidth > 0, pixelHeight > 0 else { return false }
         let scale = max(1, displayScale)
         let sx = pixelWidth / (drawn.width * scale)
@@ -92,7 +97,7 @@ struct PosterImage: View {
     /// 竖版海报顶部对齐：`fill` 之后图比容器高，居中裁是上下各切一半，
     /// 这里把图整体下移「溢出高度的一半」，让图的**上边缘**贴住容器上边缘。
     /// 返回值只用于 `.offset(y:)`，不参与布局（不会把外层 ZStack 撑大）。
-    private func topAlignedOffset(_ img: UIImage, drawn: CGSize) -> CGFloat {
+    private func topAlignedOffset(_ img: PlatformImage, drawn: CGSize) -> CGFloat {
         guard img.size.width > 1, img.size.height > 1, drawn.width > 1, drawn.height > 1 else { return 0 }
         let filledHeight = drawn.width * (img.size.height / img.size.width)
         return max(0, (filledHeight - drawn.height) / 2)
@@ -106,14 +111,14 @@ struct PosterImage: View {
                 if let image {
                     if heroMode && isLandscapeShot {
                         // 模糊衬底 + Contain：横图在竖屏里完整呈现，两侧用自身的模糊放大填满
-                        Image(uiImage: image)
+                        Image(platformImage: image)
                             .resizable()
                             .aspectRatio(contentMode: .fill)
                             .frame(width: geo.size.width, height: geo.size.height)
                             .blur(radius: 26)
                             .overlay(Color.black.opacity(0.24))
                             .clipped()
-                        Image(uiImage: image)
+                        Image(platformImage: image)
                             .resizable()
                             .aspectRatio(contentMode: .fit)
                             .frame(width: geo.size.width, height: geo.size.height)
@@ -125,13 +130,13 @@ struct PosterImage: View {
                         //   顶部对齐后裁切全部集中在底部，而底部正好被 Hero 那段压黑渐变盖住
                         //   （38% 起压黑、88% 已接近全黑）→ 可见区域等于完整海报。
                         //   offset 必须自己算：`.frame(alignment: .top)` 在子视图超出 frame 时不生效。
-                        Image(uiImage: image)
+                        Image(platformImage: image)
                             .resizable()
                             .aspectRatio(contentMode: .fill)
                             .frame(width: geo.size.width, height: geo.size.height)
                             .offset(y: topAlignedOffset(image, drawn: geo.size))
                     } else {
-                        Image(uiImage: image)
+                        Image(platformImage: image)
                             .resizable()
                             .aspectRatio(contentMode: contentMode)
                             .frame(width: geo.size.width, height: geo.size.height)
@@ -237,7 +242,7 @@ struct PosterImage: View {
         failed = true
     }
 
-    private func announce(_ img: UIImage, url: String, drawn: CGSize) {
+    private func announce(_ img: PlatformImage, url: String, drawn: CGSize) {
         onLoadedSize(url, img.size.width, img.size.height)
         if reportLowRes, isLowRes(img, drawn: drawn) {
             onLowRes(url)
@@ -246,7 +251,7 @@ struct PosterImage: View {
         promotePortraitIfNeeded(img)
     }
 
-    private func promotePortraitIfNeeded(_ img: UIImage) {
+    private func promotePortraitIfNeeded(_ img: PlatformImage) {
         guard let movie, portraitURL == nil, portraitTask == nil else { return }
         guard img.size.width > 1, img.size.height > 1,
               img.size.width > img.size.height * 1.05 else { return }

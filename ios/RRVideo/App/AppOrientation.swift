@@ -1,3 +1,4 @@
+#if os(iOS)
 import UIKit
 import OSLog
 
@@ -139,3 +140,22 @@ final class RRVideoAppDelegate: NSObject, UIApplicationDelegate {
         OrientationManager.shared.mask
     }
 }
+
+#else
+import Foundation
+import OSLog
+
+/// macOS：窗口可以任意缩放，没有「方向锁」概念。
+/// 保留同名类型只为让共用代码里的注释/引用成立；所有方法都是空操作。
+final class OrientationManager {
+    static let shared = OrientationManager()
+    private init() {}
+
+    func enterPlayer() {}
+    func exitPlayer() {}
+    func ensurePlayerLandscape() {}
+    var isLandscape: Bool { false }
+}
+
+final class RRVideoAppDelegate: NSObject {}
+#endif

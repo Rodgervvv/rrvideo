@@ -88,6 +88,8 @@ final class PlaybackHost: ObservableObject {
     private var didObservePlayback = false
     private var watchdogTimer: Timer?
     private var audioObservers: [NSObjectProtocol] = []
+    /// 音频会话能力：iOS = AVAudioSession；macOS = 空实现（系统不提供独占会话）。
+    private let audioSession: AudioSessionProviding = SystemAudioSession()
     private var wasPlayingBeforeInterruption = false
     private var externalObservation: NSKeyValueObservation?
     /// AirPlay 投送期间临时挂起的代理（Apple TV 访问不到 127.0.0.1）；断开后自动恢复广告过滤。
@@ -177,7 +179,7 @@ final class PlaybackHost: ObservableObject {
     // MARK: - 对外控制
 
     func start(request: PlaybackRequest) {
-        OrientationManager.shared.enterPlayer()
+        WindowContext.enterPlayer()
         // PiP 的常驻源图层绑在这个全局 AVPlayer 上（不是全屏播放页那块视图）：
         // 播放页收起后图层还在，悬浮窗才能继续放。
         PiPPresenter.shared.bind(player: player)
@@ -210,15 +212,35 @@ final class PlaybackHost: ObservableObject {
         Task { await loadCurrentEpisode(autoPlay: true) }
     }
 
+    #if DEBUG
+    /// 开发期播放自检：`--args -autoplayURL <直链>` 直接起播一个公开 HLS，
+    /// 用来验证「播放器独立窗口 + 内核 + 控件」整条链路而不依赖片源订阅。
+    func debugStart(urlString: String) {
+        guard let url = URL(string: urlString) else { return }
+        var movie = Movie()
+        movie.vodId = "debug"
+        movie.name = "播放器自检"
+        movie.siteKey = "debug"
+        let episode = Episode(name: "测试片段", url: url.absoluteString)
+        let group = PlayGroup(from: "自检线路", episodes: [episode])
+        var site = Site()
+        site.key = "debug"
+        site.name = "自检源"
+        let request = PlaybackRequest(movie: movie, site: site, groups: [group],
+                                      groupIndex: 0, episodeIndex: 0)
+        start(request: request)
+    }
+    #endif
+
     func presentFull() {
         guard request != nil else { return }
-        OrientationManager.shared.enterPlayer()
+        WindowContext.enterPlayer()
         isFullPlayerPresented = true
     }
 
     func collapse() {
         isFullPlayerPresented = false
-        OrientationManager.shared.exitPlayer()
+        WindowContext.exitPlayer()
     }
 
     func togglePlay() {
@@ -239,7 +261,7 @@ final class PlaybackHost: ObservableObject {
                 ensureAudioSessionActive()
                 vlc.play()
                 isPlaying = true
-                UIApplication.shared.isIdleTimerDisabled = store?.settings.keepAwake ?? true
+                AppRuntime.setIdleTimerDisabled(store?.settings.keepAwake ?? true)
             }
             updateNowPlaying()
             return
@@ -255,7 +277,7 @@ final class PlaybackHost: ObservableObject {
                 ensureAudioSessionActive()
                 player.playImmediately(atRate: rate)
                 isPlaying = true
-                UIApplication.shared.isIdleTimerDisabled = store?.settings.keepAwake ?? true
+                AppRuntime.setIdleTimerDisabled(store?.settings.keepAwake ?? true)
             }
         }
         updateNowPlaying()
@@ -391,7 +413,7 @@ final class PlaybackHost: ObservableObject {
         vlc.stop()
         request = nil
         isFullPlayerPresented = false
-        OrientationManager.shared.exitPlayer()
+        WindowContext.exitPlayer()
         isPlaying = false
         position = 0
         duration = 0
@@ -410,11 +432,11 @@ final class PlaybackHost: ObservableObject {
         isBuffering = false
         isLoading = false
         adSkip.reset()
-        UIApplication.shared.isIdleTimerDisabled = false
+        AppRuntime.setIdleTimerDisabled(false)
         MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
         refreshRemoteCommandAvailability()
         // 释放音频会话，让其它 App（音乐/播客）恢复播放。
-        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        audioSession.deactivate()
     }
 
     func setSleepTimer(minutes: Int?) {
@@ -573,7 +595,7 @@ final class PlaybackHost: ObservableObject {
                 // 等 onPlayingChanged(true) 或 buffering 回调再把加载态交还给播放键。
                 isPlaying = autoPlay
                 if autoPlay {
-                    UIApplication.shared.isIdleTimerDisabled = store?.settings.keepAwake ?? true
+                    AppRuntime.setIdleTimerDisabled(store?.settings.keepAwake ?? true)
                 }
                 store?.recordOpen(movie: req.movie, episodeIndex: req.episodeIndex,
                                   episodeName: episode.name)
@@ -601,7 +623,7 @@ final class PlaybackHost: ObservableObject {
             if autoPlay {
                 player.playImmediately(atRate: rate)
                 isPlaying = true
-                UIApplication.shared.isIdleTimerDisabled = store?.settings.keepAwake ?? true
+                AppRuntime.setIdleTimerDisabled(store?.settings.keepAwake ?? true)
             }
             store?.recordOpen(movie: req.movie, episodeIndex: req.episodeIndex,
                               episodeName: episode.name)
@@ -1027,33 +1049,16 @@ final class PlaybackHost: ObservableObject {
     // MARK: - 音频中断 / 路由变化
 
     private func installAudioObservers() {
+        // 音频会话能力：iOS 走 AVAudioSession 四个通知；macOS 退化为输出设备变化。
+        audioObservers += SystemAudioEvents().install { [weak self] event in
+            Task { @MainActor in self?.handleAudioEvent(event) }
+        }
         let center = NotificationCenter.default
-        audioObservers.append(center.addObserver(
-            forName: AVAudioSession.interruptionNotification, object: nil, queue: .main
-        ) { [weak self] note in
-            Task { @MainActor in self?.handleAudioInterruption(note) }
-        })
-        audioObservers.append(center.addObserver(
-            forName: AVAudioSession.routeChangeNotification, object: nil, queue: .main
-        ) { [weak self] note in
-            Task { @MainActor in self?.handleAudioRouteChange(note) }
-        })
-        // 媒体服务被系统强杀/重置：会话配置失效、AVPlayerItem 可能报废，要整链重建。
-        audioObservers.append(center.addObserver(
-            forName: AVAudioSession.mediaServicesWereResetNotification, object: nil, queue: .main
-        ) { [weak self] _ in
-            Task { @MainActor in self?.handleMediaServicesReset() }
-        })
-        audioObservers.append(center.addObserver(
-            forName: AVAudioSession.mediaServicesWereLostNotification, object: nil, queue: .main
-        ) { [weak self] _ in
-            Task { @MainActor in self?.handleMediaServicesLost() }
-        })
         // ★2026-12-01：退到后台且**没有在播**时释放音频会话。
         //   否则会话一直挂着 AirPlay 路由，用户关掉 App 后电视那边仍连着，
         //   别的 App 的声音会被继续送到电视上（用户实测反馈）。
         audioObservers.append(center.addObserver(
-            forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main
+            forName: AppRuntime.didEnterBackgroundNotification, object: nil, queue: .main
         ) { [weak self] _ in
             Task { @MainActor in
                 guard let self else { return }
@@ -1062,7 +1067,7 @@ final class PlaybackHost: ObservableObject {
         })
         // App 被系统/用户终止：先让 DLNA 电视停下，再释放会话。
         audioObservers.append(center.addObserver(
-            forName: UIApplication.willTerminateNotification, object: nil, queue: .main
+            forName: AppRuntime.willTerminateNotification, object: nil, queue: .main
         ) { [weak self] _ in
             Task { @MainActor in
                 guard let self else { return }
@@ -1070,69 +1075,49 @@ final class PlaybackHost: ObservableObject {
                     DLNACaster.shared.stop(device: device)
                 }
                 self.silentKeepAlive.stop()
-                try? AVAudioSession.sharedInstance()
-                    .setActive(false, options: .notifyOthersOnDeactivation)
+                self.audioSession.deactivate()
             }
         })
     }
 
-    private func handleAudioInterruption(_ note: Notification) {
-        guard let raw = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt,
-              let type = AVAudioSession.InterruptionType(rawValue: raw) else { return }
-        // ★DLNA 投屏（2026-12-01）：音频中断跟电视播放无关。
-        //   · .began（用户开始放歌/抖音）：让出音频会话 —— 停掉独占静音保活，别跟它抢；
-        //     电视继续播，不 pause（以前会 togglePlay 把电视也按暂停，是错的）。
-        //   · .ended（别的音频停了）：若还在投屏，把保活拉回来，重新拿回控制中心。
-        if isDLNACasting {
-            switch type {
-            case .began:
-                // 别整个停掉：App 还要留在后台给电视供流/轮询。切成混音会话让路，
-                // 别的 App 继续出声，我们不抢。
+    /// 把平台无关的音频事件翻译成宿主行为；语义与原 iOS 实现逐条对应。
+    private func handleAudioEvent(_ event: AudioEvent) {
+        switch event {
+        case .interruptedBegan:
+            // ★DLNA 投屏（2026-12-01）：音频中断跟电视播放无关。
+            //   .began（用户开始放歌/抖音）：让出音频会话 —— 停掉独占静音保活，别跟它抢；
+            //   电视继续播，不 pause（以前会 togglePlay 把电视也按暂停，是错的）。
+            if isDLNACasting {
                 silentKeepAlive.start(exclusive: false)
-            case .ended:
-                let otherAudio = AVAudioSession.sharedInstance().isOtherAudioPlaying
-                silentKeepAlive.start(exclusive: !otherAudio)
-            @unknown default:
-                break
+                return
             }
-            return
-        }
-        switch type {
-        case .began:
             wasPlayingBeforeInterruption = isPlaying
             if isPlaying { togglePlay() }
-        case .ended:
-            let rawOptions = note.userInfo?[AVAudioSessionInterruptionOptionKey] as? UInt ?? 0
-            let options = AVAudioSession.InterruptionOptions(rawValue: rawOptions)
-            if wasPlayingBeforeInterruption, options.contains(.shouldResume), !isPlaying {
+        case .interruptedEnded(let shouldResume):
+            if isDLNACasting {
+                // .ended（别的音频停了）：若还在投屏，把保活拉回来，重新拿回控制中心。
+                silentKeepAlive.start(exclusive: !audioSession.isOtherAudioPlaying)
+                return
+            }
+            if wasPlayingBeforeInterruption, shouldResume, !isPlaying {
                 togglePlay()
             }
             wasPlayingBeforeInterruption = false
-        @unknown default:
-            break
-        }
-    }
-
-    private func handleAudioRouteChange(_ note: Notification) {
-        guard let raw = note.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt,
-              let reason = AVAudioSession.RouteChangeReason(rawValue: raw) else { return }
-        switch reason {
-        case .oldDeviceUnavailable:
+        case .oldDeviceUnavailable(let wasAirPlay):
             // 耳机拔出：系统不会自动暂停，必须自己停，否则会突然外放。
             // 但 AirPlay 断开也是这个 reason —— 那种情况不能暂停，本机要无缝续播
             // （恢复逻辑在 isExternalPlaybackActive KVO 里），所以先看上一条路由。
-            let previous = note.userInfo?[AVAudioSessionRouteChangePreviousRouteKey]
-                as? AVAudioSessionRouteDescription
-            let wasAirPlay = previous?.outputs.contains { $0.portType == .airPlay } ?? false
             if !wasAirPlay, isPlaying {
                 togglePlay()
             }
-        case .newDeviceAvailable, .categoryChange, .override, .routeConfigurationChange:
+        case .outputChanged:
             // AirPlay 接入/断开的主判定在 isExternalPlaybackActive KVO（见下方），
             // 这里只把锁屏时间同步一次，让新设备上的信息立即就位。
             refreshNowPlayingTime()
-        default:
-            break
+        case .mediaServicesReset:
+            handleMediaServicesReset()
+        case .mediaServicesLost:
+            handleMediaServicesLost()
         }
     }
 
@@ -1165,7 +1150,7 @@ final class PlaybackHost: ObservableObject {
     /// 取播放位置附近的画面用于进度条拖动预览。VLC 是自绘 CVPixelBuffer，
     /// 没有可用的 AVAssetImageGenerator，返回 nil，UI 只显示时间。
     /// AirPlay 外放时也退化：接收端画面由它自己的缓冲驱动，本机截帧会误导。
-    func previewImage(at seconds: Double) async -> UIImage? {
+    func previewImage(at seconds: Double) async -> PlatformImage? {
         guard engineKind == .av, !isExternalPlayback,
               let item = player.currentItem else { return nil }
         let generator = AVAssetImageGenerator(asset: item.asset)
@@ -1175,7 +1160,7 @@ final class PlaybackHost: ObservableObject {
         generator.requestedTimeToleranceAfter = CMTime(seconds: 0.5, preferredTimescale: 600)
         let time = CMTime(seconds: max(0, seconds), preferredTimescale: 600)
         guard let (image, _) = try? await generator.image(at: time) else { return nil }
-        return UIImage(cgImage: image)
+        return platformImage(from: image)
     }
 
     // MARK: - AirPlay 外放
@@ -1279,8 +1264,7 @@ final class PlaybackHost: ObservableObject {
             RLog.playback.info("airplay ended: pause locally + release session")
             // 立即释放音频会话：AirPlay 路由跟着会话走，晚放一秒，其它 App 的声音
             // 就会被继续送到电视上（用户实测反馈）。续播时 togglePlay 会重新激活。
-            try? AVAudioSession.sharedInstance()
-                .setActive(false, options: .notifyOthersOnDeactivation)
+            audioSession.deactivate()
             isLoading = true
             Task {
                 // preferLANProxy = false：localURL 会因模式不一致自动重建回环监听。
@@ -1376,7 +1360,7 @@ final class PlaybackHost: ObservableObject {
                         //       App，控制中心才会出现本 App 的卡片、远程命令才能路由过来；
                         //     · 有（用户正在听歌/刷抖音）→ 混音保活，绝不打断它们。
                         //       此时控制中心归音乐 App 管，本 App 的遥控在播放器页里照样可用。
-                        let otherAudio = AVAudioSession.sharedInstance().isOtherAudioPlaying
+                        let otherAudio = self.audioSession.isOtherAudioPlaying
                         self.silentKeepAlive.start(exclusive: !otherAudio)
                         self.startDLNAPolling()
                         self.updateNowPlaying()
@@ -1530,14 +1514,13 @@ final class PlaybackHost: ObservableObject {
     /// 有播放任务才占音频会话；空闲时释放，让系统解除 AirPlay 路由。
     private func releaseAudioSessionIfIdle() {
         guard !isPlaying, !isLoading, !isDLNACasting else { return }
-        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        audioSession.deactivate()
     }
 
     /// 播放前确保会话是激活的（可能是上面释放过）。
     private func ensureAudioSessionActive() {
-        let session = AVAudioSession.sharedInstance()
-        try? session.setCategory(.playback, mode: .moviePlayback, options: [.allowAirPlay])
-        try? session.setActive(true)
+        audioSession.configure(.movie)
+        audioSession.activate()
     }
 
 
@@ -1581,10 +1564,10 @@ final class PlaybackHost: ObservableObject {
     // MARK: - 系统集成
 
     private func configureAudioSession() {
-        let session = AVAudioSession.sharedInstance()
         // .allowAirPlay：视频走 AirPlay 外放必需；不声明时部分场景路由选择器根本不出 TV。
-        try? session.setCategory(.playback, mode: .moviePlayback, options: [.allowAirPlay])
-        try? session.setActive(true)
+        // macOS 上 `AudioSessionProviding` 的 Mac 实现是空操作（系统不提供独占音频会话）。
+        audioSession.configure(.movie)
+        audioSession.activate()
     }
 
     private func installRemoteCommands() {
@@ -1772,7 +1755,7 @@ final class PlaybackHost: ObservableObject {
                 guard let self else { return }
                 self.artworkTask = nil
                 self.artworkInFlightKey = nil
-                guard let data, let image = UIImage(data: data) else { return }
+                guard let data, let image = platformImage(data: data) else { return }
                 let artwork = MPMediaItemArtwork(boundsSize: image.size) { _ in image }
                 if self.artworkCache.count > 30 { self.artworkCache.removeAll(keepingCapacity: true) }
                 self.artworkCache[poster] = artwork

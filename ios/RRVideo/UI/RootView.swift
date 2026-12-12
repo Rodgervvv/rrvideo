@@ -1,3 +1,4 @@
+#if os(iOS)
 import SwiftUI
 
 struct RootView: View {
@@ -188,6 +189,4 @@ struct RootView: View {
     }
 }
 
-extension Notification.Name {
-    static let rrOpenPlayer = Notification.Name("rr.openPlayer")
-}
+#endif

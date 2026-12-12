@@ -1,15 +1,22 @@
 import Foundation
+#if canImport(UIKit)
 import UIKit
+#elseif canImport(AppKit)
+import AppKit
+#endif
 import ImageIO
 import CryptoKit
 
 /// 两级海报缓存：内存 NSCache + 磁盘双池（普通 40MB / 高清 80MB）。
 /// 所有解码走 ImageIO 降采样，避免长列表把原图整张解到内存。
+///
+/// macOS 移植：`UIImage` 全部换成 `PlatformImage`（`NSImage`），
+/// 解码/降采样仍走 ImageIO，缓存键、池大小与淘汰策略不变。
 final class PosterStore: @unchecked Sendable {
     static let shared = PosterStore()
 
-    private let memory: NSCache<NSString, UIImage> = {
-        let cache = NSCache<NSString, UIImage>()
+    private let memory: NSCache<NSString, PlatformImage> = {
+        let cache = NSCache<NSString, PlatformImage>()
         cache.totalCostLimit = 120 * 1024 * 1024
         cache.countLimit = 600
         return cache
@@ -48,22 +55,22 @@ final class PosterStore: @unchecked Sendable {
 
     // MARK: - Public
 
-    func memoryImage(_ urlString: String, hd: Bool) -> UIImage? {
+    func memoryImage(_ urlString: String, hd: Bool) -> PlatformImage? {
         guard !urlString.isEmpty else { return nil }
         return memory.object(forKey: cacheKey(urlString, hd: hd) as NSString)
     }
 
     /// 目录条目海报：媒体站图床需要显式 Referer（豆瓣无 Referer 会 418）。
     /// 复用同一个内存/磁盘池；referer 不同不改变缓存键（同一 URL 的图内容一样）。
-    func image(urlString: String, hd: Bool = false, referer: String) async -> UIImage? {
+    func image(urlString: String, hd: Bool = false, referer: String) async -> PlatformImage? {
         await image(urlString: urlString, hd: hd, explicitReferer: referer)
     }
 
-    func image(urlString: String, hd: Bool = false) async -> UIImage? {
+    func image(urlString: String, hd: Bool = false) async -> PlatformImage? {
         await image(urlString: urlString, hd: hd, explicitReferer: nil)
     }
 
-    func image(urlString: String, hd: Bool, explicitReferer: String?) async -> UIImage? {
+    func image(urlString: String, hd: Bool, explicitReferer: String?) async -> PlatformImage? {
         let raw = urlString.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !raw.isEmpty else { return nil }
         let key = cacheKey(raw, hd: hd)
@@ -128,7 +135,7 @@ final class PosterStore: @unchecked Sendable {
     }
 
     /// 详情/首页大图：优先高清池，失败回退普通池。
-    func heroImage(urlString: String) async -> UIImage? {
+    func heroImage(urlString: String) async -> PlatformImage? {
         if let hd = await image(urlString: urlString, hd: true) { return hd }
         return await image(urlString: urlString, hd: false)
     }
@@ -181,7 +188,7 @@ final class PosterStore: @unchecked Sendable {
         return (hd ? hdDir : lowDir).appendingPathComponent(digest + ".img")
     }
 
-    private func store(_ image: UIImage, key: String, cost: Int) {
+    private func store(_ image: PlatformImage, key: String, cost: Int) {
         memory.setObject(image, forKey: key as NSString, cost: min(cost, 8 * 1024 * 1024))
     }
 
@@ -213,7 +220,7 @@ final class PosterStore: @unchecked Sendable {
         lock.unlock()
     }
 
-    private func downsampled(_ data: Data, maxPixel: CGFloat) -> UIImage? {
+    private func downsampled(_ data: Data, maxPixel: CGFloat) -> PlatformImage? {
         guard let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
         let options: [CFString: Any] = [
             kCGImageSourceCreateThumbnailFromImageAlways: true,
@@ -222,9 +229,9 @@ final class PosterStore: @unchecked Sendable {
             kCGImageSourceThumbnailMaxPixelSize: maxPixel
         ]
         guard let cg = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else {
-            return UIImage(data: data)
+            return platformImage(data: data)
         }
-        return UIImage(cgImage: cg)
+        return platformImage(from: cg)
     }
 
     private func pruneIfNeeded() {

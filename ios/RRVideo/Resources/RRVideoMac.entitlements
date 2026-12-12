@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!-- 出站网络：订阅源 / 图床 / Emby -->
+	<key>com.apple.security.network.client</key>
+	<true/>
+	<!-- 入站网络：HLS 广告代理的本地监听 + PiP 常驻图层不受影响 -->
+	<key>com.apple.security.network.server</key>
+	<true/>
+	<!-- 备份导入/导出：fileImporter / fileExporter -->
+	<key>com.apple.security.files.user-selected.read-write</key>
+	<true/>
+</dict>
+</plist>

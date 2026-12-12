@@ -1,4 +1,6 @@
 import SwiftUI
+
+#if os(iOS)
 import UIKit
 
 @main
@@ -41,3 +43,8 @@ struct RRVideoApp: App {
         }
     }
 }
+#else
+// macOS 入口：主窗口（浏览）+ 独立播放器窗口 + `Settings` 场景（⌘,）。
+// 见 RRVideo/App/MacApp.swift。
+
+#endif

@@ -1,11 +1,31 @@
 import SwiftUI
+#if canImport(UIKit)
 import UIKit
+#endif
 
 // MARK: - Design tokens
 // 颜色取自原工程 resources/dark/element/color.json。
 // ★**统一夜间模式**（2026-11-26 用户定稿）：不再保留日间色板，也没有「跟随系统」。
 //   色值直接写死夜间值，App 级 `.preferredColorScheme(.dark)` + Info.plist
 //   `UIUserInterfaceStyle = Dark` 双保险（后者管系统 sheet / 键盘 / 分享面板）。
+//
+// ★macOS 移植：iOS 的系统色（`Color(uiColor:)`）在 Mac 上不存在，
+//   改为**写死 iOS 深色模式下的同一组色值** —— 两边观感逐像素一致，
+//   也不会因为 Mac 的浅色外观而变白。
+
+/// iOS 深色模式系统色的等价常量（注释里是对应的 UIKit 名字）。
+enum SystemColor {
+    /// systemGroupedBackground（深色 = 纯黑）
+    static let groupedBackground = Color(red: 0, green: 0, blue: 0)
+    /// secondarySystemGroupedBackground（深色 = #1C1C1E）
+    static let groupedCard = Color(red: 28/255, green: 28/255, blue: 30/255)
+    /// tertiarySystemGroupedBackground（深色 = #2C2C2E）
+    static let raised = Color(red: 44/255, green: 44/255, blue: 46/255)
+    /// separator（深色 = #38383A）
+    static let separator = Color(red: 56/255, green: 56/255, blue: 58/255)
+    /// tertiarySystemFill（深色 = rgba(118,118,128,0.24)）
+    static let tertiaryFill = Color(red: 118/255, green: 118/255, blue: 128/255).opacity(0.24)
+}
 
 enum AppTheme {
     static func hex(_ value: UInt32, alpha: Double = 1) -> Color {
@@ -20,10 +40,11 @@ enum AppTheme {
     // iOS 原生分组底色（UIKit 系统色，App 强制 dark 自动取深色值）：
     //   groupedBackground = tableView 背景（纯黑），groupedCard = cell 卡片（深灰）
     //   raised = 控件/胶囊底，比卡片亮一档（tertiarySystemGroupedBackground）
-    static let background = Color(uiColor: .systemGroupedBackground)
-    static let surface = Color(uiColor: .secondarySystemGroupedBackground)
+    // macOS：同名常量直接取深色值，见上方 `SystemColor`。
+    static let background = SystemColor.groupedBackground
+    static let surface = SystemColor.groupedCard
     static let surfaceGrouped = surface
-    static let surfaceRaised = Color(uiColor: .tertiarySystemGroupedBackground)
+    static let surfaceRaised = SystemColor.raised
     static let groupedBackground = background
     static let groupedCard = surface
     /// 深色模式下系统 fill 与 grouped 底色极接近，控件底统一用 grouped 阶梯，
@@ -45,8 +66,8 @@ enum AppTheme {
     static let blue = hex(0x6E9BEA)
     static let green = hex(0x46A758)
 
-    static let divider = Color(uiColor: .separator).opacity(0.35)
-    static let skeleton = Color(uiColor: .tertiarySystemFill)
+    static let divider = SystemColor.separator.opacity(0.35)
+    static let skeleton = SystemColor.tertiaryFill
 
     // 玻璃层（首页/详情悬浮按钮）
     static let glassBackground = hex(0x000000, alpha: 0.26)
@@ -77,7 +98,16 @@ enum AppTheme {
     static let settingsRowVerticalPadding: CGFloat = 13
     static let settingsRowLeading: CGFloat = 16
     static let settingsDividerLeading: CGFloat = 50
-    static let settingsDividerHeight: CGFloat = 1.0 / UIScreen.main.scale
+    static let settingsDividerHeight: CGFloat = 1.0 / screenScale
+
+    /// 屏幕物理像素比：iOS 取 `UIScreen.main.scale`，macOS 取主屏 backingScaleFactor。
+    static var screenScale: CGFloat {
+        #if os(iOS)
+        UIScreen.main.scale
+        #else
+        NSScreen.main?.backingScaleFactor ?? 2
+        #endif
+    }
 
     // 字号阶梯
     static let fsBadge: CGFloat = 10
@@ -121,6 +151,7 @@ extension View {
 /// 圆形交互按钮的玻璃底：iOS 26+ 用系统 Liquid Glass，低版本退回 ultraThinMaterial。
 struct GlassCircleChrome: ViewModifier {
     func body(content: Content) -> some View {
+        #if os(iOS)
         if #available(iOS 26.0, *) {
             content.glassEffect(.regular.interactive(), in: Circle())
         } else {
@@ -132,6 +163,15 @@ struct GlassCircleChrome: ViewModifier {
                 )
                 .overlay(Circle().strokeBorder(AppTheme.glassLine, lineWidth: 0.5))
         }
+        #else
+        content
+            .background(
+                Circle()
+                    .fill(.ultraThinMaterial)
+                    .overlay(Circle().fill(AppTheme.glassThin))
+            )
+            .overlay(Circle().strokeBorder(AppTheme.glassLine, lineWidth: 0.5))
+        #endif
     }
 }
 

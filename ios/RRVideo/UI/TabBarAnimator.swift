@@ -1,5 +1,7 @@
 import SwiftUI
+#if os(iOS)
 import UIKit
+
 
 /// 给 SwiftUI TabView 的系统 Tab 栏补上原生感的显隐动画。
 ///
@@ -121,3 +123,20 @@ extension View {
         background(TabBarAnimator(isVisible: isVisible).frame(width: 0, height: 0))
     }
 }
+
+#else
+/// macOS 没有底部 Tab 栏（改成左侧栏），显隐动画不需要。
+struct TabBarAnimator: View {
+    var isVisible: Bool
+
+    var body: some View {
+        Color.clear.frame(width: 0, height: 0)
+    }
+}
+
+extension View {
+    func animatedTabBarVisibility(isVisible: Bool) -> some View {
+        background(TabBarAnimator(isVisible: isVisible).frame(width: 0, height: 0))
+    }
+}
+#endif

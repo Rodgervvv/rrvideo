@@ -131,11 +131,15 @@ struct MediaTypeCover: View {
 
     var body: some View {
         ZStack {
+            #if os(iOS)
             if #available(iOS 26.0, *) {
                 Color.clear
             } else {
                 LinearGradient(colors: kind.colors, startPoint: .topLeading, endPoint: .bottomTrailing)
             }
+            #else
+            LinearGradient(colors: kind.colors, startPoint: .topLeading, endPoint: .bottomTrailing)
+            #endif
 
             RadialGradient(colors: [.white.opacity(0.22), .clear],
                            center: UnitPoint(x: 0.28, y: 0.14),
@@ -170,11 +174,15 @@ private struct MediaTypeGlass: ViewModifier {
     var kind: MediaKind
 
     func body(content: Content) -> some View {
+        #if os(iOS)
         if #available(iOS 26.0, *) {
             content.glassEffect(.regular.tint(kind.colors[0].opacity(0.55)).interactive(),
                                 in: Circle())
         } else {
             content
         }
+        #else
+        content
+        #endif
     }
 }

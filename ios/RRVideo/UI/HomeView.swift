@@ -220,7 +220,7 @@ struct ClassicHomeView: View {
                                 .tag(index)
                         }
                     }
-                    .tabViewStyle(.page(indexDisplayMode: .never))
+                    .modifier(HeroPageStyle())
                     .frame(width: width, height: height)
                 }
             }

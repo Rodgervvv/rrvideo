@@ -1,30 +1,58 @@
 import SwiftUI
 import AVKit
+#if canImport(UIKit)
+import UIKit
+#elseif canImport(AppKit)
+import AppKit
+#endif
 
 // MARK: - 视频画面
 
-struct VideoSurface: UIViewRepresentable {
+struct VideoSurface: PlatformViewRepresentable {
     let player: AVPlayer
     var gravity: AVLayerVideoGravity
 
-    func makeUIView(context: Context) -> PlayerLayerView {
+    func makePlatformView(context: Context) -> PlayerLayerView {
         let view = PlayerLayerView()
+        #if os(iOS)
         view.backgroundColor = .black
+        #else
+        view.wantsLayer = true
+        view.layer?.backgroundColor = NSColor.black.cgColor
+        #endif
         view.playerLayer.videoGravity = gravity
         view.playerLayer.player = player
         return view
     }
 
-    func updateUIView(_ uiView: PlayerLayerView, context: Context) {
-        uiView.playerLayer.player = player
-        uiView.playerLayer.videoGravity = gravity
+    func updatePlatformView(_ view: PlayerLayerView, context: Context) {
+        view.playerLayer.player = player
+        view.playerLayer.videoGravity = gravity
     }
 }
 
+#if os(iOS)
 final class PlayerLayerView: UIView {
     override class var layerClass: AnyClass { AVPlayerLayer.self }
     var playerLayer: AVPlayerLayer { layer as! AVPlayerLayer }
 }
+#else
+/// macOS：NSView 没有 `layerClass`，用 `makeBackingLayer` 交出 AVPlayerLayer。
+final class PlayerLayerView: NSView {
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        wantsLayer = true
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    var playerLayer: AVPlayerLayer { layer as! AVPlayerLayer }
+
+    override func makeBackingLayer() -> CALayer {
+        AVPlayerLayer()
+    }
+}
+#endif
 
 // MARK: - 播放器
 
@@ -60,15 +88,15 @@ struct PlayerScreen: View {
     /// 投屏遥控页的进度条：拖动中不回写 host.position，松手才 seek。
     @State private var castScrubbing = false
     @State private var castScrubValue: Double = 0
-    @State private var previewImage: UIImage?
+    @State private var previewImage: PlatformImage?
     @State private var previewTask: Task<Void, Never>?
-    @State private var previewCache: [Int: UIImage] = [:]
+    @State private var previewCache: [Int: PlatformImage] = [:]
     @State private var previewBucket: Int?
     /// ★窗口安全区必须是 `@State`，不能在 body 里现读 `OrientationManager.shared.windowInsets`。
     /// 原因：旋转瞬间 SwiftUI 会按**旧窗口**的安全区算一次布局，而 window 的 insets 要等
     /// 转场结束才更新；body 不会因此重算，于是横屏一直沿用竖屏的 l/r=0 →
     /// 左上返回键压在刘海下面（2026-11-26 截图实测：padSide 实际只有 16pt，应为 70pt）。
-    @State private var safeInsets = UIEdgeInsets.zero
+    @State private var safeInsets = EdgeInsetsValue.zero
 
     /// 顶部状态行的占位高度（时间/电量/网速一行的高度，控件区据此让位）。
     private static let statusRowHeight: CGFloat = 24
@@ -159,7 +187,7 @@ struct PlayerScreen: View {
             // ★2026-11-29：系统状态栏在播放器里**始终隐藏** —— 时间/电量改由我们的
             //   PlayerStatusRow 显示（位置固定在顶部中央，横竖屏一致，且支持常驻开关）。
             //   Home 指示条仍跟播放器控件同步显隐。
-            .statusBarHidden(true)
+            .statusBarHiddenMacSafe(true)
             .persistentSystemOverlays(controlsVisible ? .visible : .hidden)
             .onChange(of: controlsVisible) { _, _ in
                 // 状态栏出现/消失会改变 top inset；等系统栏落地后重读一次。
@@ -216,11 +244,11 @@ struct PlayerScreen: View {
             // ★默认横屏的请求必须在**播放页已经上屏之后**发。`start()` 里发的那次
             //   会被系统拒绝（topmost VC 还是一级页面），日志原文「所有已请求的方向均不受
             //   视图控制器支持。已请求：landscapeRight；受支持：portrait」。
-            OrientationManager.shared.ensurePlayerLandscape()
+            WindowContext.ensurePlayerLandscape()
         }
         .onDisappear {
             host.saveProgress(force: true)
-            UIApplication.shared.isIdleTimerDisabled = false
+            AppRuntime.setIdleTimerDisabled(false)
         }
     }
 
@@ -511,7 +539,7 @@ struct PlayerScreen: View {
 
                     ZStack {
                         if scrubbing, let previewImage {
-                            Image(uiImage: previewImage)
+                            Image(platformImage: previewImage)
                                 .resizable()
                                 .aspectRatio(contentMode: .fill)
                                 .frame(width: 160, height: 90)
@@ -855,7 +883,7 @@ struct PlayerScreen: View {
     }
 
     private func refreshInsets(stage: String) {
-        let fresh = OrientationManager.shared.windowInsets
+        let fresh = WindowContext.safeAreaInsets
         if fresh != safeInsets {
             safeInsets = fresh
         }
@@ -912,11 +940,15 @@ struct PlayerScreen: View {
 /// 只作用于顶栏（返回 / 倍速 / PiP / 转屏 / AirPlay / 设置），中间播放键保持原有大圆钮。
 private struct PlayerGlassCircle: ViewModifier {
     func body(content: Content) -> some View {
+        #if os(iOS)
         if #available(iOS 26.0, *) {
             content.glassEffect(.regular.interactive(), in: Circle())
         } else {
             content.background(Circle().fill(Color.black.opacity(0.35)))
         }
+        #else
+        content.background(Circle().fill(Color.black.opacity(0.35)))
+        #endif
     }
 }
 
@@ -927,7 +959,7 @@ private struct PlayerGlassCircle: ViewModifier {
 /// 不再使用 `.sheet`，因为 iPhone 横屏的系统 sheet 会整屏盖住视频，用户明确要求
 /// 「尽量减少对主界面的占用」。
 private struct PlayerSettingsLayer: View {
-    var insets: UIEdgeInsets
+    var insets: EdgeInsetsValue
     var onClose: () -> Void
 
     var body: some View {
@@ -1148,7 +1180,7 @@ private struct PlayerSettingsPanel: View {
         .onChange(of: store.settings.keepAwake) { _, enabled in
             // 播放中切换要立刻生效，不能等下一次播放。
             guard host.isPlaying else { return }
-            UIApplication.shared.isIdleTimerDisabled = enabled
+            AppRuntime.setIdleTimerDisabled(enabled)
         }
         .onChange(of: store.settings) { _, _ in store.saveSettings() }
     }
@@ -1203,7 +1235,7 @@ struct PlayerStatusRow: View {
     var speed: String = ""
 
     @State private var batteryLevel: Float = -1
-    @State private var batteryState: UIDevice.BatteryState = .unknown
+    @State private var batteryState: BatteryCondition = .unknown
 
     private static let timeFormatter: DateFormatter = {
         let formatter = DateFormatter()
@@ -1237,13 +1269,13 @@ struct PlayerStatusRow: View {
             .background(Capsule().fill(Color.black.opacity(0.38)))
         }
         .onAppear {
-            UIDevice.current.isBatteryMonitoringEnabled = true
+            DeviceBattery.startMonitoring()
             refreshBattery()
         }
-        .onReceive(NotificationCenter.default.publisher(for: UIDevice.batteryLevelDidChangeNotification)) { _ in
+        .onReceive(NotificationCenter.default.publisher(for: DeviceBattery.levelDidChangeNotification)) { _ in
             refreshBattery()
         }
-        .onReceive(NotificationCenter.default.publisher(for: UIDevice.batteryStateDidChangeNotification)) { _ in
+        .onReceive(NotificationCenter.default.publisher(for: DeviceBattery.stateDidChangeNotification)) { _ in
             refreshBattery()
         }
     }
@@ -1260,7 +1292,7 @@ struct PlayerStatusRow: View {
     }
 
     private func refreshBattery() {
-        batteryLevel = UIDevice.current.batteryLevel
-        batteryState = UIDevice.current.batteryState
+        batteryLevel = DeviceBattery.level
+        batteryState = DeviceBattery.condition
     }
 }

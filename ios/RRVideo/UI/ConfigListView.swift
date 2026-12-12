@@ -43,7 +43,7 @@ struct ConfigListView: View {
         .sheet(item: $editingConfig) { config in
             EditConfigSheet(config: config)
         }
-        .fullScreenCover(isPresented: $showScanner) {
+        .fullScreenCoverMacSafe(isPresented: $showScanner) {
             QRScannerScreen { code in
                 let trimmed = code.trimmingCharacters(in: .whitespacesAndNewlines)
                 scannedURL = trimmed

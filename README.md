@@ -205,9 +205,13 @@ App 本身不提供内容。你需要一份 **TVBox 配置地址**，常见来�
 
 ## 从源码构建
 
+> **两个平台，同一份源码。** 仓库现在产出 `RRVideo`（iOS）与 `RRVideoMac`（macOS）两个目标，
+> 共用 `ios/RRVideo/` 下的全部代码；平台差异集中在 `ios/RRVideo/Platform/` 与 Mac 壳层
+> （`ios/RRVideo/App/MacApp.swift`、`ios/RRVideo/UI/MacShell.swift`）。
+
 ### 环境
 
-- macOS + Xcode 15 或更高（部署目标 iOS 17.0）
+- macOS + Xcode 15 或更高（iOS 部署目标 17.0 / macOS 部署目标 14.0）
 - [XcodeGen](https://github.com/yonaskolb/XcodeGen)：`brew install xcodegen`
 - Python 3（只有离线回归脚本用得到）
 
@@ -215,11 +219,15 @@ App 本身不提供内容。你需要一份 **TVBox 配置地址**，常见来�
 
 ```bash
 git clone <本仓库地址> && cd RRVideo/ios
-./scripts/fetch-vlckit.sh        # 下载 VLC 内核（约 233MB，解压后 ~1GB，不在仓库里）
+./scripts/fetch-vlckit.sh        # iOS：MobileVLCKit（约 233MB，解压后 ~1GB）
+./scripts/fetch-vlckit.sh --mac  # macOS：VLCKit（约 88MB）—— 只构建 Mac 时可以不跑
 xcodegen generate                # 生成 RRVideo.xcodeproj（生成物，不要手改）
 ```
 
-编译并安装到真机：
+两个 VLC 二进制**不能互相替代**；任一没下载时工程仍能编译，只是对应平台的
+VLC 内核退化为空实现（`canImport` 为假，AVPlayer 内核正常工作）。
+
+编译 iOS 并安装到真机：
 
 ```bash
 xcodebuild -project RRVideo.xcodeproj -scheme RRVideo \
@@ -227,8 +235,17 @@ xcodebuild -project RRVideo.xcodeproj -scheme RRVideo \
   -derivedDataPath ./build/dev -allowProvisioningUpdates build
 ```
 
-> 首次需要在 Xcode 里打开工程 → Target `RRVideo` → Signing → 选你自己的 Team，
+编译 macOS（本机直接运行）：
+
+```bash
+xcodebuild -project RRVideo.xcodeproj -scheme RRVideoMac \
+  -configuration Debug -destination 'platform=macOS' \
+  -derivedDataPath ./build/mac build
+```
+
+> 首次需要在 Xcode 里打开工程 → Target `RRVideo` / `RRVideoMac` → Signing → 选你自己的 Team，
 > 或改 `project.yml` 里的 `DEVELOPMENT_TEAM`。仓库里的 Team ID 不是你的，签名会失败。
+> 不签名本地自测可以加 `CODE_SIGNING_ALLOWED=NO`。
 
 模拟器只需要把 `-sdk iphoneos` 换成 `iphonesimulator`。
 
@@ -260,23 +277,26 @@ python3 scripts/rrmock/server.py      # 监听 127.0.0.1:8799
 
 ```
 RRVideo/
-├── ios/                     iOS 工程（SwiftUI，主力）
-│   ├── project.yml          XcodeGen 工程定义
+├── ios/                     两个平台的工程（SwiftUI）
+│   ├── project.yml          XcodeGen 工程定义（RRVideo / RRVideoMac 双目标）
 │   ├── RRVideo/
-│   │   ├── App/             AppStore、路由、启动
+│   │   ├── App/             AppStore、路由、启动（iOS `RRVideoApp` / Mac `MacApp`）
 │   │   ├── Core/            配置解析、取数、健康体检、缓存、评分
 │   │   │   └── Discovery/  海报墙目录层（豆瓣 / TMDB / IMDb / AniList 合并）
 │   │   ├── Playback/        AVPlayer / VLC 双内核、投屏、广告代理
-│   │   ├── UI/              各页面（含 PosterWall/ 新版首页）
-│   │   └── Resources/       Info.plist、JS 运行时、图标
+│   │   ├── Platform/        ★ 平台抽象层（音频会话、图片、常亮、LAN 地址、窗口）
+│   │   ├── UI/              各页面（含 PosterWall/ 新版首页、Mac 壳层 MacShell）
+│   │   └── Resources/       Info.plist、Info-mac.plist、JS 运行时、图标
 │   ├── scripts/             离线探针 + 本地假源 + VLCKit 下载脚本
 │   └── HANDOFF.md           ★ iOS 侧完整交接文档（想看设计取舍就看它）
-├── harmony-archive/         鸿蒙 ArkTS 版（2026-12-12 归档，只读，不参与 iOS 构建）
-└── docs/                    设计稿、截图、归档、mac/（macOS 移植方案）
+├── harmony-archive/         鸿蒙 ArkTS 版（2026-12-12 归档，只读，不参与构建）
+└── docs/                    设计稿、截图、归档
+    └── mac/                 macOS 移植方案（MD + 可视化 HTML）
 ```
 
 **接手/深入之前先读 [`ios/HANDOFF.md`](ios/HANDOFF.md)**，
 那里记录了每条不变量背后的踩坑过程（为什么这样写、改哪里会连环炸）。
+macOS 侧的架构与决策见 [`docs/mac/MAC_PORT_PLAN.md`](docs/mac/MAC_PORT_PLAN.md)。
 
 ---
 
@@ -287,8 +307,8 @@ RRVideo/
 换一个订阅地址或者到「诊断」里看网络。
 
 **播放报「内核不可用」？**
-VLC 内核没装进包。确认 `./scripts/fetch-vlckit.sh` 跑过且 `ios/Vendor/` 存在，
-必要时重新 `xcodegen generate` 后编译。
+VLC 内核没装进包。确认 `./scripts/fetch-vlckit.sh` 跑过且 `ios/Vendor/` 存在
+（macOS 用 `--mac`），必要时重新 `xcodegen generate` 后编译。
 
 **点了海报一直转圈 / 提示没有来源？**
 「找片源」会按源质量逐个搜索，源少或都不可达时会搜完才告诉你。

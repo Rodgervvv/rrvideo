@@ -1,5 +1,4 @@
 import SwiftUI
-import UIKit
 
 struct SearchGroup: Identifiable {
     let key: String
@@ -195,6 +194,7 @@ private struct SearchGlassCapsule: ViewModifier {
     var interactive: Bool = true
 
     func body(content: Content) -> some View {
+        #if os(iOS)
         if #available(iOS 26.0, *) {
             content.glassEffect(
                 interactive ? .regular.interactive() : .regular,
@@ -206,6 +206,12 @@ private struct SearchGlassCapsule: ViewModifier {
                 .overlay(Capsule().fill(AppTheme.glassThin))
                 .overlay(Capsule().strokeBorder(AppTheme.glassLine, lineWidth: 0.5))
         }
+        #else
+        content
+            .background(Capsule().fill(.ultraThinMaterial))
+            .overlay(Capsule().fill(AppTheme.glassThin))
+            .overlay(Capsule().strokeBorder(AppTheme.glassLine, lineWidth: 0.5))
+        #endif
     }
 }
 
@@ -245,7 +251,7 @@ struct SearchView: View {
         page
             .navigationBarTitleDisplayMode(.inline)
             // 顶行就是搜索行，系统导航栏（空行）整个隐藏，不留白。
-            .toolbar(.hidden, for: .navigationBar)
+            .toolbarHiddenMacSafe(.navigationBar)
             .task(id: query) {
                 let keyword = query.trimmingCharacters(in: .whitespacesAndNewlines)
                 guard !keyword.isEmpty else {

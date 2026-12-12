@@ -16,16 +16,24 @@ struct CatalogTranslationHost: ViewModifier {
     @ObservedObject var model: PosterWallModel
 
     func body(content: Content) -> some View {
+        #if os(iOS)
         if #available(iOS 18.0, *) {
             content.modifier(AvailableTranslationHost(model: model))
         } else {
             content
         }
+        #else
+        if #available(macOS 15.0, *) {
+            content.modifier(AvailableTranslationHost(model: model))
+        } else {
+            content
+        }
+        #endif
     }
 }
 
 #if canImport(Translation)
-@available(iOS 18.0, *)
+@available(iOS 18.0, macOS 15.0, *)
 private struct AvailableTranslationHost: ViewModifier {
     @ObservedObject var model: PosterWallModel
     @State private var configuration: TranslationSession.Configuration?

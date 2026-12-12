@@ -82,6 +82,10 @@ final class AppRouter: ObservableObject {
     /// 首页右上角「搜索」按钮弹出的搜索页。
     @Published var showSearch = false
 
+    /// macOS 侧栏当前选中项。iOS 不使用；由菜单命令写入后窗口壳层消费。
+    /// macOS 侧栏当前选中项（iOS 不使用）。
+    @Published var macSelection: String?
+
     /// 当前选中 Tab 的栈，`push` / `pop` 都作用在它上面。
     var path: [Route] {
         get { path(for: tab) }
