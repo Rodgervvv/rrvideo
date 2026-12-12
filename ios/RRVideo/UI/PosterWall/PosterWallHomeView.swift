@@ -11,7 +11,8 @@ import SwiftUI
 struct PosterWallHomeView: View {
     @EnvironmentObject private var store: AppStore
     @EnvironmentObject private var router: AppRouter
-    @StateObject private var model = PosterWallModel()
+    // ★与「为你推荐」详情页共用同一个模型（推荐池与排序在那里定义）。
+    @ObservedObject private var model = PosterWallModel.shared
 
     @State private var resolveWork: CatalogWork?
 
@@ -83,9 +84,7 @@ struct PosterWallHomeView: View {
                     subtitle: tuned ? "按你的口味排序" : "各榜混排 · 可到「口味设置」调整",
                     source: .douban, items: recommend.count),
                            works: recommend,
-                           onSeeAll: { router.push(.posterGrid(.recommend(kind: recommendKind,
-                                                                         genres: store.settings.tasteProfile.genres,
-                                                                         regions: store.settings.tasteProfile.regions))) },
+                           onSeeAll: { router.push(.recommend) },
                            onSelect: { open($0) })
             }
             ForEach(model.featuredRows) { playlist in
@@ -106,11 +105,6 @@ struct PosterWallHomeView: View {
         }
     }
 
-    /// 「为你推荐 → 全部」的网格范围：口味里只选了一种内容形态就按它取，否则跨形态。
-    private var recommendKind: CatalogKind? {
-        let kinds = store.settings.tasteProfile.media.compactMap { CatalogTaxonomy.kind(named: $0)?.kind }
-        return kinds.count == 1 ? kinds[0] : nil
-    }
 
     /// 编辑精选：横版卡片（海报左、信息右），高度约 128pt。
     /// ★不做全宽大图：首屏要同时露出「为你推荐 / 片单行」，大图会把它挤到第二屏。

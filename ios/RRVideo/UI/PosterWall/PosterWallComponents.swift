@@ -109,7 +109,10 @@ struct CatalogPosterCard: View {
 
     var body: some View {
         Button(action: action) {
-            VStack(alignment: .leading, spacing: 6) {
+            // ★间距 4pt：海报 → 标题 → 副标题三行贴紧。
+            //   原来 6pt + 标题预留两行空位，在「标题只有一行」时会在海报下留出一大段空白，
+            //   视觉上像标题和副标题被拉得很远（用户 2026-12-12 反馈）。
+            VStack(alignment: .leading, spacing: 4) {
                 poster
                     .overlay(alignment: .topLeading) { rankBadge }
                     .overlay(alignment: .topTrailing) { ratingBadge }
@@ -118,7 +121,9 @@ struct CatalogPosterCard: View {
                     .font(.system(size: AppTheme.fsBody, weight: .medium))
                     .foregroundStyle(AppTheme.text)
                     // 固定两行：1 行与 2 行标题的卡片高度一致，行内不会错位。
+                    // （行内等高靠的是每张卡都预留两行，不是靠这个 spacing。）
                     .lineLimit(2, reservesSpace: true)
+                    .padding(.top, 2)
                 Text(work.metaLine.isEmpty ? " " : work.metaLine)
                     .font(.system(size: AppTheme.fsCaption))
                     .foregroundStyle(AppTheme.tertiary)

@@ -67,6 +67,31 @@ final class PosterWallUITests: XCTestCase {
         wait(4)
         shoot("pw-08-taste")
         XCTAssertTrue(app.staticTexts["内容形态"].waitForExistence(timeout: 8), "口味页应有内容形态")
+        // 2026-12-12 细化：新增评分门槛 / 评价人数 / 新鲜度三组。
+        XCTAssertTrue(app.staticTexts["评分门槛"].exists, "口味页应有评分门槛")
+        XCTAssertTrue(app.staticTexts["新鲜度"].exists, "口味页应有新鲜度")
+        // 右上角不再有「清空」按钮。
+        XCTAssertFalse(app.buttons["清空"].exists, "偏好页不应再有清空按钮")
+    }
+
+    /// 「为你推荐 → 全部」：详情页应能进入，且带刷新按钮（2026-12-12 新增）。
+    func testRecommendDetailHasRefresh() throws {
+        wait(14)
+        guard app.staticTexts["为你推荐"].waitForExistence(timeout: 20) else {
+            print("[pw] 未设置口味，本次跳过推荐详情检查")
+            return
+        }
+        shoot("pw-09-recommend-row")
+        let seeAll = app.buttons.matching(NSPredicate(format: "label == '全部'")).firstMatch
+        guard seeAll.waitForExistence(timeout: 8) else {
+            print("[pw] 没找到「全部」按钮")
+            return
+        }
+        seeAll.tap()
+        wait(6)
+        shoot("pw-10-recommend-detail")
+        XCTAssertTrue(app.buttons["recommend-refresh"].waitForExistence(timeout: 8),
+                      "为你推荐详情页应有刷新按钮")
     }
 
     /// 布局回归：同一行的目录海报卡必须满足

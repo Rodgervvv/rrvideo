@@ -165,6 +165,8 @@ struct RootView: View {
             PlaylistDetailView(playlist: playlist)
         case .posterGrid(let route):
             PosterGridView(route: route)
+        case .recommend:
+            RecommendView()
         case .watchlist:
             WatchlistView()
         case .configs, .sourceManage:

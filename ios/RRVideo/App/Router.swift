@@ -22,6 +22,8 @@ enum Route: Hashable {
     case playlist(CatalogPlaylist)
     /// 海报墙类型/年代网格
     case posterGrid(PosterGridRoute)
+    /// 「为你推荐」详情页（与首页共用推荐池，可刷新）
+    case recommend
     /// 海报墙想看清单
     case watchlist
     case configs
@@ -44,9 +46,6 @@ struct PosterGridRoute: Hashable {
     var yearFrom: Int?
     var yearTo: Int?
 
-    static func recommend(kind: CatalogKind?, genres: [String], regions: [String]) -> PosterGridRoute {
-        PosterGridRoute(kind: kind, title: "为你推荐", genres: genres, regions: regions)
-    }
 }
 
 /// 凭据录入页的服务类型。路由只存枚举，取值在页面里读。

@@ -58,6 +58,26 @@
 - 点 TMDB / Trakt 行进入 `CredentialEditorView`（输入 → 验证 → 保存）。
 - 设置页原本散落的 TMDB / Trakt / IMDb / AniList / 翻译缓存五行合并为一行入口。
 
+**豆瓣元信息与推荐一致性（2026-12-12 第三版）**：
+- **元信息缺失根因**：旧的 `movie.douban.com/j/search_subjects` 与 `j/new_search_subjects`
+  每条只有 `{id,title,rate,cover}` —— 没有年份 / 地区 / 题材，海报卡第二行只能空着。
+  现已整体改用 `rexxar/api/v2/{movie|tv}/recommend`（`card_subtitle` 带全部元信息，
+  **实测 10 种标签组合 0 条缺失**）。排序参数 `T` 综合 / `U` 近期热度 / `S` 高分。
+- **热播行不能用 `tags=热门`**（rexxar 里是无效组合，total=0）：改用主题片单
+  `tv_hot` / `movie_hot` / `show_hot`。这三类片单没有 `cover_url`，剧集/综艺连 `cover`
+  都没有，封面链是 `cover_url → cover.url → pic.large → photos[0]`（实测 100% 有图）。
+- **为你推荐两边不一致**：原来是首页从 `Dictionary` 乱序拼池、详情页另走
+  `CatalogService.discover`。现在 `PosterWallModel` 是**单例**，首页与
+  `RecommendView` 共用同一份 `recommendPool`（80 条候选、前 20 条上首页）。
+- **推荐页刷新**：`rotateRecommendations` 把池整体旋转 `recommendHomeLimit/2` 再取前 20，
+  规则不变、片子换一批，首页同步更新。
+- **口味细化**：`TasteProfile` 新增 `minRating` / `minVotes` / `freshness`；
+  `TasteScorer` 打分维度 = 题材 2.2 / 形态 1.6 / 地区 0.9 / 年代 0.7 / 评分 ≤0.6 /
+  高票 0.3 / 新鲜度 0.6，门槛不足是**降权 1.5** 而不是删除。偏好页改成设置页版式，
+  **去掉右上角「清空」**。
+- **卡片间距**：`CatalogPosterCard` 的 VStack 间距 6 → 4，标题区 `padding(.top, 2)`，
+  消除「单行标题时标题与副标题之间被撑开的空档」。
+
 **精选长页（2026-12-12 第二版，用户定稿）**：
 - **去掉「类型 / 年代 / 片单」切换条**，首页只剩「精选」一页，改成长页一直下滚（`PosterWallHomeView` 不再有 `ModeStrip`）。
 - `HomeCatalog.rows` 是唯一编排表，20 个栏目、按角度分组：榜单（一周口碑榜 / 豆瓣 Top 250）、

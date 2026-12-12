@@ -24,12 +24,14 @@ enum HomeCatalog {
             doubanCollection("douban.weekly", title: "一周口碑榜", subtitle: "豆瓣 · 本周十佳",
                              collectionID: "movie_weekly_best", count: 10),
             // ② 内容形态：剧集 / 电影 / 综艺 / 纪录片
-            doubanTag("douban.tvHot", title: "剧集推荐", subtitle: "豆瓣 · 本周热播",
-                      tag: "热门", kind: .tv, sort: "U"),
-            doubanTag("douban.movieHot", title: "电影推荐", subtitle: "豆瓣 · 本周热门",
-                      tag: "热门", kind: .movie, sort: "U"),
-            doubanTag("douban.variety", title: "综艺推荐", subtitle: "豆瓣 · 综艺热播",
-                      tag: "综艺", kind: .variety, sort: "U"),
+            //   ★热播行用 rexxar 主题片单（`tv_hot` / `movie_hot` / `show_hot`）：
+            //     「热门」这个标签在 rexxar 推荐流里是无效组合（total=0），片单才拿得到数据。
+            doubanCollection("douban.tvHot", title: "剧集推荐", subtitle: "豆瓣 · 本周热播",
+                             collectionID: "tv_hot", count: 236),
+            doubanCollection("douban.movieHot", title: "电影推荐", subtitle: "豆瓣 · 本周热门",
+                             collectionID: "movie_hot", count: 30),
+            doubanCollection("douban.variety", title: "综艺推荐", subtitle: "豆瓣 · 综艺热播",
+                             collectionID: "show_hot", count: 59),
             // ★豆瓣把纪录片归在 `type=movie` 下：provider 会把 `.documentary` 映射到 movie 入口，
             //   但条目 kind 仍记作纪录片，方便「只看可播放」按正确类型打分。
             doubanTag("douban.documentary", title: "纪录片", subtitle: "豆瓣 · 高分纪录片",

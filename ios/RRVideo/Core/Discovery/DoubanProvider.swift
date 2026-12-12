@@ -5,17 +5,24 @@ import Foundation
 /// 端点分工（见 DESIGN.md §6.2）：
 ///   - `subject_collection/{id}/items`：策划片单与榜单。★TV 聚合片单没有封面字段，
 ///     所以优先用标签列表；collection 只用于电影榜与 `show_hot`。
-///   - `j/search_subjects`：标签列表（有封面、可翻页、可排序）。
-///   - `j/new_search_subjects`：组合检索（内容形态 + 题材 + 年份）。
+///   - `rexxar/api/v2/{movie|tv}/recommend`：标签列表与组合检索（**有完整元信息**：
+///     年份 / 地区 / 题材都来自 `card_subtitle`）。旧的 `j/search_subjects` 与
+///     `j/new_search_subjects` 已弃用 —— 它们只返回 id/title/rate/cover。
 ///   - `rexxar/api/v2/{movie|tv}/{id}`：条目详情。
 struct DoubanProvider: CatalogProvider {
     let source: CatalogSource = .douban
     private let gate = RequestGate(minimumGap: 0.6)
 
     private static let referer = "https://movie.douban.com/"
+    private static let userAgent = "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1"
     private static let headers = [
         "Referer": referer,
-        "User-Agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1"
+        "User-Agent": userAgent
+    ]
+    /// rexxar（m.douban.com）要求移动站 Referer，否则 418。
+    private static let mobileHeaders = [
+        "Referer": "https://m.douban.com/",
+        "User-Agent": userAgent
     ]
 
     // MARK: - 入口
@@ -58,13 +65,16 @@ struct DoubanProvider: CatalogProvider {
                 sourceID = uri.components(separatedBy: "/").last ?? ""
             } else { return nil }
             let rating = dict.dict("rating")?.double("value")
-            let cover = dict.str("cover_url")
+            // 🟡 热播类片单（`movie_hot` / `tv_hot` / `show_hot`）没有 `cover_url`：
+            //   电影给 `cover: {url}`，剧集/综艺只给 `pic: {large}`，再不行用 `photos[0]`。
+            //   实测 tv_hot / show_hot 的 `cover` 为空，只靠它会让整行空白。
+            let cover = Self.coverURL(dict)
             let card = dict.str("card_subtitle")
             let parsed = Self.parseCardSubtitle(card)
             let record = CatalogRecord(
                 source: .douban, sourceID: sourceID, title: title,
                 originalTitle: dict.str("original_title"),
-                year: parsed.year,
+                year: parsed.year ?? Int(dict.str("year")),
                 poster: cover,
                 rating: rating,
                 ratingCount: dict.dict("rating")?.int("count"),
@@ -90,72 +100,100 @@ struct DoubanProvider: CatalogProvider {
         return CatalogPage(works: ranked, hasMore: hasMore, total: total)
     }
 
-    // MARK: - 标签列表
+    // MARK: - 标签列表（rexxar 推荐流）
 
+    /// 豆瓣标签行的取数端点：`rexxar/api/v2/{movie|tv}/recommend`。
+    ///
+    /// ★2026-12-12 换端点：旧的 `movie.douban.com/j/search_subjects` 每条只有
+    ///   `{id,title,rate,cover}` —— **没有年份 / 地区 / 题材**，所以海报卡第二行只能空着。
+    ///   rexxar 推荐流返回完整 `card_subtitle`（`1997 / 意大利 / 剧情 喜剧 / 导演 / 演员`）。
+    ///   排序：`T` 综合 / `U` 近期热度 / `S` 高分优先（三个都实测可用）。
     private func tagList(_ query: CatalogQuery, offset: Int, limit: Int) async throws -> CatalogPage {
-        // ★kind 为空时默认电影：主题标签（冷门佳片/治愈）都是电影标签，
-        //   按 tv 取会返回空列表，片单卡就只剩空拼贴。
-        //   综艺 / 纪录片例外：豆瓣把它们挂在 `type=tv` / `type=movie` 各自的标签下，
-        //   两个入口都实测可用，这里按语义选 —— 综艺走 tv，纪录片走 movie。
-        let type: String
-        switch query.kind {
-        case .tv, .anime, .variety: type = "tv"
-        default: type = "movie"
-        }
-        let tags: [String]
-        if let region = query.regions.first, let option = CatalogTaxonomy.region(named: region) {
-            let tag = type == "tv" ? (option.doubanTVTag ?? option.doubanTag ?? region)
-                                   : (option.doubanTag ?? region)
-            tags = tag.isEmpty ? [] : [tag]
-        } else {
-            tags = query.tags
-        }
-        let tag = tags.first ?? (type == "tv" ? "热门" : "热门")
-        let sort = sortValue(query.sort)
-        return try await searchSubjects(type: type, tag: tag, sort: sort,
-                                        offset: offset, limit: limit, query: query)
+        let kind = query.kind ?? .movie
+        let isTV = kind == .tv || kind == .anime || kind == .variety
+        let tag = tagValue(query, isTV: isTV)
+        let pageSize = min(50, max(1, limit))
+        return try await recommend(kind: kind, isTV: isTV, tag: tag,
+                                   sort: recommendSort(query.sort),
+                                   offset: offset, limit: pageSize)
     }
 
-    private func searchSubjects(type: String, tag: String, sort: String,
-                                offset: Int, limit: Int, query: CatalogQuery) async throws -> CatalogPage {
-        let pageSize = min(20, limit)
-        let encoded = tag.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? tag
-        let url = "https://movie.douban.com/j/search_subjects?type=\(type)&tag=\(encoded)"
-            + "&sort=\(sort)&page_limit=\(pageSize)&page_start=\(offset)"
-        let json = try await CatalogHTTP.json(url, headers: Self.headers, gate: gate)
-        guard let root = json as? [String: Any], let subjects = root.array("subjects") else {
-            throw CatalogError.badResponse
+    /// 推荐流分页。空页时换一种排序再取一次（带标签的 `U` 组合偶尔整页为空）。
+    private func recommend(kind: CatalogKind, isTV: Bool, tag: String,
+                           sort: String, offset: Int, limit: Int) async throws -> CatalogPage {
+        let path = "https://m.douban.com/rexxar/api/v2/\(isTV ? "tv" : "movie")/recommend"
+        var url = path + "?sort=\(sort)&start=\(offset)&count=\(limit)"
+        if !tag.isEmpty {
+            let encoded = tag.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? tag
+            url += "&tags=\(encoded)"
         }
-        // ★空响应不一定是“无内容”：豆瓣对未知 tag 返回 `{"subjects":[]}`。
-        //   做一次回退（rank），仍为空交给 CatalogService 决定是否降级。
-        if subjects.isEmpty && sort == "recommend" && !tag.isEmpty {
-            return try await searchSubjects(type: type, tag: tag, sort: "rank",
-                                            offset: offset, limit: limit, query: query)
+        let json = try await CatalogHTTP.json(url, headers: Self.mobileHeaders, gate: gate)
+        guard let root = json as? [String: Any] else { throw CatalogError.badResponse }
+        let items = root.array("items") ?? []
+        // 推荐流里混着「片单 / 榜单」卡片（`type: chart|playlist`），只保留真正的条目。
+        let works = items.compactMap { item -> CatalogWork? in
+            guard let dict = item as? [String: Any],
+                  ["movie", "tv"].contains(dict.str("type")),
+                  let record = makeRecommendRecord(dict, kind: kind) else { return nil }
+            return CatalogMerger.single(record)
         }
-        // 内容形态沿用查询声明（综艺/纪录片不能被压成 movie/tv，否则
-        // 「只看可播放」与目录→可播解析会按错误类型打分）。
-        let kind = query.kind ?? (type == "movie" ? .movie : .tv)
-        let works = subjects.compactMap { item -> CatalogRecord? in
-            guard let dict = item as? [String: Any] else { return nil }
-            let title = dict.str("title")
-            let id = dict.str("id")
-            guard !title.isEmpty, !id.isEmpty else { return nil }
-            let remarks = dict.str("episodes_info")
-            return CatalogRecord(
-                source: .douban, sourceID: id, title: title,
-                year: nil,
-                poster: dict.str("cover"),
-                rating: dict.double("rate"),
-                kind: kind,
-                intro: remarks)
+        if works.isEmpty, sort != "T" {
+            return try await recommend(kind: kind, isTV: isTV, tag: tag,
+                                       sort: "T", offset: offset, limit: limit)
         }
-        let hasMore = works.count >= pageSize
-        return CatalogPage(works: works.map(CatalogMerger.single), hasMore: hasMore, total: nil)
+        let total = root.int("total")
+        let next = offset + works.count
+        return CatalogPage(works: works, hasMore: next < (total ?? next + 1), total: total)
+    }
+
+    /// 标签取值：地区 → 内容形态标签 → `query.tags`。剧集优先 `doubanTVTag`（韩剧 / 美剧 / 国产剧）。
+    private func tagValue(_ query: CatalogQuery, isTV: Bool) -> String {
+        if let region = query.regions.first, let option = CatalogTaxonomy.region(named: region) {
+            let tag = isTV ? (option.doubanTVTag ?? option.doubanTag ?? region)
+                           : (option.doubanTag ?? region)
+            if !tag.isEmpty { return tag }
+        }
+        if let first = query.tags.first, !first.isEmpty { return first }
+        return ""
+    }
+
+    /// `T` 综合 / `U` 近期热度 / `S` 高分优先。
+    private func recommendSort(_ sort: String) -> String {
+        switch sort {
+        case "U", "recommend": return "U"
+        case "rank", "S": return "S"
+        default: return "T"
+        }
+    }
+
+    /// 推荐流条目 → `CatalogRecord`：`card_subtitle` 提供年份 / 地区 / 题材。
+    private func makeRecommendRecord(_ item: [String: Any], kind: CatalogKind) -> CatalogRecord? {
+        let title = item.str("title")
+        let id = item.str("id")
+        guard !title.isEmpty, !id.isEmpty else { return nil }
+        let card = Self.parseCardSubtitle(item.str("card_subtitle"))
+        let ratingNode = item.dict("rating")
+        let value = ratingNode?.double("value") ?? item.double("rate")
+        let cover = Self.coverURL(item)
+        return CatalogRecord(
+            source: .douban, sourceID: id, title: title,
+            originalTitle: item.str("original_title"),
+            year: card.year,
+            poster: cover,
+            rating: (value ?? 0) > 0 ? value : nil,
+            ratingCount: ratingNode?.int("count"),
+            kind: kind,
+            genres: card.genres.map(CatalogTaxonomy.normalizeGenre),
+            regions: card.regions,
+            intro: item.str("description"),
+            episodes: nil)
     }
 
     // MARK: - 组合检索
 
     private func discover(_ query: CatalogQuery, offset: Int, limit: Int) async throws -> CatalogPage {
+        // 组合检索也走 rexxar 推荐流：`tags=电影, 喜剧` 实测可用（total 501），
+        // 而且每条都带 card_subtitle —— 旧的 `new_search_subjects` 没有任何元信息。
         var tags: [String] = []
         if let kind = query.kind, let option = CatalogTaxonomy.option(for: kind) {
             tags.append(option.doubanTag)
@@ -171,43 +209,23 @@ struct DoubanProvider: CatalogProvider {
            let tag = option.doubanTag {
             tags.append(tag)
         }
-        let sort = query.sort == "U" ? "U" : "S"
-        let encoded = tags.joined(separator: ", ")
-            .addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? tags.joined(separator: ", ")
-        var url = "https://movie.douban.com/j/new_search_subjects?sort=\(sort)&range=0,10"
-            + "&start=\(offset)&tags=\(encoded)"
-        if let year = query.yearFrom, year == query.yearTo {
-            url += "&year=\(year)"
+        let isTV = query.kind == .tv || query.kind == .anime || query.kind == .variety
+        let kind = query.kind ?? .movie
+        let pageSize = min(50, max(1, limit))
+        // ★年份不在推荐流的参数里：取回来后按 `year` 过滤（不足一页时再补一页）。
+        let wantsYear = query.yearFrom != nil
+        let filtered = try await recommend(kind: kind, isTV: isTV, tag: tags.joined(separator: ","),
+                                           sort: query.sort == "U" ? "U" : "S",
+                                           offset: offset, limit: wantsYear ? pageSize * 2 : pageSize)
+        guard wantsYear else { return filtered }
+        let from = query.yearFrom ?? 0
+        let to = query.yearTo ?? from
+        let kept = filtered.works.filter { work in
+            guard let year = work.year else { return true }   // 缺年份的条目不因此被丢掉
+            return year >= from && year <= to
         }
-        var json = try await CatalogHTTP.json(url, headers: Self.headers, gate: gate)
-        // 豆瓣的组合检索对「题材 + 精确年份」偶尔返回空（同一参数重试又会出）。
-        // 空响应时退回不带年份的一次，避免整行空白。
-        if let root = json as? [String: Any], let data = root.array("data"), data.isEmpty,
-           query.yearFrom != nil {
-            let fallbackURL = "https://movie.douban.com/j/new_search_subjects?sort=\(sort)&range=0,10"
-                + "&start=\(offset)&tags=\(encoded)"
-            json = (try? await CatalogHTTP.json(fallbackURL, headers: Self.headers, gate: gate)) ?? json
-        }
-        guard let root = json as? [String: Any], let items = root.array("data") else {
-            throw CatalogError.badResponse
-        }
-        let works = items.compactMap { item -> CatalogRecord? in
-            guard let dict = item as? [String: Any] else { return nil }
-            let title = dict.str("title")
-            let id = dict.str("id")
-            guard !title.isEmpty, !id.isEmpty else { return nil }
-            return CatalogRecord(
-                source: .douban, sourceID: id, title: title,
-                year: nil,
-                poster: dict.str("cover"),
-                rating: dict.double("rate"),
-                kind: query.kind ?? .movie,
-                genres: query.genres,
-                regions: query.regions,
-                intro: dict.strings("directors").first ?? "")
-        }
-        let hasMore = works.count >= 20
-        return CatalogPage(works: works.map(CatalogMerger.single), hasMore: hasMore, total: nil)
+        return CatalogPage(works: Array(kept.prefix(pageSize)),
+                           hasMore: filtered.hasMore, total: filtered.total)
     }
 
     // MARK: - 详情
@@ -232,15 +250,28 @@ struct DoubanProvider: CatalogProvider {
         return updated
     }
 
+    /// rexxar「热门」标签本身无效（`tags=热门` 返回 total=0）：热播行改用主题片单。
+    /// 片单没有 `cover` 字段，所以解析时允许空海报（上层会用 `posterAlternates` / 详情补图）。
+    static func hotCollectionID(kind: CatalogKind) -> String? {
+        switch kind {
+        case .movie, .documentary: return "movie_hot"
+        case .tv, .anime: return "tv_hot"
+        case .variety: return "show_hot"
+        }
+    }
+
     // MARK: - 解析
 
-    private func sortValue(_ sort: String) -> String {
-        switch sort {
-        case "U": return "recommend"
-        case "S", "rank": return "rank"
-        case "latest": return "time"
-        default: return "recommend"
-        }
+    /// 片单/推荐条目的封面：`cover_url` → `cover.url` → `pic.large` → `photos[0]`。
+    /// 热播类片单没有 `cover_url`，剧集/综艺连 `cover` 都没有，只有 `pic` / `photos`。
+    static func coverURL(_ dict: [String: Any]) -> String {
+        let direct = dict.str("cover_url")
+        if !direct.isEmpty { return direct }
+        let cover = dict.dict("cover")?.str("url") ?? ""
+        if !cover.isEmpty { return cover }
+        let large = dict.dict("pic")?.str("large") ?? ""
+        if !large.isEmpty { return large }
+        return dict.strings("photos").first ?? ""
     }
 
     /// `2026 / 韩国 / 剧情 爱情 / 李沧东 / 全度妍 薛景求`

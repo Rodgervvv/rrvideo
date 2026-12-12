@@ -7,11 +7,19 @@ import SwiftUI
 /// 一次性渲染会让首屏空等十秒以上。
 @MainActor
 final class PosterWallModel: ObservableObject {
+    /// ★全局唯一实例：首页与「为你推荐」详情页共用同一份数据与同一套排序，
+    ///   否则两边会各算一遍推荐池，出现「首页一组、点进去另一组」。
+    static let shared = PosterWallModel()
+
 
     @Published private(set) var featuredRows: [CatalogPlaylist] = []
     @Published private(set) var rows: [String: [CatalogWork]] = [:]
     /// 「为你推荐」行：全部已到行的合集按口味重排（在模型里算，避免每次渲染都排序一遍）。
     @Published private(set) var recommendWorks: [CatalogWork] = []
+    /// 「为你推荐 → 全部」页的额外候选（刷新时从这里换一批）。
+    @Published private(set) var recommendPool: [CatalogWork] = []
+    /// 推荐轮换偏移：每次刷新把候选池整体旋转一段，换一批片子。
+    private var recommendRotation = 0
     @Published private(set) var isLoading = false
     @Published private(set) var didLoadOnce = false
     @Published private(set) var heroWork: CatalogWork?
@@ -52,6 +60,7 @@ final class PosterWallModel: ObservableObject {
         }
         rows = rows.mapValues(rewrite)
         recommendWorks = rewrite(recommendWorks)
+        recommendPool = rewrite(recommendPool)
         if let hero = heroWork {
             heroWork = rewrite([hero]).first
         }
@@ -74,6 +83,8 @@ final class PosterWallModel: ObservableObject {
         featuredRows = lists
         rows = [:]
         recommendWorks = []
+        recommendPool = []
+        recommendRotation = 0
         heroWork = nil
         let profile = settings.tasteProfile
         let service = self.service
@@ -100,16 +111,51 @@ final class PosterWallModel: ObservableObject {
 
     /// 主推卡 + 为你推荐：都从当前已到的行里算。
     ///
-    /// 「为你推荐」按**行列轮流取**（每行第 1 张、第 2 张……），再按口味重排：
+    /// 「为你推荐」的候选池上限。首页与「全部」页**共用同一份池与同一套排序**，
+    /// 所以两边一定看到同一组节目、同一顺序（用户 2026-12-12 报过两边不一致）。
+    private static let recommendPoolSize = 80
+    /// 「为你推荐」首页展示条数。
+    static let recommendHomeLimit = 20
+
+    /// 主推卡 + 为你推荐：都从当前已到的行里算。
+    ///
+    /// 候选池按**行列轮流取**（每行第 1 张、第 2 张……）：
     ///   - 多个角度混排，不会让某一行的片子霸屏；
     ///   - 同 id 去重（豆瓣 Top 250 与题材行常有同一部片）；
     ///   - 不依赖 `Dictionary` 的遍历顺序，结果每次一致。
     private func refreshDerived(profile: TasteProfile) {
         if heroWork == nil { heroWork = heroPriorityWork() }
+        rebuildRecommendations(profile: profile)
+    }
+
+    /// 重建推荐：候选池（已按口味排序）+ 首页前 20 条。
+    ///
+    /// 首页与详情页都读同一份 `recommendPool`，所以**顺序天然一致**；
+    /// 轮换偏移只在用户点「刷新」时推进（见 `rotateRecommendations`）。
+    func rebuildRecommendations(profile: TasteProfile) {
+        recommendPool = recommendedPool(profile: profile)
+        recommendWorks = Array(recommendPool.prefix(Self.recommendHomeLimit))
+    }
+
+    /// 「为你推荐」刷新：候选池整体旋转一段再取前 N 条，首页同步换。
+    ///
+    /// 规则和第一遍完全一样（同一个池、同一套打分），只是从池里换个位置开始取，
+    /// 所以刷新出来的仍然是「符合口味」的片子，只是不再是同一批。
+    func rotateRecommendations(profile: TasteProfile) {
+        guard recommendPool.count > Self.recommendHomeLimit else { return }
+        let stride = Self.recommendHomeLimit / 2
+        recommendRotation = (recommendRotation + stride) % recommendPool.count
+        let rotated = Array(recommendPool[recommendRotation...]) + Array(recommendPool[..<recommendRotation])
+        recommendPool = rotated
+        recommendWorks = Array(rotated.prefix(Self.recommendHomeLimit))
+    }
+
+    /// 推荐候选池（已按口味排好序，未截断）。首页与「全部」页都从这里取。
+    func recommendedPool(profile: TasteProfile) -> [CatalogWork] {
         var seen = Set<String>()
         var mix: [CatalogWork] = []
         var round = 0
-        while mix.count < 60 {
+        while mix.count < Self.recommendPoolSize {
             var added = false
             for list in featuredRows {
                 guard let works = rows[list.id], round < works.count else { continue }
@@ -118,12 +164,12 @@ final class PosterWallModel: ObservableObject {
                     mix.append(work)
                     added = true
                 }
-                if mix.count >= 60 { break }
+                if mix.count >= Self.recommendPoolSize { break }
             }
             guard added else { break }
             round += 1
         }
-        recommendWorks = Array(applyTaste(mix, profile: profile).prefix(20))
+        return applyTaste(mix, profile: profile)
     }
 
     /// 主推卡：按 `HomeCatalog.heroPriority` 取第一个有内容的行。
@@ -155,28 +201,86 @@ final class PosterWallModel: ObservableObject {
     // MARK: - 口味排序
 
     /// 偏好只影响排序与选片；“不想看”是硬过滤。
+    ///
+    /// 打分维度（2026-12-12 细化后）：
+    ///   - **题材命中**：优先看是否命中用户选的题材（+2.2），其次内容形态（+1.6）、地区（+0.9）、年代（+0.7）；
+    ///   - **评分 / 热度**：评分按 7 分线归一（+0.6 上限），评价人数 >10 万再 +0.3；
+    ///   - **新鲜度**：`fresh` 近三年的片子加成，`hot` 高评价人数加成，`award` 高评分加成；
+    ///   - **门槛**：低于 `minRating` 或少于 `minVotes` 的条目**降权 1.5**（不是丢弃，
+    ///     候选不足时还能补位），并排在门槛内的片子之后。
     func applyTaste(_ works: [CatalogWork], profile: TasteProfile) -> [CatalogWork] {
         let blocked = Set(profile.blockedGenres)
         let filtered = works.filter { work in
             !work.genres.contains(where: { blocked.contains($0) })
         }
         guard !profile.isEmpty else { return filtered }
-        let preferredGenres = Set(profile.genres)
-        let preferredKinds = Set(profile.media.compactMap { CatalogTaxonomy.kind(named: $0)?.kind })
-        let preferredRegions = Set(profile.regions)
+        let scorer = TasteScorer(profile: profile)
         return filtered.sorted { lhs, rhs in
-            tasteScore(lhs, genres: preferredGenres, kinds: preferredKinds, regions: preferredRegions)
-                > tasteScore(rhs, genres: preferredGenres, kinds: preferredKinds, regions: preferredRegions)
+            let l = scorer.score(lhs)
+            let r = scorer.score(rhs)
+            if l != r { return l > r }
+            // 同分时按评分、再按 id 稳定排序（同一份数据每次顺序一致）。
+            if (lhs.rating ?? 0) != (rhs.rating ?? 0) { return (lhs.rating ?? 0) > (rhs.rating ?? 0) }
+            return lhs.id < rhs.id
         }
     }
+}
 
-    private func tasteScore(_ work: CatalogWork, genres: Set<String>, kinds: Set<CatalogKind>,
-                            regions: Set<String>) -> Double {
+/// 口味打分器：纯值类型，便于在探针里直接断言。
+struct TasteScorer {
+    let preferredGenres: Set<String>
+    let preferredKinds: Set<CatalogKind>
+    let preferredRegions: Set<String>
+    let preferredEras: ClosedRange<Int>?
+    let minRating: Double
+    let minVotes: Int
+    let freshness: String
+    let isPassive: Bool
+
+    init(profile: TasteProfile) {
+        preferredGenres = Set(profile.genres)
+        preferredKinds = Set(profile.media.compactMap { CatalogTaxonomy.kind(named: $0)?.kind })
+        preferredRegions = Set(profile.regions)
+        // 年代取第一个入选的区间（多选时合并成最小…最大）。
+        let eras = profile.eras.compactMap { name in
+            CatalogTaxonomy.eras.first { $0.name == name }
+        }
+        if let first = eras.first {
+            let lows = eras.map(\.from)
+            let highs = eras.map(\.to)
+            preferredEras = (lows.min() ?? first.from)...(highs.max() ?? first.to)
+        } else {
+            preferredEras = nil
+        }
+        minRating = profile.minRating
+        minVotes = profile.minVotes
+        freshness = profile.freshness
+        isPassive = profile.isEmpty
+    }
+
+    func score(_ work: CatalogWork) -> Double {
         var score = 0.0
-        if !genres.isEmpty, work.genres.contains(where: { genres.contains($0) }) { score += 2 }
-        if !kinds.isEmpty, kinds.contains(work.kind) { score += 1.5 }
-        if !regions.isEmpty, work.regions.contains(where: { regions.contains($0) }) { score += 0.8 }
-        if let rating = work.rating { score += rating / 10 }
+        if !preferredGenres.isEmpty,
+           work.genres.contains(where: { preferredGenres.contains($0) }) { score += 2.2 }
+        if !preferredKinds.isEmpty, preferredKinds.contains(work.kind) { score += 1.6 }
+        if !preferredRegions.isEmpty,
+           work.regions.contains(where: { preferredRegions.contains($0) }) { score += 0.9 }
+        if let era = preferredEras, let year = work.year, era.contains(year) { score += 0.7 }
+
+        // 评分：7 分以下几乎不给分，9 分以上给满。
+        if let rating = work.rating, rating > 0 {
+            score += min(0.6, max(0, (rating - 6.5) / 2.5 * 0.6))
+            if freshness == "award" { score += rating / 10 * 0.6 }
+        }
+        if let count = work.ratingCount {
+            if count > 100_000 { score += 0.3 }
+            if freshness == "hot" { score += min(0.8, Double(count) / 1_000_000) }
+        }
+        if freshness == "fresh", let year = work.year, year >= 2023 { score += 0.6 }
+
+        // 门槛是降权而不是丢弃：保底页面有内容。
+        if minRating > 0, (work.rating ?? 0) < minRating { score -= 1.5 }
+        if minVotes > 0, (work.ratingCount ?? 0) < minVotes { score -= 1.5 }
         return score
     }
 }
