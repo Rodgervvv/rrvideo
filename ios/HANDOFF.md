@@ -27,8 +27,8 @@
 | `HomeCatalog.swift` | 固定片单配方（榜单 / 主题 / 当季 / 类型 / 年代） |
 | `TasteProfile.swift` / `Watchlist.swift` | 口味模型；想看与收藏片单（快照字段） |
 
-**新增 UI** `RRVideo/UI/PosterWall/`：`PosterWallHomeView`（精选/类型/年代/片单四模式）、
-`PosterWallModel`、`PosterWallComponents`（目录海报卡/片单拼贴/模式条）、`PlaylistDetailView`、
+**新增 UI** `RRVideo/UI/PosterWall/`：`PosterWallHomeView`（2026-12-12 起只有「精选」一条长页）、
+`PosterWallModel`、`PosterWallComponents`（目录海报卡 / 片单行）、`PlaylistDetailView`、
 `PosterGridView`、`ResolveSheet`（半屏找源）、`TasteProfileView`、`WatchlistView`、
 `CatalogTranslationHost`（`.translationTask` 宿主，iOS 18+）。
 
@@ -57,6 +57,21 @@
 - 进入页面时对已保存的 TMDB / Trakt 各在线验证一次，状态分「已验证 / 无效 / 未验证（网络不可达）」。
 - 点 TMDB / Trakt 行进入 `CredentialEditorView`（输入 → 验证 → 保存）。
 - 设置页原本散落的 TMDB / Trakt / IMDb / AniList / 翻译缓存五行合并为一行入口。
+
+**精选长页（2026-12-12 第二版，用户定稿）**：
+- **去掉「类型 / 年代 / 片单」切换条**，首页只剩「精选」一页，改成长页一直下滚（`PosterWallHomeView` 不再有 `ModeStrip`）。
+- `HomeCatalog.rows` 是唯一编排表，20 个栏目、按角度分组：榜单（一周口碑榜 / 豆瓣 Top 250）、
+  内容形态（剧集推荐 / 电影推荐 / 综艺推荐 / 纪录片）、题材（喜剧 / 剧情片 / 悬疑烧脑 / 科幻 / 动作）、
+  主题（冷门佳片 / 治愈）、年代（九十年代）、地区（韩剧 / 国产剧）、动画、TMDB 高分（需凭据）、
+  IMDb Top 250 / IMDb 热门、AniList 当季新番。**加栏目只改这一张表**。
+- 渐进式渲染：`PosterWallModel.loadFeatured` 用 task group 逐行上屏，主推卡按
+  `HomeCatalog.heroPriority` 先到先得；页面用 `LazyVStack`，不会一次性下发 20×20 张图。
+- 豆瓣标签行的 `type` 由 `kind` 决定：综艺/剧集/动画 → `tv`，电影/纪录片 → `movie`
+  （实测 `tv/综艺`、`tv/热门`、`movie/纪录片` 各 20 条；`tv/纪录片` 也能取到）。
+- 行内 `kind` 沿用查询声明，方便「只看可播放」按正确类型解析。
+- 已删除的组件：`ModeStrip`、`StringChipStrip`、`PlaylistMosaicCard`、`HomeCatalog.charts/homeRows/eraPlaylists/genrePlaylists`
+  （原先只服务类型/年代/片单三种模式）；`PlaylistDetailView` / `PosterGridView` 仍由每行的「全部」进入。
+- UI 回归：`testPosterWallFeaturedRowsAreRich`（至少 8 个栏目 + 能滚到末尾的 IMDb/当季行）。
 
 **卡片布局纪律（2026-12-12 修「一周口碑榜海报重叠」）**：
 - 海报必须有确定尺寸：固定宽度用 `frame(width:height:)`，网格用 `aspectRatio`（列宽已定）；

@@ -1,29 +1,17 @@
 import SwiftUI
 
-/// 新版首页的数据模型。
+/// 新版首页的数据模型（2026-12-12 起：只剩「精选」一条长页，20+ 个栏目）。
+///
+/// 取数是**渐进式**的：每一行在自己的任务里取，谁先回来谁先上屏，
+/// 不再等所有行都取完才一次性渲染 —— 精选有 20 多行、豆瓣请求又要串行排队，
+/// 一次性渲染会让首屏空等十秒以上。
 @MainActor
 final class PosterWallModel: ObservableObject {
-    enum Mode: String, CaseIterable, Identifiable {
-        case featured, genre, era, playlist
-        var id: String { rawValue }
-        var title: String {
-            switch self {
-            case .featured: return "精选"
-            case .genre: return "类型"
-            case .era: return "年代"
-            case .playlist: return "片单"
-            }
-        }
-    }
-
-    @Published var mode: Mode = .featured
-    @Published var selectedKind: CatalogKind = .movie
-    @Published var selectedGenre: String?
-    @Published var selectedEra: String = "2020s"
-    @Published var sort: String = "S"
 
     @Published private(set) var featuredRows: [CatalogPlaylist] = []
     @Published private(set) var rows: [String: [CatalogWork]] = [:]
+    /// 「为你推荐」行：全部已到行的合集按口味重排（在模型里算，避免每次渲染都排序一遍）。
+    @Published private(set) var recommendWorks: [CatalogWork] = []
     @Published private(set) var isLoading = false
     @Published private(set) var didLoadOnce = false
     @Published private(set) var heroWork: CatalogWork?
@@ -63,6 +51,7 @@ final class PosterWallModel: ObservableObject {
             }
         }
         rows = rows.mapValues(rewrite)
+        recommendWorks = rewrite(recommendWorks)
         if let hero = heroWork {
             heroWork = rewrite([hero]).first
         }
@@ -72,41 +61,63 @@ final class PosterWallModel: ObservableObject {
         for text in texts { queuedTexts.insert(text) }
     }
 
-    /// 片单广场：全部固定片单。
-    private(set) var playlists: [CatalogPlaylist] = HomeCatalog.charts
-
     private let service = CatalogService.shared
     private var generation = 0
 
     // MARK: - 精选
 
     func loadFeatured(settings: AppSettings, forceRefresh: Bool = false) async {
-        guard !isLoading else { return }
         generation += 1
         let token = generation
-        isLoading = rows.isEmpty
+        isLoading = true
         let lists = enabledHomeRows(settings)
         featuredRows = lists
-        let pages = await service.playlists(lists, limit: 20, forceRefresh: forceRefresh)
-        guard token == generation else { return }
+        rows = [:]
+        recommendWorks = []
+        heroWork = nil
+        let profile = settings.tasteProfile
+        let service = self.service
 
-        var loaded: [String: [CatalogWork]] = [:]
-        for list in lists {
-            loaded[list.id] = Array(applyTaste(pages[list.id]?.works ?? [],
-                                               profile: settings.tasteProfile).prefix(20))
+        // ★逐行返回：每扫到一页就写进 `rows`，主推卡也跟着优先级落位。
+        await withTaskGroup(of: (CatalogPlaylist, [CatalogWork]).self) { group in
+            for list in lists {
+                group.addTask {
+                    let page = await service.playlist(list, offset: 0, limit: 20,
+                                                      forceRefresh: forceRefresh)
+                    return (list, page.works)
+                }
+            }
+            for await (list, works) in group {
+                guard token == generation else { return }
+                rows[list.id] = Array(applyTaste(works, profile: profile).prefix(20))
+                refreshDerived(profile: profile)
+            }
         }
-        rows = loaded
-        // 编辑精选：本周口碑（豆瓣）→ TMDB 高分 → 豆瓣冷门，取第一个有内容的。
-        heroWork = ["douban.weekly", "tmdb.topRatedMovie", "douban.cold"]
-            .compactMap { loaded[$0]?.first }
-            .first
+        guard token == generation else { return }
         isLoading = false
         didLoadOnce = true
     }
 
-    /// 按数据源开关过滤片单：IMDb / AniList 关掉时，对应的行直接不出现。
+    /// 主推卡 + 为你推荐：都从当前已到的行里算。
+    private func refreshDerived(profile: TasteProfile) {
+        if heroWork == nil { heroWork = heroPriorityWork() }
+        let all = rows.values.flatMap { $0 }
+        recommendWorks = Array(applyTaste(all, profile: profile).prefix(20))
+    }
+
+    /// 主推卡：按 `HomeCatalog.heroPriority` 取第一个有内容的行。
+    private func heroPriorityWork() -> CatalogWork? {
+        for id in HomeCatalog.heroPriority {
+            if let work = rows[id]?.first { return work }
+        }
+        // 优先级行都没到（或都被口味筛空）时，退到任意一行。
+        return HomeCatalog.rows.compactMap { rows[$0.id]?.first }.first
+    }
+
+    /// 按数据源开关过滤行：IMDb / AniList 关掉时，对应的行直接不出现。
+    /// TMDB 行不在这里过滤 —— 没配凭据时那一行为空，界面自然不画。
     private func enabledHomeRows(_ settings: AppSettings) -> [CatalogPlaylist] {
-        HomeCatalog.homeRows.filter { list in
+        HomeCatalog.rows.filter { list in
             switch list.source {
             case .imdb: return settings.imdbChartsEnabled
             case .anilist: return settings.aniListEnabled
@@ -115,46 +126,9 @@ final class PosterWallModel: ObservableObject {
         }
     }
 
-    /// 下拉刷新：绕过列表缓存重新取；片单的 `Rows` 与精选主推一起换。
+    /// 下拉刷新：绕过列表缓存重新取。
     func refreshFeatured(settings: AppSettings) async {
         await loadFeatured(settings: settings, forceRefresh: true)
-    }
-
-    // MARK: - 类型 / 年代
-
-    func loadGenre() async {
-        let playlists = HomeCatalog.genrePlaylists(kind: selectedKind,
-                                                   genre: selectedGenre,
-                                                   sort: sort)
-        await load(playlists)
-    }
-
-    func loadEra() async {
-        let playlists = HomeCatalog.eraPlaylists(eraName: selectedEra)
-        await load(playlists)
-    }
-
-    func loadPlaylists() async {
-        let lists = playlists.filter { list in
-            if list.source == .imdb { return true }
-            if list.source == .anilist { return true }
-            return true
-        }
-        await load(lists)
-    }
-
-    private func load(_ lists: [CatalogPlaylist]) async {
-        generation += 1
-        let token = generation
-        isLoading = rows.isEmpty
-        let pages = await service.playlists(lists, limit: 20)
-        guard token == generation else { return }
-        var loaded: [String: [CatalogWork]] = [:]
-        for list in lists {
-            loaded[list.id] = Array((pages[list.id]?.works ?? []).prefix(20))
-        }
-        rows = loaded
-        isLoading = false
     }
 
     // MARK: - 口味排序

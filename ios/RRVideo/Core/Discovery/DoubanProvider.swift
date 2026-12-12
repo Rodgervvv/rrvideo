@@ -95,7 +95,13 @@ struct DoubanProvider: CatalogProvider {
     private func tagList(_ query: CatalogQuery, offset: Int, limit: Int) async throws -> CatalogPage {
         // ★kind 为空时默认电影：主题标签（冷门佳片/治愈）都是电影标签，
         //   按 tv 取会返回空列表，片单卡就只剩空拼贴。
-        let type = (query.kind == .tv || query.kind == .anime) ? "tv" : "movie"
+        //   综艺 / 纪录片例外：豆瓣把它们挂在 `type=tv` / `type=movie` 各自的标签下，
+        //   两个入口都实测可用，这里按语义选 —— 综艺走 tv，纪录片走 movie。
+        let type: String
+        switch query.kind {
+        case .tv, .anime, .variety: type = "tv"
+        default: type = "movie"
+        }
         let tags: [String]
         if let region = query.regions.first, let option = CatalogTaxonomy.region(named: region) {
             let tag = type == "tv" ? (option.doubanTVTag ?? option.doubanTag ?? region)
@@ -126,6 +132,9 @@ struct DoubanProvider: CatalogProvider {
             return try await searchSubjects(type: type, tag: tag, sort: "rank",
                                             offset: offset, limit: limit, query: query)
         }
+        // 内容形态沿用查询声明（综艺/纪录片不能被压成 movie/tv，否则
+        // 「只看可播放」与目录→可播解析会按错误类型打分）。
+        let kind = query.kind ?? (type == "movie" ? .movie : .tv)
         let works = subjects.compactMap { item -> CatalogRecord? in
             guard let dict = item as? [String: Any] else { return nil }
             let title = dict.str("title")
@@ -137,7 +146,7 @@ struct DoubanProvider: CatalogProvider {
                 year: nil,
                 poster: dict.str("cover"),
                 rating: dict.double("rate"),
-                kind: type == "movie" ? .movie : .tv,
+                kind: kind,
                 intro: remarks)
         }
         let hasMore = works.count >= pageSize

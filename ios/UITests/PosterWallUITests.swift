@@ -3,7 +3,7 @@ import XCTest
 /// 海报墙（v2）交互回归：
 ///   1. 精选首屏出现「编辑精选」与片单行；
 ///   2. 点海报 → 半屏找片源（假源应该能搜到「一切如你所见」或至少出现「查找完成」）；
-///   3. 类型 / 年代 / 片单三个模式能切，片单详情可进入。
+///   3. 精选长页至少有 8 个不同角度的栏目，并能滚到后面的行（类型/年代/片单切换条已于 2026-12-12 移除）。
 ///
 /// 依赖：`scripts/rrmock/server.py` 在 127.0.0.1:8799 运行；
 /// 启动参数 `-posterWallMock` 会打开海报墙开关、写入假源（见 AppStore.init）。
@@ -36,33 +36,29 @@ final class PosterWallUITests: XCTestCase {
         shoot("pw-03-back-to-wall")
     }
 
-    func testPosterWallModes() throws {
-        wait(10)
-        let genre = app.buttons["类型"]
-        guard genre.waitForExistence(timeout: 20) else {
-            XCTFail("模式条没有出现")
-            return
+    /// 2026-12-12 起首页只有「精选」一页：原先的类型 / 年代 / 片单切换条已移除。
+    /// 这里验证「精选足够长」：至少出现 8 个不同栏目，且能一路下滚到后面的行。
+    func testPosterWallFeaturedRowsAreRich() throws {
+        wait(14)
+        shoot("pw-04-featured-long")
+
+        // 栏目标题是静态文本；至少 8 种不同角度才算达成。
+        let titles = ["一周口碑榜", "剧集推荐", "电影推荐", "综艺推荐", "纪录片",
+                      "豆瓣 Top 250", "喜剧", "剧情片", "悬疑烧脑", "科幻"]
+        var found: [String] = []
+        for title in titles where app.staticTexts[title].exists {
+            found.append(title)
         }
-        genre.tap()
-        wait(8)
-        shoot("pw-04-genre")
+        print("[pw] featured rows found=\(found.count) \(found)")
+        XCTAssertGreaterThanOrEqual(found.count, 8, "精选应有至少 8 个不同角度的栏目")
 
-        app.buttons["年代"].tap()
-        wait(8)
-        shoot("pw-05-era")
-
-        app.buttons["片单"].tap()
-        wait(8)
-        shoot("pw-06-playlists")
-
-        let playlist = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'playlist-'")).firstMatch
-        if playlist.waitForExistence(timeout: 10) {
-            playlist.tap()
-            wait(8)
-            shoot("pw-07-playlist-detail")
-        } else {
-            print("[pw] 片单卡没有出现（可能是数据源不可达）")
-        }
+        // 一路下滚：后面的行（TMDB / IMDb / 当季）应当能被滚动到。
+        for _ in 0..<6 { app.swipeUp(velocity: .fast) }
+        wait(6)
+        shoot("pw-05-featured-bottom")
+        let tail = app.staticTexts["当季新番"].exists || app.staticTexts["IMDb Top 250"].exists
+            || app.staticTexts["TMDB 高分电影"].exists
+        XCTAssertTrue(tail, "长页应能滚动到后面的栏目")
     }
 
     func testPosterWallTaste() throws {
