@@ -73,6 +73,57 @@ final class PosterWallUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["内容形态"].waitForExistence(timeout: 8), "口味页应有内容形态")
     }
 
+    /// 布局回归：同一行的目录海报卡必须满足
+    ///   1. 左右不重叠（相邻卡片 frame 不相交）；
+    ///   2. 顶边严格对齐（同一行海报不会被各自内容顶高/压低）；
+    ///   3. 宽度一致（固定宽度卡片不应出现宽窄不一）。
+    /// 修「一周口碑榜海报重叠」时发现的问题就出在这里：卡片的尺寸曾是柔性的、
+    /// 图片还在 frame 外继续绘制，靠肉眼只能碰运气。
+    func testPosterRowLayoutIsDeterministic() throws {
+        wait(12)
+        let cards = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'catalog-'"))
+        XCTAssertTrue(cards.firstMatch.waitForExistence(timeout: 20), "应至少有一张目录海报")
+
+        // 取同一行：以第一张卡片的中线为基准，收集 top 相邻（差值 < 2pt）的卡片。
+        var row: [XCUIElement] = []
+        var reference: CGRect?
+        for index in 0..<min(cards.count, 12) {
+            let card = cards.element(boundBy: index)
+            guard card.exists else { continue }
+            let frame = card.frame
+            guard frame.width > 0 else { continue }
+            if let reference {
+                if abs(frame.minY - reference.minY) <= 2, frame.minX > reference.minX {
+                    row.append(card)
+                }
+            } else {
+                reference = frame
+                row.append(card)
+            }
+        }
+        XCTAssertGreaterThanOrEqual(row.count, 2, "同一行至少要有两张海报可比较")
+        print("[layout] row cards=\(row.count)")
+
+        var previous: XCUIElement?
+        for card in row {
+            let frame = card.frame
+            print("[layout] \(card.identifier) x=\(frame.minX) y=\(frame.minY) w=\(frame.width) h=\(frame.height)")
+            if let previous {
+                let previousFrame = previous.frame
+                // 1) 不重叠：前一张的右边不得越过后一张的左边。
+                XCTAssertLessThanOrEqual(previousFrame.maxX, frame.minX + 0.5,
+                                         "海报卡左右重叠：\(previous.identifier) 右边 \(previousFrame.maxX) > \(card.identifier) 左边 \(frame.minX)")
+                // 2) 顶边对齐：同一行顶边差值不超过 2pt。
+                XCTAssertEqual(previousFrame.minY, frame.minY, accuracy: 2,
+                               "海报卡顶边未对齐：\(previous.identifier) vs \(card.identifier)")
+                // 3) 等宽：固定宽度卡片差值不超过 1pt。
+                XCTAssertEqual(previousFrame.width, frame.width, accuracy: 1,
+                               "海报卡宽度不一致：\(previous.identifier) \(previousFrame.width) vs \(card.identifier) \(frame.width)")
+            }
+            previous = card
+        }
+    }
+
     private func wait(_ seconds: TimeInterval) {
         Thread.sleep(forTimeInterval: seconds)
     }

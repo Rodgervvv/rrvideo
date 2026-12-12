@@ -50,8 +50,6 @@ struct SharedAsyncImage: View {
     var onFailure: () -> Void = {}
     @State private var image: UIImage?
     @State private var failed = false
-    /// 失败重试次数（标题卡是首屏主要视觉，弱网下一次失败就空着太难看）。
-    @State private var retries = 0
 
     var body: some View {
         ZStack {
@@ -59,6 +57,9 @@ struct SharedAsyncImage: View {
                 Image(uiImage: image)
                     .resizable()
                     .scaledToFill()
+                    // ★必须裁：scaledToFill 按原始比例铺满，宽或高会画到 frame 之外。
+                    //   上层若也不裁剪，就会盖到相邻的海报上（一周口碑榜实测过）。
+                    .clipped()
                     .transition(.opacity)
             } else if !failed {
                 ProgressView().tint(AppTheme.tertiary).scaleEffect(0.7)
@@ -67,7 +68,6 @@ struct SharedAsyncImage: View {
         .task(id: url) {
             image = nil
             failed = false
-            retries = 0
             guard !url.isEmpty else { failed = true; return }
             var loaded: UIImage?
             // 最多 3 次（1 次原始 + 2 次退避）；仍失败才换备选/报失败。
@@ -92,6 +92,14 @@ struct SharedAsyncImage: View {
 
 // MARK: - 海报卡
 
+/// 目录海报卡。
+///
+/// ★布局纪律（2026-12-12 修「一周口碑榜海报重叠」）：
+///   1. 海报**必须有确定尺寸**：固定宽度时 `frame(width:height:)`，网格里用 `aspectRatio` 但外层
+///      已给出列宽；两种路径都 `.clipped()`。柔性尺寸会让不同海报按各自内容排版、撑出卡片边界。
+///   2. 卡片自身再 `.clipped()` 一次 —— 图片、角标、按压动画都不得画到卡片外。
+///   3. 标题占位固定两行（`lineLimit(2, reservesSpace: true)`），副标题为空也保留一行，
+///      保证**同一行里所有卡片等高**；行容器用 `.top` 对齐，海报顶边严格齐平。
 struct CatalogPosterCard: View {
     var work: CatalogWork
     /// 固定宽度；传 nil 时跟随网格列宽。
@@ -102,59 +110,95 @@ struct CatalogPosterCard: View {
     var body: some View {
         Button(action: action) {
             VStack(alignment: .leading, spacing: 6) {
-                ZStack(alignment: .topLeading) {
-                    CatalogPosterImage(url: work.poster, alts: work.posterAlternates)
-                        .aspectRatio(2.0 / 3.0, contentMode: .fit)
-                    if showRank, let rank = work.rank {
-                        Text("#\(rank)")
-                            .font(.system(size: AppTheme.fsBadge, weight: .bold))
-                            .foregroundStyle(.white)
-                            .padding(.horizontal, 5)
-                            .padding(.vertical, 2)
-                            .background(Capsule().fill(Color.black.opacity(0.6)))
-                            .padding(6)
-                    }
-                    if work.titleIsTranslated {
-                        Text("译")
-                            .font(.system(size: 9, weight: .bold))
-                            .foregroundStyle(.white.opacity(0.92))
-                            .padding(.horizontal, 4)
-                            .padding(.vertical, 1)
-                            .background(Capsule().fill(Color.black.opacity(0.55)))
-                            .padding(6)
-                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
-                    }
-                    if let rating = work.rating, rating > 0 {
-                        HStack(spacing: 2) {
-                            Text(String(format: "%.1f", rating))
-                                .font(.system(size: 10, weight: .bold))
-                                .foregroundStyle(AppTheme.gold)
-                        }
-                        .padding(.horizontal, 5)
-                        .padding(.vertical, 2)
-                        .background(Capsule().fill(Color.black.opacity(0.62)))
-                        .padding(6)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
-                        .accessibilityLabel("\(work.ratingSource) \(String(format: "%.1f", rating))")
-                    }
-                }
+                poster
+                    .overlay(alignment: .topLeading) { rankBadge }
+                    .overlay(alignment: .topTrailing) { ratingBadge }
+                    .overlay(alignment: .bottomTrailing) { translatedBadge }
                 Text(work.title)
                     .font(.system(size: AppTheme.fsBody, weight: .medium))
                     .foregroundStyle(AppTheme.text)
-                    .lineLimit(2)
-                if !work.metaLine.isEmpty {
-                    Text(work.metaLine)
-                        .font(.system(size: AppTheme.fsCaption))
-                        .foregroundStyle(AppTheme.tertiary)
-                        .lineLimit(1)
-                }
+                    // 固定两行：1 行与 2 行标题的卡片高度一致，行内不会错位。
+                    .lineLimit(2, reservesSpace: true)
+                Text(work.metaLine.isEmpty ? " " : work.metaLine)
+                    .font(.system(size: AppTheme.fsCaption))
+                    .foregroundStyle(AppTheme.tertiary)
+                    .lineLimit(1)
             }
             .frame(width: width, alignment: .leading)
+            // 卡片级裁剪：任何子视图（含图片越界绘制与按压缩放）都不得超出卡片。
+            .clipped()
             .contentShape(Rectangle())
         }
         .buttonStyle(PressScaleButtonStyle(scale: 0.96))
         .accessibilityIdentifier("catalog-\(work.id)")
-        .accessibilityLabel(work.title)
+        .accessibilityLabel(accessibilityText)
+    }
+
+    // MARK: 海报
+
+    @ViewBuilder
+    private var poster: some View {
+        Group {
+            if let width {
+                CatalogPosterImage(url: work.poster, alts: work.posterAlternates)
+                    .frame(width: width, height: width * 1.5)
+            } else {
+                CatalogPosterImage(url: work.poster, alts: work.posterAlternates)
+                    .aspectRatio(2.0 / 3.0, contentMode: .fit)
+            }
+        }
+        .clipped()
+    }
+
+    // MARK: 角标（overlay 不参与布局，不会改变海报尺寸）
+
+    @ViewBuilder
+    private var rankBadge: some View {
+        if showRank, let rank = work.rank {
+            Text("#\(rank)")
+                .font(.system(size: AppTheme.fsBadge, weight: .bold))
+                .foregroundStyle(.white)
+                .padding(.horizontal, 5)
+                .padding(.vertical, 2)
+                .background(Capsule().fill(Color.black.opacity(0.6)))
+                .padding(6)
+        }
+    }
+
+    @ViewBuilder
+    private var ratingBadge: some View {
+        if let rating = work.rating, rating > 0 {
+            Text(String(format: "%.1f", rating))
+                .font(.system(size: 10, weight: .bold))
+                .foregroundStyle(AppTheme.gold)
+                .padding(.horizontal, 5)
+                .padding(.vertical, 2)
+                .background(Capsule().fill(Color.black.opacity(0.62)))
+                .padding(6)
+                .accessibilityLabel("\(work.ratingSource) \(String(format: "%.1f", rating))")
+        }
+    }
+
+    @ViewBuilder
+    private var translatedBadge: some View {
+        if work.titleIsTranslated {
+            Text("译")
+                .font(.system(size: 9, weight: .bold))
+                .foregroundStyle(.white.opacity(0.92))
+                .padding(.horizontal, 4)
+                .padding(.vertical, 1)
+                .background(Capsule().fill(Color.black.opacity(0.55)))
+                .padding(6)
+        }
+    }
+
+    private var accessibilityText: String {
+        var parts = [work.title]
+        if let rating = work.rating, rating > 0 {
+            parts.append("\(work.ratingSource) \(String(format: "%.1f", rating))")
+        }
+        if !work.metaLine.isEmpty { parts.append(work.metaLine) }
+        return parts.joined(separator: "，")
     }
 }
 
@@ -220,7 +264,8 @@ struct CatalogRow: View {
                          trailing: "全部", action: onSeeAll)
                 .padding(.horizontal, 16)
             ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 10) {
+                // ★纵向 .top：卡片在屏幕外/不同标题行数时，海报顶边也必须严格齐平。
+                HStack(alignment: .top, spacing: 10) {
                     ForEach(works) { work in
                         CatalogPosterCard(work: work, width: 108) { onSelect(work) }
                     }

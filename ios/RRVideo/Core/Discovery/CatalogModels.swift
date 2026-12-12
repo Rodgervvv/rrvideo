@@ -129,6 +129,14 @@ struct CatalogPlaylist: Identifiable, Hashable, Codable, Sendable {
     /// 片单卡拼贴用的海报（≤4 张）；为空时用条目自带海报。
     var mosaic: [String] = []
 
+    /// 仅用于 UI 侧临时编排行（如「为你推荐」）：不参与取数，不需要真实查询。
+    static func makeCustom(id: String, title: String, subtitle: String,
+                           source: CatalogSource, items: Int?) -> CatalogPlaylist {
+        CatalogPlaylist(id: id, title: title, subtitle: subtitle, group: .theme,
+                        source: source, query: CatalogQuery(source: source),
+                        itemCount: items)
+    }
+
     init(id: String, title: String, subtitle: String, group: CatalogPlaylistGroup,
          source: CatalogSource, query: CatalogQuery, itemCount: Int? = nil,
          mosaic: [String] = []) {

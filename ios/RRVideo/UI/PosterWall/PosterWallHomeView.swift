@@ -84,12 +84,14 @@ struct PosterWallHomeView: View {
                 heroCard(hero)
             }
             if !store.settings.tasteProfile.isEmpty, let recommend = recommendWorks {
-                row(title: "为你推荐",
-                    subtitle: "按你的口味排序",
-                    works: recommend,
-                    onSeeAll: { router.push(.posterGrid(.recommend(kind: recommendKind,
-                                                                  genres: store.settings.tasteProfile.genres,
-                                                                  regions: store.settings.tasteProfile.regions))) })
+                CatalogRow(playlist: CatalogPlaylist.makeCustom(
+                    id: "taste.recommend", title: "为你推荐", subtitle: "按你的口味排序",
+                    source: .douban, items: recommend.count),
+                           works: recommend,
+                           onSeeAll: { router.push(.posterGrid(.recommend(kind: recommendKind,
+                                                                         genres: store.settings.tasteProfile.genres,
+                                                                         regions: store.settings.tasteProfile.regions))) },
+                           onSelect: { open($0) })
             }
             ForEach(model.featuredRows) { playlist in
                 let works = (model.rows[playlist.id] ?? []).filter { $0.id != model.heroWork?.id }
@@ -176,23 +178,6 @@ struct PosterWallHomeView: View {
         .accessibilityIdentifier("posterwall-hero")
     }
 
-    private func row(title: String, subtitle: String, works: [CatalogWork],
-                     onSeeAll: @escaping () -> Void) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            SectionTitle(title: title, subtitle: subtitle, trailing: "全部", action: onSeeAll)
-                .padding(.horizontal, 16)
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 10) {
-                    ForEach(works) { work in
-                        CatalogPosterCard(work: work, width: 108) { open(work) }
-                    }
-                }
-                .padding(.horizontal, 16)
-                .padding(.vertical, 2)
-            }
-            .scrollBounceBehavior(.basedOnSize)
-        }
-    }
 
     // MARK: - 类型
 
