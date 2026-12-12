@@ -30,9 +30,10 @@ enum HomeCatalog {
                       tag: "热门", kind: .movie, sort: "U"),
             doubanTag("douban.variety", title: "综艺推荐", subtitle: "豆瓣 · 综艺热播",
                       tag: "综艺", kind: .variety, sort: "U"),
-            // ★豆瓣把纪录片归在 `type=movie` 下：kind 标成 .movie 才能取到数据。
+            // ★豆瓣把纪录片归在 `type=movie` 下：provider 会把 `.documentary` 映射到 movie 入口，
+            //   但条目 kind 仍记作纪录片，方便「只看可播放」按正确类型打分。
             doubanTag("douban.documentary", title: "纪录片", subtitle: "豆瓣 · 高分纪录片",
-                      tag: "纪录片", kind: .movie),
+                      tag: "纪录片", kind: .documentary),
             // ③ 榜单 · 经典
             doubanCollection("douban.top250", title: "豆瓣 Top 250", subtitle: "高分电影 · 按名次",
                              collectionID: "movie_top250", count: 250),
