@@ -1,75 +1,305 @@
-# RR影视（原 TVBoxHarmony）· HarmonyOS + iOS 双平台
+# RR影视
 
-> **2026-11-02 改名**：应用显示名 `TV Box` → **RR影视**，`bundleName` → **`com.rodger.rrvideo`**，工程目录 `TVBoxHarmony` → **`RRVideo`**（中文目录名会被 hvigor 直接拒绝：00306003 Invalid project path）。
-> 改 `bundleName` 等于一个全新应用：原调试证书的 profile 绑的是旧 bundleName，**必须重新自动签名**（DevEco → File > Project Structure > Signing Configs → 勾选 Automatically generate signature → 登录华为账号 → Apply）。该签名已于 **2026-11-02 晚重新配置完成**：`build-profile.json5` 的 `signingConfigs` 启用，默认产出 `entry-default-signed.hap`（约 7.8MB）可直接装机；★该文件的本机签名配置改动**有意不入库**（含本机材料路径与 DevEco 加密口令），详见 `harmony/HANDOFF.md` §0.4 / §9。代码内部标识（`tvbox_prefs` / `TvBoxConfig` / Emby 设备 ID 兜底值）**有意保持不变**。
+一个 **iOS 17+ 的 TVBox 原生客户端**，用 SwiftUI 从零实现，不依赖任何 Android 代码。
+把一份 TVBox 订阅配置（CMS JSON/XML、type3 JS 源、Emby 媒体服务器）导入 App，
+就能浏览分类、全源搜索、聚合详情、起播、投屏。
 
-> ## 📖 先读 **[《交接总览》](HANDOFF-总览.md)** —— 一页纸看清全项目：这是什么 / 现在到哪一步 / 怎么跑起来 / 还剩什么。**不知道从哪开始就从这里开始。**
->
-> 之后按平台跳转，这两份是各自的唯一权威：
-> - 鸿蒙侧（ArkTS）→ **[`harmony/HANDOFF.md`](harmony/HANDOFF.md)**（约 730 行）
-> - iOS 侧（SwiftUI）→ **[`ios/HANDOFF.md`](ios/HANDOFF.md)**（约 1660 行）
->
-> 本文只作为入口页，**不再维护功能描述**（早期版本已多处滞后，例如 type3 JS 蜘蛛引擎、Emby 媒体服务器、导航改版、沉浸式首页等新能力）。
+> 当前版本 **2.0.0**。仓库**不内置任何片源** —— 导入你自己的订阅地址后才有内容，
+> 详见 [新手引导](#新手引导从零到能播) 与 [常见问题](#常见问题)。
 
-## 这是什么
+---
 
-**[scovis/TVBox](https://github.com/scovis/TVBox) 配置源仓库的两个平台原生客户端**，不依赖任何 Android 代码，
-从零实现 TVBox 核心协议：加载 TVBox 配置源 → 抓取影片数据 → 播放 / 投屏。
+## 目录
 
-| 平台 | 目录 | 技术栈 | 交接文档 |
-|---|---|---|---|
-| HarmonyOS | `entry/`（工程根） | ArkTS / ArkUI Stage，API 26 | [`harmony/HANDOFF.md`](harmony/HANDOFF.md) |
-| iOS | `ios/` | SwiftUI + UIKit，iOS 17+ | [`ios/HANDOFF.md`](ios/HANDOFF.md) |
+- [这个 App 能做什么](#这个-app-能做什么)
+- [新手引导：从零到能播](#新手引导从零到能播)
+- [界面与功能地图](#界面与功能地图)
+- [找片源：怎么拿到一份配置](#找片源怎么拿到一份配置)
+- [配置项说明](#配置项说明)
+- [从源码构建](#从源码构建)
+- [项目结构](#项目结构)
+- [常见问题](#常见问题)
+- [免责声明](#免责声明)
 
-两者是**独立工程**，互不影响。`bundleName` 都是 `com.rodger.rrvideo`，但是两个平台各自的独立应用。
+---
 
-**项目定位 = 技术资产 / 作品集母体，不作上架主体**（影视聚合形态与合规上架互斥，详见[HANDOFF §0.2](harmony/HANDOFF.md)）。
+## 这个 App 能做什么
 
-## 快速开始
+| 能力 | 说明 |
+| --- | --- |
+| **多源片源管理** | 一份配置里有多个采集站；可多仓合并、按网速与成功率自动排序、失效源自动降权 |
+| **新版首页（海报墙）** | 豆瓣 + TMDB 双主源的 20+ 个推荐栏目（口碑榜 / 题材 / 年代 / 地区 / 当季新番…），按口味排序 |
+| **经典首页** | 单源信息流 + 沉浸大图 Hero + 媒体类型入口，适合只想看一个源的时候 |
+| **全源搜索** | 一个关键词在不同源上聚合去重；结果边走边出 |
+| **详情与找片源** | 目录条目点开后会按可用源逐个搜索，够 2 个来源就停；半屏显示进度与候选 |
+| **播放** | 两套内核：系统 AVPlayer 与 VLC（MKV / 特殊编码用 VLC）；续播、连播、倍速 |
+| **投屏** | AirPlay 与 DLNA 双模式，手机可当遥控器 |
+| **内容增强** | 豆瓣 / IMDb / 烂番茄 / Trakt 多平台评分；广告过滤；封面升清；简介机翻 |
+| **数据管理** | 本地快照备份 / 导入、播放历史、收藏、想看清单 |
 
-**鸿蒙**（已定格，改前先读 `harmony/HANDOFF.md`）：
+**它不是什么**：不上架、不做账号体系、不含任何片源。播放的是你自己配置的第三方采集站，
+内容合规与可用性由你的配置决定。
 
-```bash
-export DEVECO_SDK_HOME="/Applications/DevEco-Studio.app/Contents/sdk"
-/Applications/DevEco-Studio.app/Contents/tools/node/bin/node \
-  "/Applications/DevEco-Studio.app/Contents/tools/hvigor/bin/hvigorw.js" \
-  --mode module -p product=default assembleHap
-# 产物：entry/build/default/outputs/default/entry-default-signed.hap
+---
+
+## 新手引导：从零到能播
+
+### 第 1 步：安装 App
+
+App 需要你自己编译安装（App Store 上没有）。见 [从源码构建](#从源码构建)。
+手表/模拟器都可以，真机需要 Apple ID 签名。
+
+### 第 2 步：准备一份片源配置
+
+TVBox 生态的配置是一个 URL，返回 JSON（或加密的 JSON）。**App 不内置任何片源**，
+你需要自己找一份订阅地址。参考 [找片源](#找片源怎么拿到一份配置)。
+
+### 第 3 步：导入配置
+
+打开 App → 底部「我的」→ **片源与配置** → 右上角 **+** → 选择方式：
+
+| 入口 | 什么时候用 |
+| --- | --- |
+| **添加配置源** | 粘贴订阅 URL（TVBox 配置地址） |
+| **扫码添加** | 配置以二维码形式提供时 |
+| **添加媒体服务器** | 自己的 Emby（地址 / 账号 / 密码） |
+| **从内置源选择** | 仅当安装包里带了内置清单时出现；公开构建**没有**这一项 |
+
+导入后 App 会拉取配置、枚举采集站、自动探测速度与可达性，排出默认源。
+
+### 第 4 步：确认能播
+
+1. 首页出现海报或片单 → 说明数据源工作正常；
+2. 点任意一张海报 → 会进入「找片源」半屏，逐个源搜索；
+3. 找到来源后点「播放」。第一次播放会请求画中画 / 本地网络权限，按需允许。
+
+如果首页空白：多半是**还没有可用的片源**，或者当前位置网络访问不到采集站。
+到「我的 → 片源与配置」里看每个源的健康状态（可用 / 较慢 / 疑似异常 / 已失效）。
+
+### 第 5 步（可选）：打开新版首页
+
+默认是经典首页（单源信息流）。到 **设置 → 内容与推荐 → 新版首页** 打开开关，
+就会切换到豆瓣 + TMDB 双主源的海报墙。
+
+TMDB 需要凭据（选填，不填也能用，只是少一个数据源）：
+**设置 → 内容与推荐 → 数据源与凭据 → TMDB**，填入 v3 API Key **或** v4 读访问令牌（二选一），
+点「验证」通过后保存即可。Trakt 的 Client ID 同理。
+
+---
+
+## 界面与功能地图
+
+底部三个 Tab：
+
+### 发现 / 首页
+
+两种形态，由「新版首页」开关决定：
+
+- **新版首页（海报墙）**：一条向下滚的长页。最上面是「编辑精选」与「为你推荐」，
+  然后是 20 个不同角度的栏目（一周口碑榜、豆瓣 Top 250、剧集 / 电影 / 综艺 / 纪录片、
+  喜剧 / 剧情 / 悬疑 / 科幻 / 动作、冷门佳片、治愈、九十年代、韩剧、国产剧、动画电影、
+  TMDB 高分、IMDb 榜单、当季新番）。右上角两个按钮：✨ 口味设置、🔍 搜索。
+- **经典首页**：当前片源的信息流 + 沉浸式大图推荐 + 媒体类型圆钮 + 海报网格。
+  左上角胶囊可以切换片源。
+
+### 搜索
+
+顶部「全源搜索」输关键词即可。结果按片名聚合去重，每个条目下面列出命中它的源。
+搜索过程中会边搜边显示。
+
+### 我的
+
+| 区块 | 作用 |
+| --- | --- |
+| 继续观看 / 历史 | 上次看到哪一集，点一下接着播 |
+| 想看 / 收藏片单 | 海报墙模式下才有：目录条目「收藏到想看」、片单收藏 |
+| 片源与配置 | 管理订阅、Emby、每个源的重命名 / 删除 / 恢复 |
+| **设置** | 播放偏好、内容与推荐、片源并发、数据管理、诊断、关于 |
+
+---
+
+## 找片源：怎么拿到一份配置
+
+App 本身不提供内容。你需要一份 **TVBox 配置地址**，常见来源：
+
+- 别人分享的订阅链接（GitHub 上的 TVBox 配置仓库、论坛帖子里常见）；
+- 自己搭的 CMS 采集站（`api.php/provide/vod/` 结尾的地址）；
+- 自己的 Emby 服务器。
+
+一份典型配置长这样：
+
+```json
+{
+  "sites": [
+    { "key": "example", "name": "示例源", "type": 1, "api": "https://example.com/api.php/provide/vod/", "searchable": 1 }
+  ]
+}
 ```
-★ 必须**非沙箱**运行；★ **不要加 `--no-daemon`**（增量 1.5~1.8s vs 32s+，见HANDOFF §1.6）。
 
-**iOS**（当前主力）：
+支持的源类型：
+
+| 类型 | 说明 | 支持情况 |
+| --- | --- | --- |
+| `type 0` / `type 1` | 苹果 CMS 的 XML / JSON 接口 | ✅ 完整支持 |
+| `type 3`（`api` 是 `.js`） | 需要 JS 蜘蛛引擎 | ✅ 内置 QuickJS 引擎 |
+| `type 3`（`api` 是 `csp_XXX`） | 需要 Java 类（JAR/dex） | ❌ iOS 无法运行，会标为不可用 |
+| Emby | 媒体服务器 | ✅ 单独入口添加 |
+
+> 导入时 App 会自动识别源类型、过滤掉跑不了的源，并给出原因。
+
+---
+
+## 配置项说明
+
+设置页（我的 → 设置）分几组，按需改：
+
+### 播放偏好（右上角播放器面板内也有同样的开关）
+
+| 项 | 默认 | 说明 |
+| --- | --- | --- |
+| 默认倍速 | 1.0 | 新开播放时的初始速度 |
+| 进入详情自动播放 | 关 | 详情页打开即起播 |
+| 自动连播 / 自动续播 | 开 | 下一集 / 上次进度 |
+| 跳过广告 | 开 | 基于规则的片头广告过滤 |
+| 保持常亮 | 开 | 播放时不息屏 |
+
+### 内容与推荐
+
+| 项 | 默认 | 说明 |
+| --- | --- | --- |
+| **新版首页** | 关 | 打开后使用豆瓣 + TMDB 海报墙；关闭则用经典首页 |
+| 口味设置 | 空 | 内容形态 / 题材 / 年代 / 地区 / 不想看；影响「为你推荐」排序 |
+| **数据源与凭据** | — | 集中管理 TMDB / Trakt 凭据、豆瓣 / IMDb / AniList 开关、翻译缓存 |
+
+### 片源
+
+| 项 | 默认 | 说明 |
+| --- | --- | --- |
+| 片源与配置 | — | 管理订阅与单个采集站 |
+| **并发检索数** | 8 | 每一轮同时搜多少个源（2–16）；一轮没找够会自动开下一轮 |
+
+### 数据与其它
+
+| 项 | 说明 |
+| --- | --- |
+| 数据管理 | 备份 / 导入快照、清理缓存与历史 |
+| 诊断 | 网络与源体检日志 |
+| 关于 | 版本号、开源许可 |
+
+---
+
+## 从源码构建
+
+### 环境
+
+- macOS + Xcode 15 或更高（部署目标 iOS 17.0）
+- [XcodeGen](https://github.com/yonaskolb/XcodeGen)：`brew install xcodegen`
+- Python 3（只有离线回归脚本用得到）
+
+### 步骤
 
 ```bash
-cd ios
-./scripts/fetch-vlckit.sh              # VLCKit 233MB → 解压 1GB（唯一不在库的大件）
-bash scripts/sync-builtin-sources.sh   # 从 ../entry/rawfile 合并私有内置源
-xcodegen generate
-xcodebuild -project RRVideo.xcodeproj -scheme RRVideo -configuration Debug \
-  -sdk iphoneos -destination 'generic/platform=iOS' \
+git clone <本仓库地址> && cd RRVideo/ios
+./scripts/fetch-vlckit.sh        # 下载 VLC 内核（约 233MB，解压后 ~1GB，不在仓库里）
+xcodegen generate                # 生成 RRVideo.xcodeproj（生成物，不要手改）
+```
+
+编译并安装到真机：
+
+```bash
+xcodebuild -project RRVideo.xcodeproj -scheme RRVideo \
+  -configuration Debug -sdk iphoneos -destination 'generic/platform=iOS' \
   -derivedDataPath ./build/dev -allowProvisioningUpdates build
 ```
-详见 [`ios/HANDOFF.md`](ios/HANDOFF.md) §1。
 
-## 目录速览
+> 首次需要在 Xcode 里打开工程 → Target `RRVideo` → Signing → 选你自己的 Team，
+> 或改 `project.yml` 里的 `DEVELOPMENT_TEAM`。仓库里的 Team ID 不是你的，签名会失败。
 
-| 位置 | 说明 |
-|---|---|
-| `HANDOFF-总览.md` | ★**先读这个**：一页纸看清全项目 |
-| `harmony/HANDOFF.md` | ★ 鸿蒙侧唯一权威文档 |
-| `harmony/docs/` `harmony/tools/` `harmony/scripts/` | 鸿蒙专属调研文档、离线测试台、构建脚本 |
-| `ios/HANDOFF.md` | ★ iOS 侧唯一权威文档 |
-| `entry/src/main/ets/` | 鸿蒙源码（`pages/` 页面、`api/` 各源协议、`spider/` QuickJS 蜘蛛、`cast/` DLNA 投屏） |
-| `entry/src/main/cpp/` | QuickJS 原生引擎 + napi 桥 |
-| `entry/src/main/resources/rawfile/` | 内置源配置（`config.json` / `merged.json` / `repo.json`）与 JS 蜘蛛运行时 |
-| `ios/RRVideo/` | iOS 源码（`App` / `Core` / `Playback` / `UI` / `Resources`） |
-| `ios/scripts/` | 7 个离线探针 + `rrmock` 本地假源 + VLCKit 下载脚本 |
-| `docs/screenshots/ios/` | 截图基线（8 张，假源拍摄，可公开） |
-| `docs/archive/` | 只读归档（历史规划文档与旧版交接文档，**不要再参考**） |
-| `docs/ios/` `docs/brand/` | iOS 专属文档（移植方案、搜索解析）、品牌标识探索 |
-| `scripts/clean.sh` | ★跨平台清理（`soft` / `deep`，鸿蒙与 iOS 的构建产物一起管） |
-| `.workbuddy/memory/` | Agent 侧长期记忆（人类请看 HANDOFF） |
+模拟器只需要把 `-sdk iphoneos` 换成 `iphonesimulator`。
 
-## 不要放进工程根目录的东西
+### 离线回归脚本
 
-`R18.json` / `yw_clean.json`（合规红线资产，已移出到工程外 `../TVBox_offline_assets/`）、构建产物与 IDE 缓存（见 `.gitignore`）。
+这些脚本直接在 macOS 上编译同一份源码跑断言，不需要模拟器或真机：
+
+```bash
+for p in adfilter jse jspider series classtree ratings playback-recovery homehero; do
+  bash scripts/$p-probe/run.sh || echo "FAILED: $p"
+done
+```
+
+改动广告规则、配置解析、JS 引擎、标题归一、分类树之后务必重跑。
+
+### 没有片源也想看看界面？
+
+`ios/scripts/rrmock/server.py` 是一个本地假 CMS 源（含假海报与假分片）：
+
+```bash
+python3 scripts/rrmock/server.py      # 监听 127.0.0.1:8799
+```
+
+然后在 App 里添加配置源 `http://127.0.0.1:8799/api.php/provide/vod/`。
+
+---
+
+## 项目结构
+
+```
+RRVideo/
+├── ios/                     iOS 工程（SwiftUI，主力）
+│   ├── project.yml          XcodeGen 工程定义
+│   ├── RRVideo/
+│   │   ├── App/             AppStore、路由、启动
+│   │   ├── Core/            配置解析、取数、健康体检、缓存、评分
+│   │   │   └── Discovery/  海报墙目录层（豆瓣 / TMDB / IMDb / AniList 合并）
+│   │   ├── Playback/        AVPlayer / VLC 双内核、投屏、广告代理
+│   │   ├── UI/              各页面（含 PosterWall/ 新版首页）
+│   │   └── Resources/       Info.plist、JS 运行时、图标
+│   ├── scripts/             离线探针 + 本地假源 + VLCKit 下载脚本
+│   └── HANDOFF.md           ★ iOS 侧完整交接文档（想看设计取舍就看它）
+├── entry/                   鸿蒙 ArkTS 版（历史平台，已定格）
+├── harmony/                 鸿蒙文档
+└── docs/                    设计稿、截图、归档
+```
+
+**接手/深入之前先读 [`ios/HANDOFF.md`](ios/HANDOFF.md)**，
+那里记录了每条不变量背后的踩坑过程（为什么这样写、改哪里会连环炸）。
+
+---
+
+## 常见问题
+
+**首页是空的，或者所有海报都是灰的？**
+没有可用片源。到「我的 → 片源与配置」检查每个源的状态；如果全显示「已失效」，
+换一个订阅地址或者到「诊断」里看网络。
+
+**播放报「内核不可用」？**
+VLC 内核没装进包。确认 `./scripts/fetch-vlckit.sh` 跑过且 `ios/Vendor/` 存在，
+必要时重新 `xcodegen generate` 后编译。
+
+**点了海报一直转圈 / 提示没有来源？**
+「找片源」会按源质量逐个搜索，源少或都不可达时会搜完才告诉你。
+可以到设置里把「并发检索数」调高，或者补充更多片源。
+
+**新版首页里的 TMDB 栏目一直不出现？**
+TMDB 凭据没配或网络访问不到 `api.themoviedb.org`。
+「数据源与凭据」页会显示「已验证 / 无效 / 未验证（网络不可达）」。
+
+**能不能不配置直接看？**
+不能。这个仓库不附带任何片源或内含内容。
+
+---
+
+## 免责声明
+
+- 本项目是个人学习与自用的 TVBox 客户端实现，**不提供任何影视内容**。
+- 所有内容均来自用户自行配置的第三方采集站 / 媒体服务器，与其无任何关联。
+- `type 3` JS 蜘蛛引擎与广告过滤仅用于解析用户自有配置，不针对任何特定网站。
+- 请遵守你所在地区法律法规与内容来源站点的使用条款；由使用产生的责任由使用者自负。
+
+---
+
+## 许可证
+
+第三方组件许可见 [`ios/RRVideo/Resources/VLCKit-COPYING.txt`](ios/RRVideo/Resources/VLCKit-COPYING.txt)
+（VLCKit / VideoLAN，LGPL）与 `ios/ThirdParty/quickjs`（MIT）。
+本项目自身代码未声明开源许可证。

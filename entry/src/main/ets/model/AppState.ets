@@ -30,7 +30,9 @@ const KEY_EXIT_LOG: string = 'exit_log_v1';
 /** 未捕获 JS 异常/未处理 Promise 的环形缓冲（最多 20 条） */
 const KEY_ERR_LOG: string = 'err_log_v1';
 
-export const DEFAULT_CONFIG: string = 'builtin://config.json';
+// ★公开仓库不携带任何内置片源：默认配置留空，由用户自行添加订阅地址。
+//   本地若放回 rawfile/config.json，仍可用 'builtin://config.json' 指向它（见 loadConfig）。
+export const DEFAULT_CONFIG: string = '';
 
 export class ConfigEntry {
   id: string = '';
@@ -199,14 +201,22 @@ export class AppState {
     AppState.pendingRepoList = [];
   }
 
-  // 内置多仓（scovis/TVBox 收录的全部源）
+  // 内置多仓清单（本地可选的 rawfile/repo.json）
+  //
+  // ★公开仓库不携带任何片源：repo.json 缺席是**正常状态**，这里返回空列表即可，
+  //   设置页据此隐藏「从内置源选择」入口（不要抛错、不要弹提示）。
   static async getBuiltinRepo(): Promise<RepoEntry[]> {
     if (AppState.ctx === null) {
       return [];
     }
-    const data = await AppState.ctx.resourceManager.getRawFileContent('repo.json');
-    const text = util.TextDecoder.create('utf-8').decodeToString(data);
-    return MultiRepoParser.parse(text);
+    try {
+      const data = await AppState.ctx.resourceManager.getRawFileContent('repo.json');
+      const text = util.TextDecoder.create('utf-8').decodeToString(data);
+      return MultiRepoParser.parse(text);
+    } catch (err) {
+      Logger.info(TAG, 'builtin repo absent (public build)');
+      return [];
+    }
   }
 
   // 外观：system / light / dark
@@ -482,8 +492,14 @@ export class AppState {
       if (AppState.ctx === null) {
         throw new Error('App not initialized');
       }
-      const data = await AppState.ctx.resourceManager.getRawFileContent(
-        entry.url.substring('builtin://'.length));
+      const name = entry.url.substring('builtin://'.length);
+      let data: Uint8Array;
+      try {
+        data = await AppState.ctx.resourceManager.getRawFileContent(name);
+      } catch (err) {
+        // 公开仓没有内置清单：给出可操作的提示，而不是让调用方看到一串文件异常。
+        throw new Error(`安装包里没有内置源「${name}」，请改用订阅地址添加`);
+      }
       text = util.TextDecoder.create('utf-8').decodeToString(data);
     } else {
       text = await Http.getText(entry.url);

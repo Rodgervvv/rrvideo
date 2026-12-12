@@ -47,3 +47,7 @@
 # ---- 本地假源产物（海报/分片可再生，别入库）----
 /ios/scripts/rrmock/posters/
 /ios/scripts/rrmock/media/
+
+# ---- 内置源清单（公开仓不携带；本地自用产物也不入库）----
+/entry/src/main/resources/rawfile/*.json
+/harmony/tools/out/

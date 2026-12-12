@@ -10,7 +10,12 @@
    （驱动脚本可共用，规则文件才标识站点）；
 5. 并发实测：type0/1 请求 api+ac=list 校验返回为影视数据；type3 测规则/驱动脚本可达；
    3 次重试（429/超时/瞬时错误）；
-6. 产物 rawfile/merged.json（仅保留可用源）+ repo.json 重写为两类（合并源 + R18 原样）。
+6. 产物写到 harmony/tools/out/（merged.json + repo.json），**不再写进 entry rawfile**。
+
+★2026-12-12 结项：公开仓库已剔除全部内置片源（entry/src/main/resources/rawfile/ 下的
+  config.json / merged.json / repo.json 都已删除）。这个脚本保留下来作为「本机自用清单」的
+  生成工具：跑完后把 out/ 里的两个文件手工拷进 rawfile/ 才会被 App 读到（它们已被 .gitignore 外的
+  目录规则排除，不要把结果提交进仓库）。
 
 用法: python harmony/tools/test_and_merge_sources.py
 """
@@ -25,8 +30,9 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent.parent  # ★仓库根（脚本在 harmony/tools/）
-OUT_MERGED = ROOT / "entry/src/main/resources/rawfile/merged.json"
-OUT_REPO = ROOT / "entry/src/main/resources/rawfile/repo.json"
+# ★不再写进 entry rawfile：公开仓不携带片源。产物落在工具目录下，按需手工拷进 rawfile。
+OUT_MERGED = ROOT / "harmony/tools/out/merged.json"
+OUT_REPO = ROOT / "harmony/tools/out/repo.json"
 TMP = ROOT.parent / ".zcode_tmp/repos"
 
 UA = {"User-Agent": "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36"}
@@ -163,11 +169,12 @@ def main() -> None:
         seen_k.add(k)
         final.append(s)
 
+    OUT_MERGED.parent.mkdir(parents=True, exist_ok=True)
     json.dump({"sites": final}, io.open(OUT_MERGED, "w", encoding="utf-8"),
               ensure_ascii=False, indent=1)
+    # 只有 merged.json 一类（R18 原样清单已从仓库移除，不再生成）
     repo = {"storeHouse": [
-        {"sourceName": "精选源(多仓合并·本机实测可用)", "sourceUrl": "builtin://merged.json"},
-        {"sourceName": "R18内置源", "sourceUrl": "builtin://config.json"},
+        {"sourceName": "本机合并源", "sourceUrl": "builtin://merged.json"},
     ]}
     io.open(OUT_REPO, "w", encoding="utf-8", newline="\n").write(
         json.dumps(repo, ensure_ascii=False, indent=1) + "\n")

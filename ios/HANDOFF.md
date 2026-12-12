@@ -155,9 +155,13 @@
 ```bash
 git clone <repo> && cd RRVideo/ios
 ./scripts/fetch-vlckit.sh       # VLCKit 二进制 233MB → 解压 1GB（唯一不在库的大件）
-bash scripts/sync-builtin-sources.sh   # 从 ../entry/rawfile 合并私有内置源
 xcodegen generate               # 生成 .xcodeproj（是生成物，不要手改）
 ```
+
+★**仓库不携带任何片源**（2026-12-12 结项时剔除）：`BuiltinSources.json` 缺席是正常状态，
+`bootstrapIfNeeded()` 找不到文件就静默跳过，App 启动后需要你自己添加订阅地址。
+想在本机放一份私有清单：`bash scripts/sync-builtin-sources.sh` 会从 `../entry/rawfile` 合并生成
+`RRVideo/Resources/BuiltinSources.json`（该文件已被 `.gitignore` 排除，**不要在仓库里保留**）。
 
 `.gitignore` 已排除：`ios/build/`、`ios/Vendor/`（VLCKit 二进制 1GB）、`xcuserdata`、`*.ipa`、
 `RRVideo/Resources/BuiltinSources.json`（含源地址，**绝不能公开**）。
@@ -183,7 +187,6 @@ cd ios
 
 ```bash
 cd ios
-bash scripts/sync-builtin-sources.sh   # 从 ../entry/rawfile 合并私有内置源
 xcodegen generate
 xcodebuild -project RRVideo.xcodeproj -scheme RRVideo \
   -configuration Debug -sdk iphoneos -destination 'generic/platform=iOS' \
@@ -192,7 +195,7 @@ xcodebuild -project RRVideo.xcodeproj -scheme RRVideo \
 
 `xcodegen` 未安装：`brew install xcodegen`。首次编译约 3–5 分钟（QuickJS + VLCKit 链接）。
 `project.yml` 已保存个人 Team、iPhone-only 与 Mac 端证书配置，重新生成工程不会丢签名。
-`BuiltinSources.json` 是本地私有文件，已被 gitignore；不要把它或其中的源地址公开。
+`BuiltinSources.json` 是**可选**的本地私有文件（已被 gitignore）：没有它 App 就是空壳，导入订阅地址后才会有内容。
 
 ### 1.4 跑回归脚本（不需要模拟器、不需要真机）
 
@@ -230,7 +233,7 @@ bash scripts/homehero-probe/run.sh      # 首页横幅：系列去重 / 打分 /
 
 ### 2.2 三条红线（对外展示时尤其注意）
 
-1. **不带内置源**：`BuiltinSources.json` 不入库。需要开箱即用就把私有文件放进 App 资源，首次启动自动导入（`AppStore.bootstrapIfNeeded()`）。
+1. **不带内置源**：`BuiltinSources.json` 不入库（2026-12-12 起连本机生成的也不再随仓库分发）。需要开箱即用就把私有文件放进 App 资源，首次启动自动导入（`AppStore.bootstrapIfNeeded()`）；没有这个文件时 App 是空壳，由用户自己添加订阅地址。
 2. **不公开去广告实现细节**，不公开源域名/接口清单。
 3. **不作公开分发**：ATS 全放开 + 私有源解析，不具备上架条件，也不该上架。
 

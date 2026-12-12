@@ -45,7 +45,7 @@ struct RepoDialog {
         .fontWeight(FontWeight.Bold)
         .fontColor($r('app.color.tv_text'))
         .width('100%')
-      Text('内置精选源（合并源 / R18），一键添加后自动启用')
+      Text('本机内置的片源清单，选中后会添加并自动启用')
         .fontSize(10)
         .fontColor($r('app.color.tv_text_faint'))
         .width('100%')
@@ -136,7 +136,7 @@ struct ConfigDialog {
           this.entryUrl = v;
         })
 
-      Text('支持 TVBox 标准 JSON 配置地址；内置源请通过「从内置源添加」选择')
+      Text('支持 TVBox 标准 JSON 配置地址；地址由你自己提供，App 不携带任何片源')
         .fontSize(10)
         .fontColor($r('app.color.tv_text_faint'))
         .width('100%')
@@ -470,6 +470,8 @@ struct AddSourceDialog {
   controller?: CustomDialogController;
   /** 'custom' | 'builtin' | 'scan' | 'emby' */
   onPick: (kind: string) => void = () => {};
+  /** 是否提供「从内置源选择」入口（取决于本机 rawfile 里有没有内置清单）。 */
+  builtinAvailable: boolean = false;
 
   @Builder
   GroupTitle(t: string) {
@@ -529,7 +531,10 @@ struct AddSourceDialog {
 
       this.GroupTitle('网络配置源')
       this.Item($r('app.media.ic_edit'), '自定义添加', '填入 TVBox 标准 JSON 配置地址', 'custom')
-      this.Item($r('app.media.ic_movie'), '从内置源选择', '精选源开箱即用，可多仓切换', 'builtin')
+      // 内置源清单不在仓库里（公开仓不携带任何片源）；只有本地放了 rawfile 清单才会出现这一项。
+      if (builtinAvailable) {
+        this.Item($r('app.media.ic_movie'), '从内置源选择', '使用本机内置的片源清单', 'builtin')
+      }
       this.Item($r('app.media.ic_scan'), '扫码添加', '扫描二维码导入配置', 'scan')
 
       this.GroupTitle('媒体服务器')
@@ -628,6 +633,7 @@ export struct Settings {
   });
   addSourceDialogController: CustomDialogController = new CustomDialogController({
     builder: AddSourceDialog({
+      builtinAvailable: this.builtinRepo.length > 0,
       onPick: (kind: string) => {
         this.onAddPicked(kind);
       }
@@ -965,7 +971,7 @@ export struct Settings {
           Text('还没有配置源')
             .fontSize(13)
             .fontColor($r('app.color.tv_text_sub'))
-          Text('点击右上角「添加」，从内置源选择或填入配置地址')
+          Text('点击右上角「添加」，填入你自己的 TVBox 配置地址')
             .fontSize(11)
             .fontColor($r('app.color.tv_text_faint'))
             .textAlign(TextAlign.Center)

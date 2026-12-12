@@ -30,8 +30,9 @@
 
 ### 公开物红线（★对外展示/开源前必读）
 
-绝不可携带：`R18.json`、`yw_clean.json`、内置源配置（`config.json` / `merged.json` / `repo.json` / `js/`）、
-任何站点适配代码、去广告逻辑、域名清单。
+绝不可携带：`R18.json`、`yw_clean.json`、任何内置源清单（`config.json` / `merged.json` / `repo.json`
+已于 2026-12-12 从仓库删除）、任何站点适配代码、去广告逻辑、域名清单。
+`rawfile/js/` 是 JS 蜘蛛运行时（工具库，不是片源），保留。
 对外命名禁用：**TVBox、聚合、爬虫、解析、去广告**。
 截图基线只用 `ios/scripts/rrmock`（本地假源）拍，不用真实源。
 
@@ -91,8 +92,8 @@ XBPQ（`csp_*` Java 源）、DLNA（改 AirPlay）、搜索历史、投屏电视
 ```bash
 cd ios
 ./scripts/fetch-vlckit.sh              # VLCKit 233MB → 解压 1GB（唯一不在库的大件）
-bash scripts/sync-builtin-sources.sh   # 从 ../entry/rawfile 合并私有内置源
 xcodegen generate                      # .xcodeproj 是生成物，不要手改
+# ★仓库不带片源：启动后到「我的 → 片源与配置」添加你自己的订阅地址
 
 # 真机构建 + 装机
 xcodebuild -project RRVideo.xcodeproj -scheme RRVideo -configuration Debug \
@@ -145,7 +146,7 @@ xcrun xcresulttool export attachments --path /tmp/rr.xcresult --output-path /tmp
 RRVideo/
 ├── HANDOFF-总览.md          ★本文（一页纸入口，先读这个）
 ├── README.md               仓库入口页
-├── entry/                  鸿蒙工程：ets 源码 / cpp(QuickJS) / rawfile 内置源
+├── entry/                  鸿蒙工程：ets 源码 / cpp(QuickJS) / rawfile JS 运行时（不含片源清单）
 ├── harmony/                鸿蒙侧的文档与开发工具（不参与构建）
 │   ├── HANDOFF.md          ★鸿蒙侧权威交接文档（约 730 行）
 │   ├── docs/               鸿蒙专属调研：影视仓逆向移植规划 / AbilityKit 评估 / 附录(DoH·审计·核对)

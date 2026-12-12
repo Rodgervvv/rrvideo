@@ -49,7 +49,7 @@ scovis/TVBox 配置源仓库的 **HarmonyOS 原生客户端**（ArkTS / ArkUI St
 
 ### 0.3 公开物红线（若开源或对外展示）
 
-绝不可携带：`R18.json`、`yw_clean.json`、`resources/rawfile/` 下的内置源配置（`config.json` / `merged.json` / `repo.json` / `js/`）、任何站点适配代码、去广告逻辑、域名清单。
+绝不可携带：`R18.json`、`yw_clean.json`、任何内置源清单（`config.json` / `merged.json` / `repo.json` 已于 2026-12-12 从仓库删除）、任何站点适配代码、去广告逻辑、域名清单。`rawfile/js/` 是 JS 蜘蛛**运行时**（工具库，非片源清单），保留入库。
 对外命名禁用：TVBox、聚合、爬虫、解析、去广告。
 
 ### 0.4 交接包与 git 状态
@@ -208,7 +208,7 @@ entry/src/main/ets/
                            SettingRows / DialogHost / MiniPlayer / Skeleton / StatusView
 entry/src/main/cpp/         QuickJS 原生引擎 + napi 桥（napi/js_engine.{h,cpp} / napi/napi_init.cpp / napi/js_util.h）+ types/libjspider/index.d.ts（ArkTS 侧类型声明）+ thirdparty/quickjs
 entry/src/main/resources/
-├── rawfile/                config.json(R18内置11源) / merged.json(多仓合并18源) / repo.json(内置仓清单) / js/(JS蜘蛛运行时)
+├── rawfile/                js/(JS蜘蛛运行时)。★内置源清单（config/merged/repo.json）已于 2026-12-12 剔除，公开仓不携带片源
 ├── base/element/color.json + dark/element/color.json   （日/夜双份颜色资源）
 tools/                      jshost_test.cpp(★离线测试台) / build_jshost_test.sh / jshost_cases/(6 个用例) / mock_dmr.py / ad_filter_check.py / test_and_merge_sources.py / airplay_probe.py(AirPlay 探测，待用户自跑) / make_starticon.py
 scripts/                    build.sh(一键构建) / clean.sh(soft|deep 清理) / genicon.py(APP 图标)
@@ -697,9 +697,15 @@ grep -n "EXT-X-DISCONTINUITY" ep.m3u8
 
 ## 8. 内置仓 / 源维护 / 接口管线
 
-### 8.1 内置仓与源维护（`rawfile/repo.json` / `merged.json`）
+### 8.1 内置仓与源维护（**2026-12-12 已从仓库移除**）
 
-- 设置页「内置仓源」数据 `rawfile/repo.json` 是一份 storeHouse 清单，指向两个内置配置：**`merged.json`**（多仓合并·本机实测可用，**当前 18 源**）+ **`config.json`**（R18 内置源原样保留，11 源）。
+- **结项时删除了** `rawfile/config.json`（R18 内置 11 源）、`rawfile/merged.json`（多仓合并 18 源）、
+  `rawfile/repo.json`（storeHouse 清单）。仓库定位改为「不带内容的客户端」，片源由用户自备。
+- `AppState.DEFAULT_CONFIG` 已改为空串；`getBuiltinRepo()` 读不到 `repo.json` 时**返回空列表**
+  （设置页据此隐藏「从内置源选择」入口，不弹错）；`loadConfig` 遇到 `builtin://` 文件缺失时
+  给出「安装包里没有内置源，请改用订阅地址」的可读错误。
+- 想在本机恢复内置清单：跑 `harmony/tools/test_and_merge_sources.py`（产物写到 `harmony/tools/out/`），
+  再把 `merged.json` / `repo.json` 手工拷进 `rawfile/`。**不要提交进仓库。**
 - **复跑脚本**：`harmony/tools/test_and_merge_sources.py`（python3 标准库）。流程：抓 3 个上游仓（心魔在线/小马线路/Ray）→ 剔除 `csp_*` → type3 相对路径绝对化 → 去重 → 并发实测（3 次重试）→ 重写 `merged.json` + `repo.json`。临时目录 `仓库根/.zcode_tmp/repos`。
 - **取舍原则（用户定稿）**：内置源必须是**手机网络实测存活**的，宁可少不要死源。
 - ⚠️ `R18.json:67` 的 `sdszyapi.com`（色屌丝）不是闪电的 `sdzyapi.com`，清理时勿误伤。
