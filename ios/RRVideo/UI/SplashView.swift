@@ -18,7 +18,7 @@ struct SplashView: View {
                     .resizable()
                     .scaledToFill()
                     .frame(width: 84, height: 84)
-                    .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+                    .clipShape(RoundedRectangle(cornerRadius: AppTheme.radiusPanel + 6, style: .continuous))
                     .shadow(color: AppTheme.accent.opacity(0.45), radius: 24, y: 8)
                 Text("RR影视")
                     .font(.system(size: 25, weight: .bold))

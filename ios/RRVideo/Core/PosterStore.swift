@@ -53,7 +53,17 @@ final class PosterStore: @unchecked Sendable {
         return memory.object(forKey: cacheKey(urlString, hd: hd) as NSString)
     }
 
+    /// 目录条目海报：媒体站图床需要显式 Referer（豆瓣无 Referer 会 418）。
+    /// 复用同一个内存/磁盘池；referer 不同不改变缓存键（同一 URL 的图内容一样）。
+    func image(urlString: String, hd: Bool = false, referer: String) async -> UIImage? {
+        await image(urlString: urlString, hd: hd, explicitReferer: referer)
+    }
+
     func image(urlString: String, hd: Bool = false) async -> UIImage? {
+        await image(urlString: urlString, hd: hd, explicitReferer: nil)
+    }
+
+    func image(urlString: String, hd: Bool, explicitReferer: String?) async -> UIImage? {
         let raw = urlString.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !raw.isEmpty else { return nil }
         let key = cacheKey(raw, hd: hd)
@@ -87,7 +97,10 @@ final class PosterStore: @unchecked Sendable {
         guard let url = normalizedURL(raw) else { return nil }
         var request = URLRequest(url: url)
         request.setValue(NetworkClient.defaultUA, forHTTPHeaderField: "User-Agent")
-        request.setValue(referer(for: url), forHTTPHeaderField: "Referer")
+        let refererValue = explicitReferer.flatMap { $0.isEmpty ? nil : $0 } ?? referer(for: url)
+        if !refererValue.isEmpty {
+            request.setValue(refererValue, forHTTPHeaderField: "Referer")
+        }
         request.setValue("image/avif,image/webp,image/apng,image/*,*/*;q=0.8", forHTTPHeaderField: "Accept")
 
         do {

@@ -207,19 +207,20 @@ final class HomeFlowUITests: XCTestCase {
         if app.buttons["filter-menu-t"].waitForExistence(timeout: 3) {
             goBack()
         }
-        // Tab 放最后：搜索页会自动聚焦输入框弹出键盘，把 Tab 栏挡住
+        // Tab 放最后：各 Tab 的一级页才显示 Tab 栏
         tapTab("我的", shot: "07-mine")
-        tapTab("搜索", shot: "08-search")
+        openSearch(shot: "08-search")
     }
 
     // MARK: - 设置 / 片源列表（2026-11-26 批次）
 
-    /// 播放设置里的「默认倍速」必须是菜单选择器；「片源与配置」必须能进到单个片源清单。
+    /// 播放偏好里的「默认倍速」必须是菜单选择器；「片源与配置」必须能进到单个片源清单。
     func testSettingsAndSources() throws {
         wait(4)
-        tapTab("我的", shot: "10-mine")
+        // ★2026-11-29 三十八改：设置已独立为「设置」Tab（不再在「我的」里）。
+        tapTab("设置", shot: "10-mine")
 
-        let playback = app.buttons.matching(NSPredicate(format: "label CONTAINS '播放设置'")).firstMatch
+        let playback = app.buttons.matching(NSPredicate(format: "label CONTAINS '播放偏好'")).firstMatch
         if playback.waitForExistence(timeout: 6) {
             playback.tap()
             wait(2)
@@ -258,7 +259,7 @@ final class HomeFlowUITests: XCTestCase {
     /// 搜索必须边搜边显示：同一关键词连拍四帧，第 2 帧就应该有结果（不等全部源返回）。
     func testSearchStreaming() throws {
         wait(4)
-        tapTab("搜索", shot: "20-search-landing")
+        openSearch(shot: "20-search-landing")
         let field = searchInput()
         guard field.waitForExistence(timeout: 8) else {
             print("[ui] 搜索输入框没出现")
@@ -288,7 +289,7 @@ final class HomeFlowUITests: XCTestCase {
     /// 模拟器如果开着硬件键盘就不会有软键盘元素，这时只截图不断言，避免环境差异导致假失败。
     func testSearchKeyboardFollowsFocus() throws {
         wait(4)
-        tapTab("搜索", shot: nil)
+        openSearch(shot: nil)
         let field = searchInput()
         guard field.waitForExistence(timeout: 8) else {
             print("[ui] 搜索输入框没出现")
@@ -345,13 +346,22 @@ final class HomeFlowUITests: XCTestCase {
             XCTAssertEqual(app.keyboards.count, 0, "提交搜索后键盘应收回")
         }
 
-        // 切走 Tab：键盘必须收。注意首页那个 Tab 的标题是「影视」，不是「首页」。
-        tapTab("影视", shot: nil)
-        wait(1)
-        print("[ui] 切走后键盘 count=\(app.keyboards.count)")
+        // 关闭搜索页（sheet）：键盘必须收。
+        // ★2026-11-29 二改：搜索行右侧常驻「取消」钮 = 关掉整个搜索弹窗；
+        //   下滑手势同样可关。键盘弹着时它若被系统让位，就下拉关。
+        let close = app.buttons["取消"]
+        if close.waitForExistence(timeout: 3), close.isHittable {
+            close.tap()
+        } else {
+            app.swipeDown(velocity: .fast)
+        }
+        wait(2)
+        print("[ui] 关闭搜索页后键盘 count=\(app.keyboards.count)")
         if hasSoftwareKeyboard {
             XCTAssertEqual(app.keyboards.count, 0, "离开搜索页后键盘应收回")
         }
+        XCTAssertTrue(app.buttons["home-search"].waitForExistence(timeout: 4),
+                      "关闭搜索页后应回到首页")
     }
 
     // MARK: - Hero 横滑（2026-11-26 批次）
@@ -490,6 +500,7 @@ final class HomeFlowUITests: XCTestCase {
         sourceChip.tap()
         wait(2)
         shoot("50-source-sheet-medium")
+        XCTAssertTrue(app.navigationBars["切换片源"].exists, "首页片源面板标题应为「切换片源」")
         XCTAssertFalse(app.buttons["关闭"].exists, "可拖拽关闭的 sheet 不应再有关闭按钮")
 
         // 从 sheet 顶部（导航栏/抓手附近）往上拖，切到 large detent。
@@ -559,12 +570,44 @@ final class HomeFlowUITests: XCTestCase {
         }
     }
 
+    /// ★AirPlay 按钮必须**常驻**右上角：不管内核是 AV 还是 VLC 都要出现。
+    /// 旧行为 `engineKind == .av` 才渲染，VLC 源（MKV 等）整颗按钮消失，
+    /// 用户找不到投屏入口（2026-11-29 播放层系统兼容改造）。
+    func testPlayerAirPlayButtonAlwaysVisible() throws {
+        wait(6)
+        let kind = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'kind-'")).firstMatch
+        guard kind.waitForExistence(timeout: 12) else { XCTFail("首页没有媒体类型入口"); return }
+        kind.tap()
+        wait(3)
+        let poster = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'poster-'")).firstMatch
+        guard poster.waitForExistence(timeout: 8) else { XCTFail("分类页没有海报"); return }
+        poster.tap()
+        wait(3)
+        let play = app.buttons.matching(NSPredicate(format: "label BEGINSWITH '播放' OR label BEGINSWITH '继续播放' OR label CONTAINS '上次看到'")).firstMatch
+        guard play.waitForExistence(timeout: 5) else { XCTFail("详情页没有播放按钮"); return }
+        play.tap()
+        wait(8)
+        ensurePlayerControls()
+
+        // AVRoutePickerView 的标识直接设在 UIView 上，AX 类型可能是 button/other/any 任意一种。
+        let airplay = app.descendants(matching: .any)["player-airplay"]
+        XCTAssertTrue(airplay.waitForExistence(timeout: 5),
+                      "AirPlay 按钮必须常驻右上角，VLC 内核时也应置灰出现而不是消失")
+        shoot("07-airplay-button")
+
+        ensurePlayerControls()
+        if app.buttons["player-back"].exists {
+            app.buttons["player-back"].tap()
+        }
+    }
+
     /// 添加片源失败时，错误必须**在弹层内**可见（以前 alert 被 sheet 挡住，要取消才看到）。
     func testAddSourceErrorVisibleInSheet() throws {
         wait(5)
-        tapTab("我的", shot: nil)
+        // ★2026-11-29：片源与配置已从「我的」搬到「设置」Tab。
+        tapTab("设置", shot: nil)
         let configs = app.buttons.matching(NSPredicate(format: "label CONTAINS '片源与配置'")).firstMatch
-        guard configs.waitForExistence(timeout: 6) else { XCTFail("我的页没有片源与配置"); return }
+        guard configs.waitForExistence(timeout: 6) else { XCTFail("设置页没有片源与配置"); return }
         configs.tap()
         wait(2)
 
@@ -603,10 +646,14 @@ final class HomeFlowUITests: XCTestCase {
 
     /// 搜索页已改用系统 `.searchable`：输入框在无障碍树里是 searchField，
     /// 旧版本/异常情况下退回 textField，避免测试因元素类型变化假失败。
+    /// 搜索框：2026-11-29 起用原生 `UISearchBar`（UIKit 包了一层），
+    /// 所以在无障碍树里是标准的 searchField。
     private func searchInput() -> XCUIElement {
-        let native = app.searchFields.firstMatch
-        if native.waitForExistence(timeout: 8) { return native }
-        return app.textFields.firstMatch
+        // ★2026-11-29 三改：搜索行是手搭的 SwiftUI TextField（原生组件），AX 类型是
+        // textField；旧的 `.searchable` 时代才是 searchField。先查 textField 再兜底。
+        let tf = app.textFields.firstMatch
+        if tf.waitForExistence(timeout: 3) { return tf }
+        return app.searchFields.firstMatch
     }
 
     private func goBack() {
@@ -682,6 +729,34 @@ final class HomeFlowUITests: XCTestCase {
         for t in app.staticTexts.allElementsBoundByIndex.prefix(12) {
             print("[ui]   txt id=\(t.identifier) label=\(t.label)")
         }
+    }
+
+    /// 打开搜索页：原「搜索」Tab 已撤掉（2026-11-29 定稿），改为首页右上角按钮弹出。
+    private func openSearch(shot: String?) {
+        // ★搜索按钮只在首页（「影视」Tab）的一级页出现（2026-11-29 定稿）。
+        //   所以先切回「影视」Tab，再退回一级页，否则在别的 Tab / 二级页上永远找不到。
+        let homeTab = app.tabBars.buttons["影视"]
+        if homeTab.exists, !homeTab.isSelected {
+            homeTab.tap()
+            wait(1)
+        }
+        while !app.tabBars.firstMatch.exists && app.navigationBars.buttons["BackButton"].exists {
+            goBack()
+            wait(1)
+        }
+        let button = app.buttons["home-search"]
+        if button.waitForExistence(timeout: 6) {
+            button.tap()
+        } else {
+            let fallback = app.buttons.matching(NSPredicate(format: "label == '搜索'")).firstMatch
+            guard fallback.exists else {
+                XCTFail("首页没有搜索入口")
+                return
+            }
+            fallback.tap()
+        }
+        wait(2)
+        if let shot { shoot(shot) }
     }
 
     /// `shot` 传 nil 表示这一跳不需要留档。

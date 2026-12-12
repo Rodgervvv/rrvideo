@@ -17,9 +17,19 @@ enum AppTheme {
     }
 
     // 背景 / 表面
-    static let background = hex(0x000000)
-    static let surface = hex(0x1A1A22)
-    static let surfaceRaised = hex(0x24242E)
+    // iOS 原生分组底色（UIKit 系统色，App 强制 dark 自动取深色值）：
+    //   groupedBackground = tableView 背景（纯黑），groupedCard = cell 卡片（深灰）
+    //   raised = 控件/胶囊底，比卡片亮一档（tertiarySystemGroupedBackground）
+    static let background = Color(uiColor: .systemGroupedBackground)
+    static let surface = Color(uiColor: .secondarySystemGroupedBackground)
+    static let surfaceGrouped = surface
+    static let surfaceRaised = Color(uiColor: .tertiarySystemGroupedBackground)
+    static let groupedBackground = background
+    static let groupedCard = surface
+    /// 深色模式下系统 fill 与 grouped 底色极接近，控件底统一用 grouped 阶梯，
+    /// 避免「卡片的 groupedCard / 控件的 systemFill」亮度几乎无差却分了两套。
+    static let controlBackground = surfaceRaised
+    static let raisedBackground = surfaceRaised
 
     // 文字
     static let text = hex(0xEDEDF2)
@@ -35,8 +45,8 @@ enum AppTheme {
     static let blue = hex(0x6E9BEA)
     static let green = hex(0x46A758)
 
-    static let divider = hex(0x26262E)
-    static let skeleton = hex(0x26262F)
+    static let divider = Color(uiColor: .separator).opacity(0.35)
+    static let skeleton = Color(uiColor: .tertiarySystemFill)
 
     // 玻璃层（首页/详情悬浮按钮）
     static let glassBackground = hex(0x000000, alpha: 0.26)
@@ -49,14 +59,25 @@ enum AppTheme {
     static let overlayScrim = Color.black.opacity(0.40)
     static let white = Color.white
 
-    // 尺寸
-    static let radius: CGFloat = 12
-    static let radiusSmall: CGFloat = 8
-    static let radiusPanel: CGFloat = 16
+    // 尺寸（iOS 分组列表圆角阶梯：卡片 12pt 连续圆角 / 控件 10pt / 小徽标 4pt / 胶囊保留 Capsule）
+    static let radiusCard: CGFloat = 12
+    static let radiusControl: CGFloat = 10
+    static let radius: CGFloat = radiusCard          // 旧名兼容
+    static let radiusSmall: CGFloat = radiusControl  // 旧名兼容
+    static let radiusPanel: CGFloat = 14
     static let radiusBadge: CGFloat = 4
     static let pad: CGFloat = 16
-    static let posterRadius: CGFloat = 10
+    static let posterRadius: CGFloat = radiusCard
     static let horizontalPadding: CGFloat = 16
+
+    // 分组列表行尺寸（贴近 iOS 系统设置：44pt 基准行高、左右 16pt 内边距、0.33pt 分隔线）
+    static let settingsRowMinHeight: CGFloat = 44
+    /// 保留上下 13pt 内边距：带 subtitle 的两行选项会自然增高；
+    /// 只写 `frame(minHeight:)` 会把两行内容压扁成 44pt。
+    static let settingsRowVerticalPadding: CGFloat = 13
+    static let settingsRowLeading: CGFloat = 16
+    static let settingsDividerLeading: CGFloat = 50
+    static let settingsDividerHeight: CGFloat = 1.0 / UIScreen.main.scale
 
     // 字号阶梯
     static let fsBadge: CGFloat = 10
@@ -147,7 +168,7 @@ struct ChipView: View {
                 .padding(.horizontal, 14)
                 .padding(.vertical, 7)
                 .background(
-                    Capsule().fill(isSelected ? AppTheme.accent : AppTheme.surfaceRaised)
+                    Capsule().fill(isSelected ? AppTheme.accent : AppTheme.controlBackground)
                 )
                 .overlay(
                     Capsule().strokeBorder(isSelected ? Color.clear : AppTheme.divider, lineWidth: 0.5)
@@ -164,8 +185,6 @@ struct ChipView: View {
 
 struct PosterCard: View {
     var movie: Movie
-    var showSource: Bool = false
-    var sourceName: String? = nil
     var width: CGFloat = 110
     var action: () -> Void
 
@@ -190,12 +209,7 @@ struct PosterCard: View {
                     .font(.system(size: AppTheme.fsBody, weight: .medium))
                     .foregroundStyle(AppTheme.text)
                     .lineLimit(1)
-                if showSource, let sourceName {
-                    Text(sourceName)
-                        .font(.system(size: AppTheme.fsCaption))
-                        .foregroundStyle(AppTheme.tertiary)
-                        .lineLimit(1)
-                } else if !movie.metaLine.isEmpty {
+                if !movie.metaLine.isEmpty {
                     Text(movie.metaLine)
                         .font(.system(size: AppTheme.fsCaption))
                         .foregroundStyle(AppTheme.tertiary)
@@ -213,91 +227,8 @@ struct PosterCard: View {
     private var accessibilityText: String {
         var parts = [movie.name]
         if !movie.remarks.isEmpty { parts.append(movie.remarks) }
-        if let sourceName, !sourceName.isEmpty { parts.append(sourceName) }
         if !movie.metaLine.isEmpty { parts.append(movie.metaLine) }
         return parts.joined(separator: "，")
-    }
-}
-
-// MARK: - 系列卡（多季合并后的一张卡）
-
-/// 对应鸿蒙 `components/SeriesCard.ets`。
-///
-/// 与 `PosterCard` 的差别：
-///   · 数据源是 `SeriesGroup`（跨源 + 跨季合并结果），不是单个 `Movie`；
-///   · 左上「共N季」（多季时）、右上「N个源」（多源时）；
-///   · 副标题**不用豆瓣分**：iOS 的评分是异步链路，聚合发生时还拿不到，
-///     硬塞空分会让这一行时有时无。统一用代表条的 `metaLine`，高度稳定。
-struct SeriesCard: View {
-    var group: SeriesGroup
-    var width: CGFloat = 110
-    /// 同一系列在其它源的海报（某个图床不可达时换另一张，避免整卡空白）
-    var altPics: [String] = []
-    var action: () -> Void
-
-    var body: some View {
-        Button(action: action) {
-            VStack(alignment: .leading, spacing: 6) {
-                PosterImage(urlString: group.pic, movie: group.pick, alts: altPics)
-                    .frame(width: width, height: width * 1.42)
-                    .overlay(alignment: .topLeading) {
-                        if group.seasonCount > 1 {
-                            Text("共\(group.seasonCount)季")
-                                .font(.system(size: AppTheme.fsBadge, weight: .bold))
-                                .foregroundStyle(.white)
-                                .padding(.horizontal, 5)
-                                .padding(.vertical, 2)
-                                .background(Capsule().fill(AppTheme.blue.opacity(0.86)))
-                                .padding(5)
-                        }
-                    }
-                    .overlay(alignment: .topTrailing) {
-                        if group.sourceCount > 1 {
-                            Text("\(group.sourceCount)个源")
-                                .font(.system(size: AppTheme.fsBadge, weight: .bold))
-                                .foregroundStyle(.white)
-                                .padding(.horizontal, 5)
-                                .padding(.vertical, 2)
-                                .background(Capsule().fill(AppTheme.accent.opacity(0.86)))
-                                .padding(5)
-                        }
-                    }
-                    .overlay(alignment: .bottomTrailing) {
-                        if !group.remarks.isEmpty {
-                            Text(group.remarks)
-                                .font(.system(size: AppTheme.fsBadge, weight: .semibold))
-                                .foregroundStyle(.white)
-                                .lineLimit(1)
-                                .padding(.horizontal, 5)
-                                .padding(.vertical, 2)
-                                .background(Capsule().fill(Color.black.opacity(0.55)))
-                                .padding(5)
-                        }
-                    }
-                Text(group.name)
-                    .font(.system(size: AppTheme.fsBody, weight: .medium))
-                    .foregroundStyle(AppTheme.text)
-                    .lineLimit(1)
-                Text(group.pick.metaLine.isEmpty ? (group.seasonCount > 1 ? "共 \(group.seasonCount) 季" : " ")
-                     : group.pick.metaLine)
-                    .font(.system(size: AppTheme.fsCaption))
-                    .foregroundStyle(AppTheme.tertiary)
-                    .lineLimit(1)
-            }
-            .frame(width: width, alignment: .leading)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(PressScaleButtonStyle(scale: 0.96))
-        .accessibilityIdentifier("series-\(group.key)")
-        // 读屏：片名 + 季数 + 源数（与鸿蒙版一致的朗读书奏）
-        .accessibilityLabel(accessibilityText)
-    }
-
-    private var accessibilityText: String {
-        var text = group.name
-        if group.seasonCount > 1 { text += "，共\(group.seasonCount)季" }
-        if group.sourceCount > 1 { text += "，\(group.sourceCount)个源" }
-        return text
     }
 }
 
@@ -407,9 +338,9 @@ struct SkeletonPoster: View {
             RoundedRectangle(cornerRadius: AppTheme.posterRadius, style: .continuous)
                 .fill(AppTheme.skeleton)
                 .frame(width: width, height: width * 1.42)
-            RoundedRectangle(cornerRadius: 3).fill(AppTheme.skeleton)
+            RoundedRectangle(cornerRadius: AppTheme.radiusBadge, style: .continuous).fill(AppTheme.skeleton)
                 .frame(width: width * 0.8, height: 11)
-            RoundedRectangle(cornerRadius: 3).fill(AppTheme.skeleton)
+            RoundedRectangle(cornerRadius: AppTheme.radiusBadge, style: .continuous).fill(AppTheme.skeleton)
                 .frame(width: width * 0.5, height: 9)
         }
         .opacity(pulse ? 0.55 : 1)
@@ -499,7 +430,7 @@ struct RatingChip: View {
                 .foregroundStyle(.black)
                 .padding(.horizontal, 3)
                 .padding(.vertical, 1)
-                .background(RoundedRectangle(cornerRadius: 3, style: .continuous)
+                .background(RoundedRectangle(cornerRadius: AppTheme.radiusBadge, style: .continuous)
                     .fill(AppTheme.hex(0xF5C518)))
         case .rtCritics:
             Text("🍅").font(.system(size: 10))
@@ -511,7 +442,7 @@ struct RatingChip: View {
                 .foregroundStyle(.white)
                 .padding(.horizontal, 3)
                 .padding(.vertical, 1)
-                .background(RoundedRectangle(cornerRadius: 3, style: .continuous)
+                .background(RoundedRectangle(cornerRadius: AppTheme.radiusBadge, style: .continuous)
                     .fill(AppTheme.hex(0xED1C24)))
         }
     }
@@ -588,8 +519,9 @@ struct SettingRow: View {
                 EmptyView()
             }
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 13)
+        .padding(.horizontal, AppTheme.settingsRowLeading)
+        .padding(.vertical, AppTheme.settingsRowVerticalPadding)
+        .frame(minHeight: AppTheme.settingsRowMinHeight)
         .contentShape(Rectangle())
     }
 }
@@ -612,15 +544,15 @@ struct SettingsGroup<Content: View>: View {
             VStack(spacing: 0) {
                 content
             }
-            .background(RoundedRectangle(cornerRadius: AppTheme.radius, style: .continuous).fill(AppTheme.surface))
+            .background(RoundedRectangle(cornerRadius: AppTheme.radiusCard, style: .continuous).fill(AppTheme.groupedCard))
             if let footer {
                 Text(footer)
                     .font(.system(size: AppTheme.fsCaption))
                     .foregroundStyle(AppTheme.tertiary)
-                    .padding(.horizontal, 12)
+                    .padding(.horizontal, AppTheme.settingsRowLeading)
             }
         }
-        .padding(.horizontal, 16)
+        .padding(.horizontal, AppTheme.horizontalPadding)
     }
 }
 
@@ -628,21 +560,53 @@ struct RowDivider: View {
     var body: some View {
         Rectangle()
             .fill(AppTheme.divider)
-            .frame(height: 0.5)
-            .padding(.leading, 50)
+            .frame(height: AppTheme.settingsDividerHeight)
+            .padding(.leading, AppTheme.settingsDividerLeading)
     }
 }
 
 // MARK: - Toast
 
+/// toast 分级（2026-11-29 全局提示规范化）：
+///   - `.info`   普通提示（换线、已复制、已切换…）—— 无图标
+///   - `.success` 成功反馈（已收藏、已保存…）—— 绿色对勾
+///   - `.warning` 需要留意但**不需要决策**（播放已暂停、投屏已断开、画中画不可用…）—— 橙色感叹号
+/// 需要用户做决定的（删除确认、播放失败重试等）**一律走系统 `.alert`**，不用 toast。
+enum ToastLevel {
+    case info
+    case success
+    case warning
+
+    var defaultIcon: String? {
+        switch self {
+        case .info: return nil
+        case .success: return "checkmark.circle.fill"
+        case .warning: return "exclamationmark.triangle.fill"
+        }
+    }
+
+    var tint: Color {
+        switch self {
+        case .info: return .white
+        case .success: return Color(red: 0.36, green: 0.85, blue: 0.50)
+        case .warning: return AppTheme.accent
+        }
+    }
+}
+
+/// 全局唯一 toast 组件。页面里由 `DialogOverlay`（居中偏下）展示；
+/// 播放器里由 `PlayerScreen`（顶栏下方）展示 —— **同一组件，位置随场景**。
 struct ToastView: View {
     var text: String
     var icon: String? = nil
+    var level: ToastLevel = .info
 
     var body: some View {
         HStack(spacing: 8) {
-            if let icon {
-                Image(systemName: icon).font(.system(size: 13, weight: .semibold))
+            if let symbol = icon ?? level.defaultIcon {
+                Image(systemName: symbol)
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(level.tint)
             }
             Text(text)
                 .font(.system(size: AppTheme.fsBody, weight: .medium))

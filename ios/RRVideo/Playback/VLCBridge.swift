@@ -10,9 +10,13 @@ final class VLCBridge: NSObject, VLCMediaPlayerDelegate {
     static let isAvailable = true
 
     private let player = VLCMediaPlayer()
+    /// 当前 media 引用：`player.media` 在播放中可能被内核置空，统计要用我们自己这份。
+    private var currentMedia: VLCMedia?
 
     var onProgress: ((Double, Double) -> Void)?
     var onPlayingChanged: ((Bool) -> Void)?
+    /// 打开/缓冲状态：起播与卡顿恢复时播放器中央键要显示加载态。
+    var onBufferingChanged: ((Bool) -> Void)?
     var onEnded: (() -> Void)?
     var onError: ((String) -> Void)?
 
@@ -39,6 +43,7 @@ final class VLCBridge: NSObject, VLCMediaPlayerDelegate {
             media.addOption(":start-time=\(Int(startAt))")
         }
         player.media = media
+        currentMedia = media
         player.rate = rate
         if autoPlay { player.play() }
     }
@@ -57,6 +62,17 @@ final class VLCBridge: NSObject, VLCMediaPlayerDelegate {
     }
 
     var isPlaying: Bool { player.isPlaying }
+
+    /// 当前视频分辨率（解码器出画后才有值；未出画时为 .zero）。
+    /// 播放宿主用它生成清晰度标签（4K / 1080P …）。
+    var videoSize: CGSize { player.videoSize }
+
+    /// 网速文案：取 libVLC 统计的输入码率（inputBitrate，单位字节/秒）。
+    /// 缓冲区满/刚起播时可能为 0，返回空串由 UI 隐藏。
+    var statisticsSpeedText: String {
+        guard let stats = currentMedia?.statistics else { return "" }
+        return SpeedText.format(bytesPerSecond: Double(stats.inputBitrate))
+    }
 
     func attach(_ view: UIView) {
         player.drawable = view
@@ -110,14 +126,20 @@ final class VLCBridge: NSObject, VLCMediaPlayerDelegate {
     func mediaPlayerStateChanged(_ aNotification: Notification) {
         let state = player.state
         switch state {
+        case .opening, .buffering:
+            onBufferingChanged?(true)
         case .playing:
+            onBufferingChanged?(false)
             onPlayingChanged?(true)
         case .paused, .stopped:
+            onBufferingChanged?(false)
             onPlayingChanged?(false)
         case .ended:
+            onBufferingChanged?(false)
             onPlayingChanged?(false)
             onEnded?()
         case .error:
+            onBufferingChanged?(false)
             onPlayingChanged?(false)
             onError?("VLC 内核无法解码该媒体")
         default:
@@ -141,6 +163,7 @@ final class VLCBridge: NSObject {
 
     var onProgress: ((Double, Double) -> Void)?
     var onPlayingChanged: ((Bool) -> Void)?
+    var onBufferingChanged: ((Bool) -> Void)?
     var onEnded: (() -> Void)?
     var onError: ((String) -> Void)?
 

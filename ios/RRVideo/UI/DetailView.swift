@@ -177,8 +177,6 @@ final class DetailModel: ObservableObject {
 
 struct DetailView: View {
     var movie: Movie
-    /// 同系列其它季（从首页系列卡进来时才有；普通入口为空）
-    var seasons: [SeasonRef]
 
     @EnvironmentObject private var store: AppStore
     @EnvironmentObject private var router: AppRouter
@@ -186,8 +184,8 @@ struct DetailView: View {
     @EnvironmentObject private var dialogs: DialogCenter
 
     @StateObject private var model: DetailModel
-    /// 多季列表：入口带进来的 + 自动跨源识别补齐的。
-    @State private var seasonRefs: [SeasonRef]
+    /// 多季列表：由页面自动跨源识别补齐。
+    @State private var seasonRefs: [SeasonRef] = []
     @State private var didDiscoverSeasons = false
     @State private var summaryExpanded = false
     @State private var summaryWidth: CGFloat = 0
@@ -201,10 +199,8 @@ struct DetailView: View {
     /// 详情加载包含豆瓣/IMDb/烂番茄，几秒后才结束；若此时页面已退，绝不能把播放器盖上来。
     @State private var isOnScreen = true
 
-    init(movie: Movie, seasons: [SeasonRef] = []) {
+    init(movie: Movie) {
         self.movie = movie
-        self.seasons = seasons
-        _seasonRefs = State(initialValue: seasons)
         _model = StateObject(wrappedValue: DetailModel(movie: movie))
     }
 
@@ -662,11 +658,11 @@ struct DetailView: View {
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 10)
                             .background(
-                                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                RoundedRectangle(cornerRadius: AppTheme.radiusCard, style: .continuous)
                                     .fill(selected ? AppTheme.accent : AppTheme.surfaceRaised)
                             )
                             .overlay(
-                                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                RoundedRectangle(cornerRadius: AppTheme.radiusCard, style: .continuous)
                                     .strokeBorder(selected ? Color.clear : AppTheme.divider, lineWidth: 0.5)
                             )
                             .overlay(alignment: .topTrailing) {
@@ -751,10 +747,10 @@ struct DetailView: View {
                     }
                 )
                 .background(
-                    RoundedRectangle(cornerRadius: 14, style: .continuous).fill(AppTheme.surfaceRaised)
+                    RoundedRectangle(cornerRadius: AppTheme.radiusPanel, style: .continuous).fill(AppTheme.surfaceRaised)
                 )
                 .overlay(
-                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    RoundedRectangle(cornerRadius: AppTheme.radiusPanel, style: .continuous)
                         .strokeBorder(AppTheme.divider, lineWidth: 0.5)
                 )
             }
@@ -803,7 +799,28 @@ private struct SourceSwitchRow: Identifiable {
     var movies: [Movie] = []
     var loading = true
     var error: String?
+    /// 本次搜索实测的延迟 / 历史抽样吞吐（来自健康库）。
+    /// ★2026-12-01 用户要求：换源列表要能看到延迟与速率，方便判断选哪个。
+    var latencyMs: Int?
+    var throughputKBps: Double?
+
     var id: String { site.key }
+
+    /// 行副标题里的测速摘要（「1.2 MB/s · 320ms」），与「切换片源」面板同一套格式。
+    var speedText: String? {
+        var parts: [String] = []
+        if let throughputKBps, throughputKBps > 0 {
+            parts.append(throughputKBps >= 1000
+                ? String(format: "%.1f MB/s", throughputKBps / 1000)
+                : String(format: "%.0f KB/s", throughputKBps))
+        }
+        if let latencyMs, latencyMs > 0 {
+            parts.append(latencyMs >= 1000
+                ? String(format: "%.1fs", Double(latencyMs) / 1000)
+                : "\(latencyMs)ms")
+        }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
 }
 
 struct SourceSwitchSheet: View {
@@ -812,7 +829,7 @@ struct SourceSwitchSheet: View {
 
     @EnvironmentObject private var store: AppStore
     @Environment(\.dismiss) private var dismiss
-    @State private var keyword = ""
+    @State private var siteFilter = ""
     @State private var rows: [SourceSwitchRow] = []
     @State private var loading = false
     @State private var generation = 0
@@ -822,15 +839,16 @@ struct SourceSwitchSheet: View {
             VStack(spacing: 0) {
                 HStack(spacing: 8) {
                     Image(systemName: "magnifyingglass").foregroundStyle(AppTheme.tertiary)
-                    TextField("搜索其他片源", text: $keyword)
+                    // 这里只筛选**片源名称**；节目搜索始终用当前节目的名字在后台进行。
+                    TextField("搜索片源名称", text: $siteFilter)
                         .font(.system(size: AppTheme.fsSubtitle))
-                        .submitLabel(.search)
-                        .onSubmit { Task { await search() } }
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
                     if loading { ProgressView().controlSize(.small) }
                 }
                 .padding(.horizontal, 12)
                 .padding(.vertical, 9)
-                .background(RoundedRectangle(cornerRadius: 9).fill(AppTheme.surface))
+                .background(RoundedRectangle(cornerRadius: AppTheme.radiusControl, style: .continuous).fill(AppTheme.controlBackground))
                 .padding(16)
 
                 if visibleRows.isEmpty {
@@ -844,8 +862,10 @@ struct SourceSwitchSheet: View {
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                     } else {
                         EmptyStateView(icon: "arrow.triangle.2.circlepath",
-                                       title: "没有找到其他来源",
-                                       message: "试试更短的关键词")
+                                       title: siteFilter.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                                        ? "没有找到其他来源" : "没有匹配的片源名称",
+                                       message: siteFilter.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                                        ? "换一段更短的关键词试试" : "换个片源名称关键词试试")
                     }
                 } else {
                     ScrollView {
@@ -874,9 +894,14 @@ struct SourceSwitchSheet: View {
         .presentationDetents([.medium, .large])
     }
 
-    /// 只显示真正搜到内容的源；无结果/失败的源不占列表。
+    /// 只显示真正搜到内容、且片源名称命中筛选的源；无结果/失败的源不占列表。
     private var visibleRows: [SourceSwitchRow] {
-        rows.filter { !$0.movies.isEmpty }
+        let query = siteFilter.trimmingCharacters(in: .whitespacesAndNewlines)
+        return rows.filter {
+            guard !$0.movies.isEmpty else { return false }
+            guard !query.isEmpty else { return true }
+            return $0.site.presentableName.localizedStandardContains(query)
+        }
     }
 
     private func sourceHeader(_ row: SourceSwitchRow) -> some View {
@@ -888,6 +913,12 @@ struct SourceSwitchSheet: View {
                 .font(.system(size: AppTheme.fsCaption))
                 .foregroundStyle(AppTheme.tertiary)
             Spacer()
+            // 延迟 / 速率：数值来自本次搜索的实测延迟 + 健康库里最近一次抽样吞吐。
+            if let speed = row.speedText {
+                Text(speed)
+                    .font(.system(size: AppTheme.fsBadge).monospacedDigit())
+                    .foregroundStyle(AppTheme.tertiary)
+            }
         }
         .padding(.horizontal, 16)
         .padding(.top, 12)
@@ -932,10 +963,17 @@ struct SourceSwitchSheet: View {
     private func search() async {
         generation += 1
         let token = generation
-        let query = keyword.trimmingCharacters(in: .whitespaces).isEmpty ? movie.name : keyword
+        // 换源永远是按**当前节目名**去各源检索；输入框只做片源名称筛选，不参与检索词。
+        let query = movie.name
         let sites = store.playableSites.filter { !$0.isEmby }
         // 先把源列表本身铺出来，再逐个填结果；不再等所有源搜完才显示。
-        rows = sites.map { SourceSwitchRow(site: $0) }
+        // 测速列先用健康库里的历史值垫底（搜索返回后会刷新成实测值）。
+        rows = sites.map { site in
+            let record = SourceHealthStore.shared.record(for: site.key)
+            return SourceSwitchRow(site: site,
+                                   latencyMs: record?.latencyMs,
+                                   throughputKBps: record?.throughputKBps)
+        }
         loading = true
         await withTaskGroup(of: (String, Result<[Movie], Error>).self) { group in
             for site in sites {
@@ -952,6 +990,11 @@ struct SourceSwitchSheet: View {
                 guard token == generation else { return }
                 guard let index = rows.firstIndex(where: { $0.site.key == key }) else { continue }
                 rows[index].loading = false
+                // 每次搜索成功都会经 `SourceService.scheduled` 把实测延迟写进健康库，
+                // 这里直接回读，保证显示的就是「刚才这一搜」的真实耗时。
+                let record = SourceHealthStore.shared.record(for: key)
+                rows[index].latencyMs = record?.latencyMs
+                rows[index].throughputKBps = record?.throughputKBps
                 switch result {
                 case .success(let list):
                     rows[index].movies = list

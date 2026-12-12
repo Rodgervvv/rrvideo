@@ -3,15 +3,23 @@ import Combine
 
 enum Route: Hashable {
     case category(CategoryRoute)
-    /// 普通进入详情（不带系列上下文）
+    /// 进入详情（同系列其它季由详情页自己的自动找季补全）
     case detail(Movie)
-    /// 从系列卡进入：带上各季条目，详情页可直接切季（快路径，无需再跨源搜索）
-    case seriesDetail(SeriesRoute)
     case search
     case mine
     case favorites
     case history
     case settings
+    /// 偏好与推荐：按源分类挑选想看的内容类型（经典首页）
+    case preferences
+    /// 海报墙口味：按媒体站分类选择（海报墙）
+    case tasteProfile
+    /// 海报墙片单详情
+    case playlist(CatalogPlaylist)
+    /// 海报墙类型/年代网格
+    case posterGrid(PosterGridRoute)
+    /// 海报墙想看清单
+    case watchlist
     case configs
     /// 某个配置下的片源清单（可改名 / 改接口 / 删除 / 恢复内置源）
     case sources(UUID)
@@ -22,12 +30,19 @@ enum Route: Hashable {
     case sourceManage
 }
 
-/// 详情页入口参数：一个代表条目 + 同系列的其它季。
-struct SeriesRoute: Hashable {
-    var movie: Movie
-    var seasons: [SeasonRef]
-    /// 打开时默认选中哪一季（0 = 不代表具体季，按代表条自身季号决定）
-    var season: Int = 0
+/// 海报墙网格入口：类型 / 年代 / 地区 / 为你推荐共用。
+struct PosterGridRoute: Hashable {
+    /// 为空 = 「为你推荐」跨内容形态，不限定电影/剧集。
+    var kind: CatalogKind?
+    var title: String
+    var genres: [String] = []
+    var regions: [String] = []
+    var yearFrom: Int?
+    var yearTo: Int?
+
+    static func recommend(kind: CatalogKind?, genres: [String], regions: [String]) -> PosterGridRoute {
+        PosterGridRoute(kind: kind, title: "为你推荐", genres: genres, regions: regions)
+    }
 }
 
 struct CategoryRoute: Hashable {
@@ -38,18 +53,25 @@ struct CategoryRoute: Hashable {
 
 /// 路由按 Tab 分成三条独立的导航栈。
 /// 原生 TabView 的惯例是「切 Tab 不丢各自的下钻位置」，共用一个 path 会让三个 Tab 互相串页。
+///
+/// ★2026-11-29 用户定稿：Tab 改为 **影视 / 我的 / 设置** 三个。
+///   原来的「搜索」Tab 撤掉，搜索改为**首页右上角的按钮**（弹出搜索页）；
+///   空出来的位置给「设置」，并把所有可配置项集中进去。
 @MainActor
 final class AppRouter: ObservableObject {
     enum Tab: Hashable {
         case home
         case mine
-        case search
+        case settings
     }
 
     @Published var tab: Tab = .home
     @Published var homePath: [Route] = []
     @Published var minePath: [Route] = []
-    @Published var searchPath: [Route] = []
+    @Published var settingsPath: [Route] = []
+
+    /// 首页右上角「搜索」按钮弹出的搜索页。
+    @Published var showSearch = false
 
     /// 当前选中 Tab 的栈，`push` / `pop` 都作用在它上面。
     var path: [Route] {
@@ -61,7 +83,7 @@ final class AppRouter: ObservableObject {
         switch tab {
         case .home: return homePath
         case .mine: return minePath
-        case .search: return searchPath
+        case .settings: return settingsPath
         }
     }
 
@@ -69,7 +91,7 @@ final class AppRouter: ObservableObject {
         switch tab {
         case .home: homePath = value
         case .mine: minePath = value
-        case .search: searchPath = value
+        case .settings: settingsPath = value
         }
     }
 

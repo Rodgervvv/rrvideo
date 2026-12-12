@@ -11,13 +11,18 @@ struct MineView: View {
         ZStack {
             AppTheme.background.ignoresSafeArea()
             ScrollView(showsIndicators: false) {
-                VStack(spacing: 18) {
-                    profileHeader
-                    statsRow
-                    menuGroup
+                VStack(spacing: 20) {
+                    favoritesCard
+                    historyCard
+                    if store.settings.posterWallEnabled {
+                        watchlistCard
+                        playlistBookmarkCard
+                    }
+                    preferenceCard
                     footer
                 }
-                .padding(.bottom, 28)
+                .padding(.vertical, 16)
+                .padding(.bottom, 24)
             }
         }
         .navigationTitle("我的")
@@ -26,92 +31,258 @@ struct MineView: View {
         .immersiveScrollEdge()
     }
 
-    private var profileHeader: some View {
-        HStack(spacing: 14) {
-            ZStack {
-                Circle()
-                    .fill(LinearGradient(colors: [AppTheme.accent, AppTheme.accent.opacity(0.6)],
-                                         startPoint: .topLeading, endPoint: .bottomTrailing))
-                    .frame(width: 56, height: 56)
-                Text("RR")
-                    .font(.system(size: 20, weight: .heavy, design: .rounded))
-                    .foregroundStyle(.white)
+    // MARK: 收藏（大卡片 + 最近几张海报）
+
+    /// ★2026-11-29 用户定稿：收藏与历史各自是一块**大卡片**，直接把最近的内容摊开，
+    ///   不再只给一个「N 部影片」的入口；同时去掉「本地用户 / 当前配置」那一行。
+    private var favoritesCard: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            cardHeader(icon: "heart.fill", title: "收藏",
+                       count: store.favoriteCount, tint: AppTheme.red) {
+                router.push(.favorites)
             }
-            VStack(alignment: .leading, spacing: 4) {
-                Text("本地用户")
-                    .font(.system(size: AppTheme.fsTitle, weight: .semibold))
+            if store.favorites.isEmpty {
+                emptyHint("在详情页点心形按钮收藏，会出现在这里")
+            } else {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 12) {
+                        ForEach(store.favorites.prefix(10)) { saved in
+                            PosterCard(movie: saved.movie, width: 112) {
+                                router.push(.detail(saved.movie))
+                            }
+                        }
+                    }
+                    .padding(.horizontal, 16)
+                }
+                .scrollClipDisabled()
+            }
+        }
+        .padding(.vertical, 16)
+        .background(cardBackground)
+        .padding(.horizontal, 16)
+    }
+
+    // MARK: 历史（大卡片 + 最近几条带进度）
+
+    private var historyCard: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            cardHeader(icon: "clock.fill", title: "观看历史",
+                       count: store.historyCount, tint: AppTheme.blue) {
+                router.push(.history)
+            }
+            if store.history.isEmpty {
+                emptyHint("开始播放后会自动记录进度")
+            } else {
+                VStack(spacing: 0) {
+                    let recent = Array(store.history.prefix(5))
+                    ForEach(Array(recent.enumerated()), id: \.element.id) { index, item in
+                        Button {
+                            router.push(.detail(item.movie))
+                        } label: {
+                            historyRow(item)
+                        }
+                        .buttonStyle(.plain)
+                        if index < recent.count - 1 { RowDivider().padding(.leading, 16) }
+                    }
+                }
+            }
+        }
+        .padding(.vertical, 16)
+        .background(cardBackground)
+        .padding(.horizontal, 16)
+    }
+
+    private func historyRow(_ item: HistoryItem) -> some View {
+        HStack(spacing: 12) {
+            PosterImage(urlString: item.movie.pic, movie: item.movie)
+                .frame(width: 60, height: 84)
+                .clipShape(RoundedRectangle(cornerRadius: AppTheme.radiusBadge, style: .continuous))
+            VStack(alignment: .leading, spacing: 5) {
+                Text(item.movie.name)
+                    .font(.system(size: AppTheme.fsSubtitle))
                     .foregroundStyle(AppTheme.text)
-                Text(store.activeConfig.map { "当前配置 · \($0.name)" } ?? "尚未添加配置")
+                    .lineLimit(1)
+                Text(historyLine(item))
                     .font(.system(size: AppTheme.fsCaption))
                     .foregroundStyle(AppTheme.tertiary)
                     .lineLimit(1)
+                progressBar(item)
             }
-            Spacer()
+            Spacer(minLength: 4)
         }
         .padding(.horizontal, 16)
-        .padding(.top, 6)
+        .padding(.vertical, 9)
+        .contentShape(Rectangle())
     }
 
-    private var statsRow: some View {
-        HStack(spacing: 12) {
-            statCard(icon: "heart.fill", value: store.favoriteCount, title: "收藏", tint: AppTheme.red) {
-                router.push(.favorites)
+    /// 「第 3 集 · 已看 12:34」：集名优先，没有就用集号。
+    private func historyLine(_ item: HistoryItem) -> String {
+        let episode = item.episodeName.trimmingCharacters(in: .whitespacesAndNewlines)
+        let episodeText = episode.isEmpty ? "第 \(item.episodeIndex + 1) 集" : episode
+        let position = TitleMeta.durationText(max(0, item.positionMs / 1000))
+        return "\(episodeText) · 已看 \(position)"
+    }
+
+    @ViewBuilder
+    private func progressBar(_ item: HistoryItem) -> some View {
+        if item.durationMs > 0, item.positionMs > 0 {
+            let ratio = min(1, max(0, item.positionMs / item.durationMs))
+            GeometryReader { geo in
+                ZStack(alignment: .leading) {
+                    Capsule().fill(AppTheme.surfaceRaised)
+                    Capsule().fill(AppTheme.accent.opacity(0.85))
+                        .frame(width: max(3, geo.size.width * ratio))
+                }
             }
-            statCard(icon: "clock.fill", value: store.historyCount, title: "历史", tint: AppTheme.blue) {
-                router.push(.history)
+            .frame(height: 3)
+            .padding(.top, 1)
+        }
+    }
+
+    // MARK: 偏好与推荐
+
+    private var preferenceCard: some View {
+        Group {
+            if store.settings.posterWallEnabled {
+                SettingsGroup(title: "偏好与推荐",
+                              footer: "按媒体站的分类挑喜欢的（电影/剧集、题材、年代、地区），海报墙会按这些排序推荐。") {
+                    SettingRow(icon: "sparkles", title: "口味设置",
+                               subtitle: store.settings.tasteProfile.summary,
+                               accessory: .value(store.settings.tasteProfile.isEmpty ? "未设置" : "已设置")) {
+                        router.push(.tasteProfile)
+                    }
+                }
+            } else {
+                SettingsGroup(title: "偏好与推荐",
+                              footer: "按内容类型（喜剧片、爱情剧…）挑喜欢的，首页横幅会优先推荐。") {
+                    SettingRow(icon: "sparkles", title: "我想看的类型",
+                               subtitle: preferenceSummary,
+                               accessory: .value(store.settings.preferredGenres.isEmpty
+                                                  ? "未设置" : "\(store.settings.preferredGenres.count) 项")) {
+                        router.push(.preferences)
+                    }
+                }
             }
         }
-        .padding(.horizontal, 16)
     }
 
-    private func statCard(icon: String, value: Int, title: String, tint: Color,
-                          action: @escaping () -> Void) -> some View {
+    /// 想看：目录条目（不一定可播）的本地清单。
+    private var watchlistCard: some View {
+        SettingsGroup(title: "想看",
+                      footer: "在找片源时没有命中的条目可以加到这里；点重新查找。") {
+            if store.watchlist.isEmpty {
+                SettingRow(icon: "bookmark", title: "还没有想看的内容",
+                           subtitle: "找片源没有命中时，可以点「收藏到想看」")
+            } else {
+                ForEach(Array(store.watchlist.prefix(6).enumerated()), id: \.element.id) { index, item in
+                    Button {
+                        router.push(.watchlist)
+                    } label: {
+                        HStack(spacing: 12) {
+                            PosterImage(urlString: item.work.poster, cornerRadius: 6)
+                                .frame(width: 38, height: 54)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(item.work.title)
+                                    .font(.system(size: AppTheme.fsSubtitle))
+                                    .foregroundStyle(AppTheme.text)
+                                    .lineLimit(1)
+                                Text(item.work.metaLine)
+                                    .font(.system(size: AppTheme.fsCaption))
+                                    .foregroundStyle(AppTheme.tertiary)
+                                    .lineLimit(1)
+                            }
+                            Spacer(minLength: 8)
+                            Image(systemName: "chevron.right")
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundStyle(AppTheme.tertiary)
+                        }
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 9)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    if index < min(5, store.watchlist.count - 1) { RowDivider() }
+                }
+                if store.watchlist.count > 6 {
+                    RowDivider()
+                    SettingRow(icon: "list.bullet", title: "查看全部 \(store.watchlist.count) 部") {
+                        router.push(.watchlist)
+                    }
+                }
+            }
+        }
+    }
+
+    private var playlistBookmarkCard: some View {
+        SettingsGroup(title: "收藏片单",
+                      footer: "在片单详情页点心形收藏；v1 只支持收藏，不支持自建片单。") {
+            if store.playlistBookmarks.isEmpty {
+                SettingRow(icon: "rectangle.stack", title: "还没有收藏片单",
+                           subtitle: "片单详情页右上角可以收藏")
+            } else {
+                ForEach(Array(store.playlistBookmarks.prefix(5).enumerated()), id: \.element.id) { index, item in
+                    SettingRow(icon: "rectangle.stack.fill", title: item.playlist.title,
+                               subtitle: item.playlist.subtitle,
+                               accessory: .value("查看")) {
+                        router.push(.playlist(item.playlist))
+                    }
+                    if index < min(4, store.playlistBookmarks.count - 1) { RowDivider() }
+                }
+            }
+        }
+    }
+
+    private var preferenceSummary: String {
+        let genres = store.settings.preferredGenres
+        if genres.isEmpty { return "尚未设置，首页按热度与新鲜度推荐" }
+        if genres.count <= 3 { return genres.joined(separator: "、") }
+        return "\(genres.prefix(3).joined(separator: "、")) 等 \(genres.count) 类"
+    }
+
+    // MARK: 通用
+
+    private func cardHeader(icon: String, title: String, count: Int, tint: Color,
+                            action: @escaping () -> Void) -> some View {
         Button(action: action) {
             HStack(spacing: 10) {
                 Image(systemName: icon)
-                    .font(.system(size: 16, weight: .semibold))
+                    .font(.system(size: 15, weight: .semibold))
                     .foregroundStyle(tint)
-                    .frame(width: 34, height: 34)
-                    .background(Circle().fill(tint.opacity(0.12)))
-                VStack(alignment: .leading, spacing: 1) {
-                    Text("\(value)")
-                        .font(.system(size: AppTheme.fsHeadline, weight: .bold))
-                        .foregroundStyle(AppTheme.text)
-                    Text(title)
-                        .font(.system(size: AppTheme.fsCaption))
-                        .foregroundStyle(AppTheme.tertiary)
+                    .frame(width: 30, height: 30)
+                    .background(Circle().fill(tint.opacity(0.14)))
+                Text(title)
+                    .font(.system(size: AppTheme.fsTitle, weight: .semibold))
+                    .foregroundStyle(AppTheme.text)
+                Text("\(count)")
+                    .font(.system(size: AppTheme.fsLabel, weight: .medium))
+                    .foregroundStyle(AppTheme.tertiary)
+                Spacer(minLength: 6)
+                if count > 0 {
+                    HStack(spacing: 2) {
+                        Text("全部")
+                        Image(systemName: "chevron.right").font(.system(size: 11, weight: .semibold))
+                    }
+                    .font(.system(size: AppTheme.fsCaption))
+                    .foregroundStyle(AppTheme.tertiary)
                 }
-                Spacer()
             }
-            .padding(14)
-            .background(RoundedRectangle(cornerRadius: AppTheme.radius, style: .continuous).fill(AppTheme.surface))
+            .padding(.horizontal, 16)
+            .contentShape(Rectangle())
         }
-        .pressable(0.97)
+        .buttonStyle(.plain)
     }
 
-    private var menuGroup: some View {
-        SettingsGroup {
-            SettingRow(icon: "play.rectangle", title: "播放设置", subtitle: "连播、续播、快进与画质") {
-                router.push(.playbackSettings)
-            }
-            RowDivider()
-            SettingRow(icon: "antenna.radiowaves.left.and.right", title: "片源与配置",
-                       subtitle: "\(store.configs.count) 个配置 · \(store.playableSites.count) 个可用源") {
-                router.push(.configs)
-            }
-            RowDivider()
-            SettingRow(icon: "externaldrive", title: "数据管理", subtitle: "收藏、历史与缓存") {
-                router.push(.dataSettings)
-            }
-            RowDivider()
-            SettingRow(icon: "waveform.path.ecg", title: "诊断") {
-                router.push(.diagnostics)
-            }
-            RowDivider()
-            SettingRow(icon: "info.circle", title: "关于 RR影视") {
-                router.push(.about)
-            }
-        }
+    private func emptyHint(_ text: String) -> some View {
+        Text(text)
+            .font(.system(size: AppTheme.fsCaption))
+            .foregroundStyle(AppTheme.tertiary)
+            .padding(.horizontal, 16)
+            .padding(.bottom, 4)
+    }
+
+    private var cardBackground: some View {
+        RoundedRectangle(cornerRadius: AppTheme.radiusPanel, style: .continuous)
+            .fill(AppTheme.surface)
     }
 
     private var footer: some View {
@@ -123,7 +294,7 @@ struct MineView: View {
                 .font(.system(size: AppTheme.fsBadge))
                 .foregroundStyle(AppTheme.tertiary.opacity(0.7))
         }
-        .padding(.top, 8)
+        .padding(.top, 4)
     }
 }
 
@@ -307,62 +478,35 @@ struct SettingsView: View {
             AppTheme.background.ignoresSafeArea()
             ScrollView(showsIndicators: false) {
                 VStack(spacing: 18) {
-                    SettingsGroup(title: "播放") {
-                        SettingRow(icon: "forward.end", title: "自动连播", accessory: .toggle($store.settings.autoNext))
+                    // ★2026-11-29 用户定稿（三十八改）：按用途与使用路径重新归类 ——
+                    //   内容与推荐 / 播放偏好 / 片源 / 数据与其它；播放中的实时开关统一在播放器面板。
+                    SettingsGroup(title: "内容与推荐",
+                                  footer: "海报墙：豆瓣 + TMDB 双主源，IMDb 补榜单、AniList 补动画；偏好类型在「我的 → 偏好与推荐」里设置。") {
+                        SettingRow(icon: "square.stack.3d.up", title: "新版首页",
+                                   accessory: .toggle($store.settings.posterWallEnabled))
                         RowDivider()
-                        SettingRow(icon: "clock.arrow.circlepath", title: "自动续播", accessory: .toggle($store.settings.autoResume))
-                        RowDivider()
-                        SettingRow(icon: "play.slash", title: "跳过广告", accessory: .toggle($store.settings.skipAd))
-                    }
-                    SettingsGroup(title: "内容") {
-                        SettingRow(icon: "antenna.radiowaves.left.and.right", title: "片源与配置") {
-                            router.push(.configs)
+                        SettingRow(icon: "key.fill", title: "TMDB 读访问令牌 / Key",
+                                   subtitle: TMDBProvider.Credentials.isConfigured
+                                    ? "已配置，用于类型 / 年代 / 地区与中文元数据"
+                                    : "未配置，海报墙将没有 TMDB 数据",
+                                   accessory: .value(TMDBProvider.Credentials.isConfigured ? "已配置" : "未配置")) {
+                            editTMDBToken()
                         }
                         RowDivider()
-                        SettingRow(icon: "square.stack.3d.up", title: "聚合首页",
-                                   subtitle: "合并所有可用片源的首页内容",
-                                   accessory: .toggle($store.settings.aggregateEnabled))
-                    }
-                    SettingsGroup(title: "源与体检",
-                                  footer: "体检会在导入、回前台与打开片源面板时复检陈旧源；失效源只置底不删除，可随时手动重新检测。") {
-                        SettingRow(icon: "bolt.horizontal", title: "导入时测速",
-                                   subtitle: "抽样播放测吞吐，按实测速度排序后再选默认源",
-                                   accessory: .toggle($store.settings.sourceProbeOnImport))
+                        SettingRow(icon: "globe", title: "IMDb 榜单",
+                                   subtitle: "Top 250 / 热门电影 / 高分剧集",
+                                   accessory: .toggle($store.settings.imdbChartsEnabled))
                         RowDivider()
-                        SettingRow(icon: "arrow.clockwise.heart", title: "回前台复检",
-                                   subtitle: "冷启动或回到前台时复检陈旧的源",
-                                   accessory: .toggle($store.settings.sourceProbeOnForeground))
+                        SettingRow(icon: "sparkles.tv", title: "AniList 动画",
+                                   subtitle: "当季新番与动画目录（只进动画区）",
+                                   accessory: .toggle($store.settings.aniListEnabled))
                         RowDivider()
-                        SettingRow(icon: "wifi", title: "仅 Wi-Fi 下测速",
-                                   subtitle: "蜂窝网络只做轻量延迟探测，不下载分片",
-                                   accessory: .toggle($store.settings.probeOnWiFiOnly))
-                        RowDivider()
-                        SettingRow(icon: "arrow.triangle.branch", title: "播放失败自动换源",
-                                   subtitle: "失败时自动切到其它健康源，最多试 3 个",
-                                   accessory: .toggle($store.settings.autoSourceFallback))
-                        RowDivider()
-                        SettingRow(icon: "list.number", title: "搜索源数量",
-                                   subtitle: "一次最多并发检索的源（当前 \(store.settings.searchSiteLimit) 个）",
-                                   accessory: .value("\(store.settings.searchSiteLimit) 个")) {
-                            editSearchSiteLimit()
+                        SettingRow(icon: "character.bubble", title: "翻译缓存",
+                                   subtitle: "标题与简介的端侧译文，可随时清理",
+                                   accessory: .value("\(translationCacheCount) 条")) {
+                            clearTranslationCache()
                         }
                         RowDivider()
-                        SettingRow(icon: "square.stack.3d.up.fill", title: "聚合源数量",
-                                   subtitle: "聚合首页使用的源数上限（当前 \(store.settings.aggregateSiteLimit) 个）",
-                                   accessory: .value("\(store.settings.aggregateSiteLimit) 个")) {
-                            editAggregateSiteLimit()
-                        }
-                        RowDivider()
-                        SettingRow(icon: "arrow.triangle.2.circlepath", title: "并发检索数",
-                                   subtitle: "全局同时在飞的源请求上限（当前 \(store.settings.searchConcurrency)）",
-                                   accessory: .value("\(store.settings.searchConcurrency)")) {
-                            editSearchConcurrency()
-                        }
-                    }
-                    // 豆瓣 / IMDb / 烂番茄都是直连公开数据，无需凭据；
-                    // 只有 Trakt 官方 API 要 client_id，属选填 —— 填了才在详情页多一颗 chip。
-                    SettingsGroup(title: "评分来源",
-                                  footer: "豆瓣、IMDb、烂番茄无需设置。Trakt 需要到 trakt.tv 申请一个 Client ID（API 应用即可），填在这里。") {
                         SettingRow(icon: "chart.bar.fill", title: "Trakt Client ID",
                                    subtitle: store.settings.traktClientId.isEmpty
                                     ? "未设置，详情页不显示 Trakt 评分"
@@ -371,8 +515,36 @@ struct SettingsView: View {
                             editTrakt()
                         }
                     }
-                    SettingsGroup(title: "通用") {
-                        SettingRow(icon: "externaldrive", title: "数据管理") {
+
+                    SettingsGroup(title: "播放",
+                                  footer: "连播、续播、跳过广告、常亮与常驻时间电量都在播放器右上角的设置面板里，播放中可实时调整。") {
+                        SettingRow(icon: "play.rectangle", title: "播放偏好",
+                                   subtitle: "默认倍速、进入详情自动播放与画面") {
+                            router.push(.playbackSettings)
+                        }
+                    }
+
+                    SettingsGroup(title: "片源") {
+                        SettingRow(icon: "antenna.radiowaves.left.and.right", title: "片源与配置",
+                                   subtitle: "\(store.configs.count) 个配置 · \(store.playableSites.count) 个可用源") {
+                            router.push(.configs)
+                        }
+                        RowDivider()
+                        SettingRow(icon: "list.number", title: "搜索源数量",
+                                   subtitle: "一次最多并发检索的源",
+                                   accessory: .value("\(store.settings.searchSiteLimit) 个")) {
+                            editSearchSiteLimit()
+                        }
+                        RowDivider()
+                        SettingRow(icon: "arrow.triangle.2.circlepath", title: "并发检索数",
+                                   subtitle: "全局同时在飞的源请求上限",
+                                   accessory: .value("\(store.settings.searchConcurrency)")) {
+                            editSearchConcurrency()
+                        }
+                    }
+                    SettingsGroup(title: "数据与其它") {
+                        SettingRow(icon: "externaldrive", title: "数据管理",
+                                   subtitle: "备份、迁移与清理") {
                             router.push(.dataSettings)
                         }
                         RowDivider()
@@ -380,7 +552,7 @@ struct SettingsView: View {
                             router.push(.diagnostics)
                         }
                         RowDivider()
-                        SettingRow(icon: "info.circle", title: "关于") {
+                        SettingRow(icon: "info.circle", title: "关于 RR影视") {
                             router.push(.about)
                         }
                     }
@@ -393,11 +565,9 @@ struct SettingsView: View {
         .toolbarBackground(.hidden, for: .navigationBar)
         .immersiveScrollEdge()
         .onChange(of: store.settings) { _, _ in store.saveSettings() }
+        .onAppear { refreshTranslationCacheCount() }
     }
 
-    /// 选填凭据：留空 = 清除。
-    /// 存进 `AppSettings` 快照（跟其它设置一起备份/恢复），不写 `MetaCache`——
-    /// 那是可重建的元数据缓存，清缓存会把凭据一起清掉。
     private func editTrakt() {
         dialogs.showPrompt(
             title: "Trakt Client ID",
@@ -413,6 +583,51 @@ struct SettingsView: View {
         }
     }
 
+    @State private var translationCacheCount = 0
+
+    private func refreshTranslationCacheCount() {
+        Task {
+            let count = await TranslationService.shared.cachedCount()
+            translationCacheCount = count
+        }
+    }
+
+    private func clearTranslationCache() {
+        Task {
+            await TranslationService.shared.clear()
+            await MainActor.run {
+                translationCacheCount = 0
+                dialogs.showToast("已清除翻译缓存", icon: "checkmark")
+            }
+        }
+    }
+
+    private func editTMDBToken() {
+        dialogs.showPrompt(
+            title: "TMDB 读访问令牌 / Key",
+            message: "填 v4 读访问令牌（推荐）或 v3 API Key。只保存在本机 Keychain，不写入备份。",
+            placeholder: "粘贴令牌",
+            initial: TMDBProvider.Credentials.accessToken.isEmpty
+                ? TMDBProvider.Credentials.apiKey
+                : TMDBProvider.Credentials.accessToken,
+            confirmTitle: "保存"
+        ) { value in
+            let text = value.trimmingCharacters(in: .whitespacesAndNewlines)
+            KeychainStore.delete(key: TMDBProvider.Credentials.tokenKey)
+            KeychainStore.delete(key: TMDBProvider.Credentials.apiKeyKey)
+            if !text.isEmpty {
+                // v4 读访问令牌通常是 JWT（两段点），v3 Key 是 32 位十六进制。
+                if text.contains(".") {
+                    KeychainStore.save(text, key: TMDBProvider.Credentials.tokenKey)
+                } else {
+                    KeychainStore.save(text, key: TMDBProvider.Credentials.apiKeyKey)
+                }
+            }
+            dialogs.showToast(text.isEmpty ? "已清除 TMDB 凭据" : "TMDB 凭据已保存",
+                              icon: text.isEmpty ? nil : "checkmark")
+        }
+    }
+
     private func editSearchSiteLimit() {
         dialogs.showPrompt(
             title: "搜索源数量",
@@ -425,21 +640,6 @@ struct SettingsView: View {
             store.settings.searchSiteLimit = number
             store.saveSettings()
             dialogs.showToast("搜索源数量：\(number)", icon: "checkmark")
-        }
-    }
-
-    private func editAggregateSiteLimit() {
-        dialogs.showPrompt(
-            title: "聚合源数量",
-            message: "聚合首页最多使用多少个源（1–30）。设大更丰富，但首页会更慢。",
-            placeholder: "例如 10",
-            initial: "\(store.settings.aggregateSiteLimit)",
-            confirmTitle: "保存"
-        ) { value in
-            let number = max(1, min(30, Int(value) ?? store.settings.aggregateSiteLimit))
-            store.settings.aggregateSiteLimit = number
-            store.saveSettings()
-            dialogs.showToast("聚合源数量：\(number)", icon: "checkmark")
         }
     }
 
@@ -470,47 +670,27 @@ struct PlaybackSettingsView: View {
             AppTheme.background.ignoresSafeArea()
             ScrollView {
                 VStack(spacing: 18) {
-                    SettingsGroup(title: "播放行为") {
-                        SettingRow(icon: "forward.end", title: "自动连播", subtitle: "播完自动下一集",
-                                   accessory: .toggle($store.settings.autoNext))
-                        RowDivider()
-                        SettingRow(icon: "clock.arrow.circlepath", title: "自动续播", subtitle: "从上次位置继续",
-                                   accessory: .toggle($store.settings.autoResume))
-                        RowDivider()
-                        SettingRow(icon: "play.slash", title: "自动跳过广告",
-                                   subtitle: "识别片头/中插广告并跳过",
-                                   accessory: .toggle($store.settings.skipAd))
-                        if store.settings.skipAd {
-                            RowDivider()
-                            SettingRow(icon: "arrow.triangle.2.circlepath", title: "本机过滤代理",
-                                       subtitle: "直接改写播放清单，广告分片不下载；失败会自动退回直连",
-                                       accessory: .toggle($store.settings.adFilterProxy))
-                        }
+                    // ★2026-11-29 三十八改：连播/续播/跳过广告/常亮/常驻状态已收进播放器面板，
+                    //   这里只保留「起播前」才需要定的偏好，避免同一个开关多处出现。
+                    SettingsGroup(title: "起播") {
+                        SettingRow(icon: "speedometer", title: "默认倍速",
+                                   subtitle: "新开播放时使用的初始倍速",
+                                   accessory: .custom(AnyView(ratePicker)))
                         RowDivider()
                         SettingRow(icon: "rectangle.on.rectangle", title: "进入详情自动播放",
+                                   subtitle: "打开详情页后自动开始播放",
                                    accessory: .toggle($store.settings.autoPlayOnDetail))
                     }
 
-                    // ★2026-11-26 用户要求：改成 iPhone 原生的多选项选择器（点开弹菜单），
-                    //   不再用「六个平铺行 + 已选择」这种纯页面展示。
-                    SettingsGroup(title: "默认倍速") {
-                        SettingRow(icon: "speedometer", title: "播放速度",
-                                   subtitle: "新开播放时使用的初始倍速",
-                                   accessory: .custom(AnyView(ratePicker)))
-                    }
-
-                    SettingsGroup(title: "画面与声音") {
+                    SettingsGroup(title: "画面") {
                         SettingRow(icon: "photo", title: "高清海报", subtitle: "使用高清封面，流量更大",
                                    accessory: .toggle($store.settings.hdPoster))
-                        RowDivider()
-                        SettingRow(icon: "speaker.wave.2", title: "保持屏幕常亮",
-                                   accessory: .toggle($store.settings.keepAwake))
                     }
                 }
                 .padding(.vertical, 16)
             }
         }
-        .navigationTitle("播放设置")
+        .navigationTitle("播放偏好")
         .navigationBarTitleDisplayMode(.inline)
         .toolbarBackground(.hidden, for: .navigationBar)
         .immersiveScrollEdge()
@@ -843,7 +1023,7 @@ struct AboutView: View {
                 VStack(spacing: 20) {
                     VStack(spacing: 10) {
                         ZStack {
-                            RoundedRectangle(cornerRadius: 20, style: .continuous)
+                            RoundedRectangle(cornerRadius: AppTheme.radiusPanel + 6, style: .continuous)
                                 .fill(LinearGradient(colors: [AppTheme.accent, AppTheme.accent.opacity(0.65)],
                                                      startPoint: .topLeading, endPoint: .bottomTrailing))
                                 .frame(width: 78, height: 78)

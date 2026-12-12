@@ -9,6 +9,8 @@ final class AppStore: ObservableObject {
     @Published private(set) var favorites: [SavedMovie]
     @Published private(set) var history: [HistoryItem]
     @Published private(set) var resumes: [String: ResumeSpot]
+    @Published private(set) var watchlist: [WatchlistItem]
+    @Published private(set) var playlistBookmarks: [PlaylistBookmark]
     @Published var settings: AppSettings
     @Published var lastError: String?
 
@@ -43,6 +45,8 @@ final class AppStore: ObservableObject {
         favorites = loaded.favorites
         history = loaded.history
         resumes = loaded.resumes
+        watchlist = loaded.watchlist
+        playlistBookmarks = loaded.playlistBookmarks
         settings = loaded.settings
         // 启动时把并发上限交给调度器（以后由 saveSettings 持续同步）。
         let initialConcurrency = loaded.settings.searchConcurrency
@@ -54,6 +58,18 @@ final class AppStore: ObservableObject {
         if ProcessInfo.processInfo.arguments.contains("-resetPlaybackHistory") {
             history = []
             resumes = [:]
+        }
+        // 海报墙：用假源 + 打开开关，跑「精选 → 片单 → 找片源」的可达性回归。
+        let args = ProcessInfo.processInfo.arguments
+        if args.contains("-posterWallMock") {
+            settings.posterWallEnabled = true
+            if let index = args.firstIndex(of: "-tmdbToken"), args.indices.contains(index + 1) {
+                let token = args[index + 1]
+                KeychainStore.save(token, key: TMDBProvider.Credentials.tokenKey)
+            }
+            if !configs.contains(where: { $0.sourceURL.contains("127.0.0.1:8799") }) {
+                try? addCMSSource(name: "假源", apiURL: "http://127.0.0.1:8799/api.php/provide/vod/")
+            }
         }
         #endif
 
@@ -90,11 +106,6 @@ final class AppStore: ObservableObject {
     /// 默认排除 demoted，并受 `searchSiteLimit` 限制）。不要再在视图里自己 filter。
     var searchableSites: [Site] {
         planner.searchableSites(plannerInput)
-    }
-
-    /// 聚合首页用的源集（健康 top K + 每仓至少一个代表）。
-    var aggregateSites: [Site] {
-        planner.aggregateSites(plannerInput)
     }
 
     /// 换源面板与自动换源候选（按健康分排序）。
@@ -176,8 +187,10 @@ final class AppStore: ObservableObject {
         persist()
     }
 
-    func selectSite(_ site: Site) {
-        guard site.isPlayableSource else {
+    /// - parameter force: 强行选用（2026-11-30 用户要求）：跳过「结构不可运行」的拦截，
+    ///   让用户自己承担选了死源后首页加载失败的后果（首页有 加载失败+重试 出口）。
+    func selectSite(_ site: Site, force: Bool = false) {
+        guard force || site.isPlayableSource else {
             lastError = site.unsupported.isEmpty ? "该源当前不可用" : site.unsupported
             return
         }
@@ -197,8 +210,9 @@ final class AppStore: ObservableObject {
     }
 
     /// 多仓导入：抓全部仓 → 排序 → 只激活最优单仓 + 合并前 `mergeRepoLimit` 个。
-    private func importMultiRepo(_ repos: [ConfigRepo], displayName: String,
-                                 entryURL: String) async throws -> TVBoxImportResult {
+    /// 只**构建**配置条目，不落库（导入与「编辑配置 → 换订阅地址」共用）。
+    private func makeMultiRepoEntry(_ repos: [ConfigRepo], displayName: String,
+                                    entryURL: String) async throws -> (ConfigEntry, [RepoImportReport]) {
         let coordinator = ImportCoordinator()
         let outcome = await coordinator.importAll(repos: repos,
                                                   probe: settings.sourceProbeOnImport,
@@ -246,8 +260,7 @@ final class AppStore: ObservableObject {
                                 repoURL: active.repo.url,
                                 activeRepoID: active.repoID,
                                 enabledRepoIDs: outcome.mergedRepoIDs)
-        addConfig(entry, repos: outcome.reports.map(\.repo))
-        return .multiRepo(name: entry.name, reports: outcome.reports)
+        return (entry, outcome.reports)
     }
 
     /// 导入 TVBox 配置。
@@ -257,11 +270,24 @@ final class AppStore: ObservableObject {
     /// 其余仓留在目录里可随时切换或合并。导入结果带逐仓报告，供摘要 UI 展示。
     @discardableResult
     func importTVBox(urlString: String, displayName: String) async throws -> TVBoxImportResult {
+        let (entry, reports) = try await makeTVBoxEntry(urlString: urlString, displayName: displayName)
+        addConfig(entry)
+        if let reports {
+            return .multiRepo(name: entry.name, reports: reports)
+        }
+        return .imported(entry.name)
+    }
+
+    /// 构建 TVBox 配置条目（不落库）。导入与「编辑配置」共用同一条解析链。
+    private func makeTVBoxEntry(urlString: String,
+                                displayName: String) async throws -> (ConfigEntry, [RepoImportReport]?) {
         let normalized = normalizeHTTPURL(urlString)
         guard !normalized.isEmpty else { throw RRVideoError.invalidURL("请填写配置地址") }
         let text = try await NetworkClient.shared.fetchText(urlString: normalized, timeout: 25)
         if let repos = try? ConfigParser.extractRepos(text, baseURL: normalized), !repos.isEmpty {
-            return try await importMultiRepo(repos, displayName: displayName, entryURL: normalized)
+            let (entry, reports) = try await makeMultiRepoEntry(repos, displayName: displayName,
+                                                                entryURL: normalized)
+            return (entry, reports)
         }
         if Self.looksLikeHTML(text) {
             throw RRVideoError.unsupported(SourceCapabilityCopy.copy(for: .htmlPage).detail)
@@ -274,8 +300,7 @@ final class AppStore: ObservableObject {
         let finalName = displayName.trimmingCharacters(in: .whitespaces).isEmpty ? parsed.configName : displayName
         let entry = ConfigEntry(name: finalName, kind: .tvbox, sourceURL: normalized,
                                 sites: uniqueSites, parseRules: parsed.parseRules)
-        addConfig(entry)
-        return .imported(entry.name)
+        return (entry, nil)
     }
 
     /// 抓取一个仓库并生成配置条目。
@@ -464,6 +489,124 @@ final class AppStore: ObservableObject {
         addConfig(entry)
     }
 
+    /// 重命名配置。只改显示名 —— `sites` / `sourceURL` / `repoURL` 全不动，
+    /// 所以收藏、历史与续播（按 `siteKey` 关联）完全不受影响。
+    func renameConfig(_ id: UUID, to name: String) {
+        guard let index = configs.firstIndex(where: { $0.id == id }) else { return }
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, trimmed != configs[index].name else { return }
+        configs[index].name = trimmed
+        persist()
+    }
+
+    // MARK: - 编辑配置（2026-12-01）
+
+    /// 一个配置是否内置源（地址不可改，只能改名）。
+    func isBuiltinConfig(_ config: ConfigEntry) -> Bool {
+        config.sourceURL.lowercased().hasPrefix("builtin://")
+    }
+
+    /// 编辑 TVBox 配置：改名 + 换订阅地址。
+    /// 换地址时按导入同一套解析链重建源表；配置 id / createdAt 保持不变，
+    /// 收藏、历史与续播按 `siteKey` 关联，key 没变的源天然保留。
+    @discardableResult
+    func updateTVBoxConfig(id: UUID, name: String, urlString: String) async throws -> TVBoxImportResult? {
+        guard let index = configs.firstIndex(where: { $0.id == id }) else {
+            throw RRVideoError.unsupported("配置不存在")
+        }
+        let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let old = configs[index]
+        let oldURL = normalizeHTTPURL(old.repoURL ?? old.sourceURL)
+        let newURL = normalizeHTTPURL(urlString)
+        // 地址没填 / 没变：只改名。
+        if newURL.isEmpty || newURL == oldURL {
+            if !trimmedName.isEmpty, trimmedName != old.name {
+                configs[index].name = trimmedName
+                persist()
+            }
+            return nil
+        }
+        let (fresh, reports) = try await makeTVBoxEntry(
+            urlString: newURL,
+            displayName: trimmedName.isEmpty ? old.name : trimmedName
+        )
+        var entry = fresh
+        entry.id = old.id
+        entry.createdAt = old.createdAt
+        if trimmedName.isEmpty { entry.name = old.name }
+        // 用户删过的源仍然不复活。
+        entry.deletedKeys = old.deletedKeys
+        configs[index] = entry
+        if activeConfigID == entry.id {
+            let input = SourcePlanner.Input(sites: entry.sites,
+                                            activeSiteKey: activeSiteKey,
+                                            settings: settings,
+                                            activeStillHealthy: false)
+            activeSiteKey = planner.pickDefault(input).site?.key
+                ?? entry.playableSites.first?.key
+                ?? entry.sites.first?.key
+        }
+        persist()
+        if let reports {
+            return .multiRepo(name: entry.name, reports: reports)
+        }
+        return .imported(entry.name)
+    }
+
+    /// 编辑 CMS 配置：改名 + 改接口地址。`siteKey` 不动（收藏/历史/健康记录都按它关联）。
+    func updateCMSConfig(id: UUID, name: String, apiURL: String) {
+        guard let index = configs.firstIndex(where: { $0.id == id }) else { return }
+        let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let normalized = normalizeHTTPURL(apiURL)
+        if !trimmedName.isEmpty { configs[index].name = trimmedName }
+        // 只改配置的接口地址；站点显示名保持独立（可在「查看片源列表」里单独改）。
+        if !normalized.isEmpty, normalized != configs[index].sourceURL {
+            configs[index].sourceURL = normalized
+            if !configs[index].sites.isEmpty {
+                configs[index].sites[0].api = normalized
+            }
+        }
+        persist()
+    }
+
+    /// 编辑 Emby 配置：改名 + 服务器 / 账号 / 密码 / 设备 ID，保存时重新登录换 token。
+    /// 密码留空表示沿用旧密码。
+    func updateEmbyConfig(id: UUID, name: String, host: String, account: String,
+                          password: String, deviceIDOverride: String) async throws {
+        guard let index = configs.firstIndex(where: { $0.id == id }),
+              let siteIndex = configs[index].sites.firstIndex(where: { $0.isEmby })
+                ?? configs[index].sites.indices.first
+        else { throw RRVideoError.unsupported("配置不存在") }
+        let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let normalized = ConfigParser.normalizeHost(host)
+        guard normalized.count >= 8 else { throw RRVideoError.invalidURL(host) }
+        let trimmedAccount = account.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedAccount.isEmpty else {
+            throw RRVideoError.unsupported("请填写 Emby 用户名")
+        }
+        let old = configs[index].sites[siteIndex]
+        let deviceID = embyDeviceID(host: normalized, account: trimmedAccount,
+                                    override: deviceIDOverride.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                                        ? old.deviceId : deviceIDOverride)
+        let pass = password.isEmpty ? old.pass : password
+        let result = await sourceService.emby.login(host: normalized, account: trimmedAccount,
+                                                    pass: pass, deviceID: deviceID)
+        guard result.ok else {
+            throw RRVideoError.http(403, result.error.isEmpty ? "Emby 登录失败" : result.error)
+        }
+        var site = old
+        site.api = normalized
+        site.token = result.token
+        site.userId = result.userId
+        site.deviceId = deviceID
+        site.account = trimmedAccount
+        site.pass = pass
+        configs[index].sites[siteIndex] = site
+        configs[index].sourceURL = normalized
+        if !trimmedName.isEmpty { configs[index].name = trimmedName }
+        persist()
+    }
+
     func removeConfig(_ entry: ConfigEntry) {
         for site in entry.sites {
             KeychainStore.delete(key: KeychainStore.tokenKey(site.key))
@@ -635,6 +778,40 @@ final class AppStore: ObservableObject {
         persist()
     }
 
+    // MARK: - 海报墙：想看 / 收藏片单
+
+    func isInWatchlist(_ work: CatalogWork) -> Bool {
+        watchlist.contains { $0.id == work.id }
+    }
+
+    func toggleWatchlist(_ work: CatalogWork) {
+        if let index = watchlist.firstIndex(where: { $0.id == work.id }) {
+            watchlist.remove(at: index)
+        } else {
+            watchlist.insert(WatchlistItem(work: work, savedAt: Date()), at: 0)
+            if watchlist.count > 200 { watchlist.removeLast() }
+        }
+        persist()
+    }
+
+    func removeWatchlist(_ item: WatchlistItem) {
+        watchlist.removeAll { $0.id == item.id }
+        persist()
+    }
+
+    func isBookmarked(_ playlist: CatalogPlaylist) -> Bool {
+        playlistBookmarks.contains { $0.id == playlist.id }
+    }
+
+    func togglePlaylistBookmark(_ playlist: CatalogPlaylist) {
+        if let index = playlistBookmarks.firstIndex(where: { $0.id == playlist.id }) {
+            playlistBookmarks.remove(at: index)
+        } else {
+            playlistBookmarks.insert(PlaylistBookmark(playlist: playlist, savedAt: Date()), at: 0)
+        }
+        persist()
+    }
+
     func removeHistory(_ item: HistoryItem) {
         history.removeAll { $0.movie.identity == item.movie.identity }
         resumes = resumes.filter { !$0.key.hasPrefix("\(item.movie.siteKey)_\(item.movie.vodId)_") }
@@ -689,7 +866,8 @@ final class AppStore: ObservableObject {
         }
         let snapshot = AppSnapshot(configs: sanitizedConfigs, activeConfigID: activeConfigID,
                                    activeSiteKey: activeSiteKey, favorites: favorites,
-                                   history: history, resumes: resumes, settings: settings)
+                                   history: history, resumes: resumes, settings: settings,
+                                   watchlist: watchlist, playlistBookmarks: playlistBookmarks)
         do {
             try fileStore.save(snapshot)
         } catch {
@@ -802,7 +980,8 @@ final class AppStore: ObservableObject {
         }
         let snapshot = AppSnapshot(configs: exported, activeConfigID: activeConfigID,
                                    activeSiteKey: activeSiteKey, favorites: favorites,
-                                   history: history, resumes: resumes, settings: settings)
+                                   history: history, resumes: resumes, settings: settings,
+                                   watchlist: watchlist, playlistBookmarks: playlistBookmarks)
         var package = BackupPackage()
         package.includesCredentials = includeCredentials
         package.snapshot = snapshot
@@ -843,6 +1022,8 @@ final class AppStore: ObservableObject {
         favorites = snapshot.favorites
         history = snapshot.history
         resumes = snapshot.resumes
+        watchlist = snapshot.watchlist
+        playlistBookmarks = snapshot.playlistBookmarks
         settings = snapshot.settings
         // persist() 会把带回来的 token/password 重新写进 Keychain
         persist()

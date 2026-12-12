@@ -25,6 +25,7 @@
     "products": [
       {
         "name": "default",
+        "signingConfig": "default",
         "compatibleSdkVersion": "26.0.0",
         "targetSdkVersion": "26.0.0",
         "runtimeOS": "HarmonyOS",
@@ -41,6 +42,21 @@
       },
       {
         "name": "release"
+      }
+    ],
+    "signingConfigs": [
+      {
+        "name": "default",
+        "type": "HarmonyOS",
+        "material": {
+          "certpath": "/Users/Rodger/.ohos/config/default_RRVideo_kw5FN3dPYx6jyLrJhyC-t--xhUjP677lYQKFofKHQWc=.cer",
+          "keyAlias": "debugKey",
+          "keyPassword": "0000001BC01195F2E750020537E3DA421632097C23AB591A164297DEFA6EBABB1358A4789236F57DB064A0",
+          "profile": "/Users/Rodger/.ohos/config/default_RRVideo_kw5FN3dPYx6jyLrJhyC-t--xhUjP677lYQKFofKHQWc=.p7b",
+          "signAlg": "SHA256withECDSA",
+          "storeFile": "/Users/Rodger/.ohos/config/default_RRVideo_kw5FN3dPYx6jyLrJhyC-t--xhUjP677lYQKFofKHQWc=.p12",
+          "storePassword": "0000001B55C29DEA8D1D22DE68C4991D6F97699E61BACBBA560268C0A05C0490B1244F66E0FBE657FAACB7"
+        }
       }
     ]
   },

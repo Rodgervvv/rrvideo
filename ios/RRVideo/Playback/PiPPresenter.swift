@@ -14,6 +14,7 @@ import UIKit
 ///    PiP 立刻断掉；用常驻图层则「收起播放页 → 悬浮窗继续放」才成立。
 /// 3. PiP 在后台继续放，必须有 `UIBackgroundModes = audio`（Info.plist）与
 ///    `AVAudioSession(.playback)`（`PlaybackHost.configureAudioSession` 已设）。
+@MainActor
 final class PiPPresenter: NSObject {
     static let shared = PiPPresenter()
 
@@ -51,7 +52,7 @@ final class PiPPresenter: NSObject {
 
     // MARK: - 起停
 
-    func start() {
+    func start() async {
         guard Self.isSupported else {
             lastError = "此设备不支持画中画"
             RLog.playback.error("pip unavailable: not supported")
@@ -71,15 +72,22 @@ final class PiPPresenter: NSObject {
             onChange?()
             return
         }
-        guard layer.isReadyForDisplay else {
-            lastError = "画面还没就绪，稍后再试"
-            RLog.playback.error("""
-                pip unavailable: layer not ready \
+        if !layer.isReadyForDisplay {
+            // 图层就绪与点击有一拍延迟（起播瞬间/刚转场回来最常见）：短暂等它就绪再试，
+            // 而不是直接报失败让用户再点一次。
+            RLog.playback.info("""
+                pip layer not ready, waiting \
                 (status=\(player.currentItem?.status.rawValue ?? -1, privacy: .public) \
                 inWindow=\(self.hostView?.window != nil, privacy: .public))
                 """)
-            onChange?()
-            return
+            let becameReady = await waitLayerReady(layer, timeout: 1.5)
+            guard becameReady else {
+                lastError = "画面还没就绪，稍后再试"
+                RLog.playback.error("pip unavailable: layer still not ready after 1.5s")
+                onChange?()
+                return
+            }
+            RLog.playback.info("pip layer became ready")
         }
         let control = controller ?? makeController(layer: layer)
         guard let control else {
@@ -107,6 +115,17 @@ final class PiPPresenter: NSObject {
     func stop() {
         guard isActive else { return }
         controller?.stopPictureInPicture()
+    }
+
+    /// 等 AVPlayerLayer 就绪（`isReadyForDisplay`）。100ms 一拍轮询，超时按当前值返回。
+    /// 只在主线程使用 —— 图层状态的读写都在主线程。
+    private func waitLayerReady(_ layer: AVPlayerLayer, timeout: TimeInterval) async -> Bool {
+        let deadline = Date().addingTimeInterval(timeout)
+        while Date() < deadline {
+            if layer.isReadyForDisplay { return true }
+            try? await Task.sleep(nanoseconds: 100_000_000)
+        }
+        return layer.isReadyForDisplay
     }
 
     // MARK: - 常驻图层
@@ -154,7 +173,9 @@ private final class PiPHostLayerView: UIView {
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 }
 
-extension PiPPresenter: AVPictureInPictureControllerDelegate {
+// AVKit 的 delegate 回调固定在主线程派发，与类的 @MainActor 隔离一致；
+// @preconcurrency 声明这一事实，消除「conformance crosses into main actor」警告。
+extension PiPPresenter: @preconcurrency AVPictureInPictureControllerDelegate {
     func pictureInPictureControllerWillStartPictureInPicture(_ controller: AVPictureInPictureController) {
         isActive = true
         RLog.playback.info("pip will start")

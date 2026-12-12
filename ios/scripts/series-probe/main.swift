@@ -2,7 +2,8 @@ import Foundation
 
 // 首页「多季合并」的离线回归。
 //
-// 拿 App 里真实的 `Core/TitleKey.swift` + `Core/SeriesMerge.swift` 编成 macOS 可执行文件跑断言。
+// 拿 App 里真实的 `Core/TitleKey.swift` + `Core/SeriesSeasons.swift` 编成 macOS 可执行文件跑断言。
+// 2026-12-06：首页聚合（SeriesMerge）已移除，这里只保留标题归一与「详情页跨源找季」的回归。
 // 这里错了不会崩，只会**静默把 S2 的卡并到 S1 上**（点进去看到错季的源），
 // 所以关键边界必须锁死。
 
@@ -70,11 +71,10 @@ check("去尾部年份", base("庆余年 2026") == "庆余年", "\(base("庆余�
 check("过短时回退原片名", base("三") == "三")
 check("空串安全", base("") == "")
 
-// MARK: - 聚合
 
-print("== 跨源多季合并 ==")
-func make(_ name: String, site: String, vod: String, pic: String = "", year: String = "",
-          remarks: String = "") -> Movie {
+print("== 搜索/详情多季拆组 ==")
+func make(_ name: String, site: String, vod: String, pic: String = "",
+          year: String = "", remarks: String = "") -> Movie {
     var movie = Movie()
     movie.name = name
     movie.siteKey = site
@@ -85,47 +85,6 @@ func make(_ name: String, site: String, vod: String, pic: String = "", year: Str
     return movie
 }
 
-let input: [Movie] = [
-    make("庆余年 第一季", site: "a", vod: "1", pic: "p1", year: "2019"),
-    make("庆余年 第一季", site: "b", vod: "2", pic: "p2"),           // 同季异源
-    make("庆余年第二季", site: "a", vod: "3", pic: "p3", year: "2024", remarks: "更新至36集"),
-    make("庆余年第二季", site: "a", vod: "3"),                       // 同源同 vodId 重复
-    make("三", site: "a", vod: "9"),                                // 不可聚合
-    make("另一部剧", site: "b", vod: "10", pic: "p4")
-]
-let groups = SeriesMerge.merge(input, currentSiteKey: "a")
-
-let qy = groups.first { $0.key == key("庆余年") }
-check("合并成一张系列卡", qy != nil)
-check("共 2 季", qy?.seasonCount == 2, "\(qy?.seasonCount ?? -1)")
-check("季号有序", qy?.seasons.map(\.season) == [1, 2], "\(qy?.seasons.map(\.season) ?? [])")
-check("季内同源去重", qy?.seasons.last?.movies.count == 1, "\(qy?.seasons.last?.movies.count ?? -1)")
-check("第一季两条源都在", qy?.seasons.first?.movies.count == 2, "\(qy?.seasons.first?.movies.count ?? -1)")
-check("源数 = 2", qy?.sourceCount == 2, "\(qy?.sourceCount ?? -1)")
-check("展示名用基名", qy?.name == "庆余年", qy?.name ?? "nil")
-check("备注择优取「更新」", qy?.remarks == "更新至36集", qy?.remarks ?? "nil")
-check("不可聚合的单独成卡", groups.contains { $0.name == "三" })
-check("另一部剧独立", groups.contains { $0.name == "另一部剧" })
-check("总卡数 3（庆余年 / 三 / 另一部剧）", groups.count == 3, "\(groups.count)")
-
-// 代表条：优先当前片源
-check("代表条优先当前源", qy?.pick.siteKey == "a", qy?.pick.siteKey ?? "nil")
-check("代表条是该源更完整的那条", qy?.pick.vodId == "3" || qy?.pick.vodId == "1",
-      "\(qy?.pick.vodId ?? "nil")")
-
-// 徽章文案
-check("多季标签", qy?.seasonLabels == ["第1季", "第2季"], "\(qy?.seasonLabels ?? [])")
-let single = SeriesMerge.merge([make("某部电影", site: "a", vod: "5")], currentSiteKey: "a").first
-check("单季无季标签", single?.seasons.first?.label(total: 1) == "")
-
-// 空输入不崩
-check("空输入返回空", SeriesMerge.merge([], currentSiteKey: nil).isEmpty)
-// 全部不可聚合时不能丢内容
-let allShort = SeriesMerge.merge([make("三", site: "a", vod: "1"), make("四", site: "b", vod: "2")],
-                                 currentSiteKey: nil)
-check("不可聚合内容一条不丢", allShort.count == 2, "\(allShort.count)")
-
-print("== 搜索/详情多季拆组 ==")
 let seasonPool = [
     make("纸牌屋 第一季", site: "a", vod: "1", pic: "p1", year: "2013"),
     make("纸牌屋 第二季", site: "a", vod: "2", pic: "p2", year: "2014"),

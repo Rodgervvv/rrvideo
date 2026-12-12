@@ -1,5 +1,10 @@
 import Foundation
 
+/// 在 `@Sendable` 闭包里回写实测延迟用的容器（Swift 不允许在泛型函数内嵌类型）。
+private final class LatencyBox: @unchecked Sendable {
+    var ms = 0
+}
+
 /// 取数派发层。**所有源侧取数都必须经过这里**，这样调度预算与健康记录只有一个落点。
 final class SourceService: @unchecked Sendable {
     let cms = CMSClient()
@@ -73,10 +78,20 @@ final class SourceService: @unchecked Sendable {
     ///     `isContentFailure: true` 单独上报）
     private func scheduled<T: Sendable>(_ site: Site, isProbe: Bool,
                                         _ work: @escaping @Sendable () async throws -> T) async throws -> T {
-        let started = Date()
+        // ★2026-12-01：延迟只算**真正发请求**的时间，不含在 `SourceScheduler` 里排队等并发槽的时间。
+        //   以前从 acquire 之前开始计时，搜 29 个源时排在后面的源会被前面的队列拖成「慢源」，
+        //   换源列表里的延迟就失去参考价值（健康评分也被同样污染）。
+        let box = LatencyBox()
         do {
-            let value = try await SourceScheduler.run(site: site, isProbe: isProbe) { try await work() }
-            let latency = Int(Date().timeIntervalSince(started) * 1000)
+            let value = try await SourceScheduler.run(site: site, isProbe: isProbe) {
+                let started = Date()
+                defer { box.ms = Int(Date().timeIntervalSince(started) * 1000) }
+                return try await work()
+            }
+            let latency = box.ms
+            #if DEBUG
+            print("[src] \(site.key) OK \(latency)ms")
+            #endif
             SourceHealthStore.shared.recordSuccess(key: site.key, latencyMs: latency)
             return value
         } catch {
@@ -84,6 +99,9 @@ final class SourceService: @unchecked Sendable {
             SourceHealthStore.shared.recordFailure(key: site.key,
                                                    failureClass: failureClass,
                                                    isOnline: isOnline)
+            #if DEBUG
+            print("[src] \(site.key) FAIL \(failureClass): \(error.localizedDescription)")
+            #endif
             throw error
         }
     }
@@ -184,19 +202,56 @@ final class PlaybackResolver: @unchecked Sendable {
             .replacingOccurrences(of: "\\/", with: "/")
             .replacingOccurrences(of: "\\u0026", with: "&")
             .replacingOccurrences(of: "&amp;", with: "&")
-        let pattern = #"(?:https?:)?//[^\s"'<>]+"#
-        guard let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]) else {
-            return nil
-        }
-        let range = NSRange(normalized.startIndex..<normalized.endIndex, in: normalized)
-        let matches = regex.matches(in: normalized, options: [], range: range)
+        // ★2026-11-30 修复「分享页里是相对路径 → 整源都不能播」：
+        //   非凡资源（ffzy）这类源的播放页只给 `const url = "/20261117/xxx/index.m3u8?sign=…"`，
+        //   以前的正则只认 `http(s)://` 和 `//host/…`，页面相对路径一条都匹配不上，
+        //   解析必然抛 noPlayableURL —— 该源下**所有**视频都播不了（真机实测复现）。
+        //   现在额外扫页面相对路径（/…），按分享页自己的 origin 补成绝对地址。
+        let absolutePattern = #"(?:https?:)?//[^\s"'<>]+"#
+        let relativePattern = #""/[^\s"'<>]+?(?:\.m3u8|\.mp4)[^\s"'<>]*""#
         var candidates: [String] = []
-        for match in matches {
-            guard let matchRange = Range(match.range, in: normalized) else { continue }
-            var value = String(normalized[matchRange])
-            value = value.trimmingCharacters(in: CharacterSet(charactersIn: ");,"))
-            if value.hasPrefix("//") { value = "\(baseURL.scheme ?? "https"):\(value)" }
-            if !candidates.contains(value) { candidates.append(value) }
+
+        func collect(pattern: String) {
+            guard let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive])
+            else { return }
+            let range = NSRange(normalized.startIndex..<normalized.endIndex, in: normalized)
+            for match in regex.matches(in: normalized, options: [], range: range) {
+                guard let matchRange = Range(match.range, in: normalized) else { continue }
+                var value = String(normalized[matchRange])
+                value = value.trimmingCharacters(in: CharacterSet(charactersIn: "\");,"))
+                if value.hasPrefix("//") { value = "\(baseURL.scheme ?? "https"):\(value)" }
+                if !candidates.contains(value) { candidates.append(value) }
+            }
+        }
+        collect(pattern: absolutePattern)
+        // 页面相对路径（含引号包裹，取出内容后相对于分享页 origin 解析）。
+        if let regex = try? NSRegularExpression(pattern: relativePattern, options: [.caseInsensitive]) {
+            let range = NSRange(normalized.startIndex..<normalized.endIndex, in: normalized)
+            for match in regex.matches(in: normalized, options: [], range: range) {
+                guard let matchRange = Range(match.range, in: normalized) else { continue }
+                var value = String(normalized[matchRange])
+                value = value.trimmingCharacters(in: CharacterSet(charactersIn: "\");,"))
+                if let absolute = URL(string: value, relativeTo: baseURL)?.absoluteURL,
+                   absolute.scheme == "http" || absolute.scheme == "https" {
+                    let string = absolute.absoluteString
+                    if !candidates.contains(string) { candidates.append(string) }
+                }
+            }
+        }
+        // 页面里还可能直接给不带引号的相对路径（脚本里拼接的字符串）。
+        if let regex = try? NSRegularExpression(pattern: #"(?<![:/])\/[^\s"'<>]+\.(?:m3u8|mp4)[^\s"'<>]*"#,
+                                                 options: [.caseInsensitive]) {
+            let range = NSRange(normalized.startIndex..<normalized.endIndex, in: normalized)
+            for match in regex.matches(in: normalized, options: [], range: range) {
+                guard let matchRange = Range(match.range, in: normalized) else { continue }
+                var value = String(normalized[matchRange])
+                value = value.trimmingCharacters(in: CharacterSet(charactersIn: "\");,"))
+                if let absolute = URL(string: value, relativeTo: baseURL)?.absoluteURL,
+                   absolute.scheme == "http" || absolute.scheme == "https" {
+                    let string = absolute.absoluteString
+                    if !candidates.contains(string) { candidates.append(string) }
+                }
+            }
         }
         let hls = candidates.first { $0.lowercased().contains(".m3u8") }
         let mp4 = candidates.first { $0.lowercased().contains(".mp4") }

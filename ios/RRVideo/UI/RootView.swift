@@ -30,12 +30,12 @@ struct RootView: View {
                 .tabItem { Label("我的", systemImage: "person.crop.circle") }
                 .tag(AppRouter.Tab.mine)
 
-                NavigationStack(path: router.binding(for: .search)) {
-                    SearchView()
+                NavigationStack(path: router.binding(for: .settings)) {
+                    SettingsView()
                         .navigationDestination(for: Route.self) { destination($0) }
                 }
-                .tabItem { Label("搜索", systemImage: "magnifyingglass") }
-                .tag(AppRouter.Tab.search)
+                .tabItem { Label("设置", systemImage: "gearshape.fill") }
+                .tag(AppRouter.Tab.settings)
             }
             .tint(AppTheme.accent)
             .background(
@@ -67,6 +67,22 @@ struct RootView: View {
             await runSearchDiagnostics(keyword: args[index + 1])
         }
         #endif
+        // 首页右上角「搜索」：弹出独立搜索页（原搜索 Tab 撤掉后的入口）。
+        // ★2026-11-29 二改：搜索页整体交给 **NavigationStack + 原生 .searchable** ——
+        //   系统搜索栏、取消键、键盘、滚动物理全部系统管理；`.searchable` 必须依附
+        //   导航栏，所以 sheet 内容包一层 NavigationStack（无标题，只有搜索栏）。
+        .sheet(isPresented: $router.showSearch) {
+            NavigationStack {
+                SearchView()
+            }
+            .presentationDragIndicator(.visible)
+            .presentationBackground {
+                ZStack {
+                    Rectangle().fill(.thickMaterial)
+                    Rectangle().fill(Color.black.opacity(0.60))
+                }
+            }
+        }
         .fullScreenCover(isPresented: $playback.isFullPlayerPresented) {
             PlayerScreen()
         }
@@ -110,8 +126,6 @@ struct RootView: View {
             CategoryView(route: info)
         case .detail(let movie):
             DetailView(movie: movie)
-        case .seriesDetail(let route):
-            DetailView(movie: route.movie, seasons: route.seasons)
         case .search:
             SearchView()
         case .mine:
@@ -122,6 +136,16 @@ struct RootView: View {
             MyListView(mode: .history)
         case .settings:
             SettingsView()
+        case .preferences:
+            PreferenceView()
+        case .tasteProfile:
+            TasteProfileView()
+        case .playlist(let playlist):
+            PlaylistDetailView(playlist: playlist)
+        case .posterGrid(let route):
+            PosterGridView(route: route)
+        case .watchlist:
+            WatchlistView()
         case .configs, .sourceManage:
             ConfigListView()
         case .sources(let configID):

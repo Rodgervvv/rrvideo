@@ -1,10 +1,28 @@
 import SwiftUI
 import Combine
 
+// MARK: - 全局提示体系（2026-11-29 规范化）
+//
+// 全 App 只保留三种「向用户说话」的形式，样式统一：
+//
+// | 级别 | 形式 | 用在哪 |
+// |---|---|---|
+// | toast | `ToastView` 胶囊（页面底部居中 / 播放器顶部），2.2s 自动消失 | 瞬时、无需决策的反馈：已复制、已切换、已清空… |
+// | 弹窗 | **系统 `.alert`**（本文件统一托管 `showAlert`/`confirm`/`showPrompt`） | 需要用户做决定：删除确认、导入确认、重命名输入… |
+// | 通知/状态纽 | 页面内持久胶囊（`AdSkipTipPill`、投屏徽标等） | 持续状态：广告跳过中、正在投屏… |
+//
+// ★弹窗一律用系统 alert：横竖屏、深色模式、动态字体、VoiceOver、旋转转场全部由系统适配，
+//   不再自绘 AlertCard（旧自绘卡片在旋转/横屏下需要手工处理，且和播放器里的系统弹窗两套样式）。
+// ★播放器（fullScreenCover）与 sheet 会盖住本文件的 DialogOverlay，
+//   所以播放器内的 toast 由 `PlayerScreen` 用**同一个 ToastView** 自行渲染（位置在顶部）。
+// ★AlertItem 的动作最多 2 个（取消 + 确认）：系统 alert 的按钮由静态 builder 构造，
+//   当前全仓用量（showAlert=1 个按钮 / confirm=2 个按钮）都满足。
+
 struct ToastItem: Identifiable, Equatable {
     let id = UUID()
     var text: String
     var icon: String?
+    var level: ToastLevel = .info
 }
 
 struct AlertAction: Identifiable {
@@ -40,9 +58,9 @@ final class DialogCenter: ObservableObject {
 
     private var toastTask: Task<Void, Never>?
 
-    func showToast(_ text: String, icon: String? = nil) {
+    func showToast(_ text: String, icon: String? = nil, level: ToastLevel = .info) {
         toastTask?.cancel()
-        let item = ToastItem(text: text, icon: icon)
+        let item = ToastItem(text: text, icon: icon, level: level)
         withAnimation(.easeOut(duration: 0.18)) { toast = item }
         toastTask = Task { [weak self] in
             try? await Task.sleep(nanoseconds: 2_200_000_000)
@@ -97,157 +115,85 @@ final class DialogCenter: ObservableObject {
 
 // MARK: - 弹层容器
 
+/// 全局弹层：toast 胶囊 + 统一托管的**系统弹窗**（alert / 带输入框的 prompt）。
+///
+/// 两个 `.alert` 必须挂在**两个不同的视图节点**上（同一节点挂两个会互相顶掉）：
+/// alert 挂 toast 层，prompt 挂一个透明的基础层。
 struct DialogOverlay: View {
     @EnvironmentObject private var dialogs: DialogCenter
+    /// prompt 输入内容（系统 alert 里的 TextField 需要外部状态承接）。
+    @State private var promptText = ""
 
     var body: some View {
         ZStack {
-            if let alert = dialogs.alert {
-                Color.black.opacity(0.42).ignoresSafeArea()
-                    .transition(.opacity)
-                    .onTapGesture { dismissAlert() }
-                AlertCard(item: alert) { dismissAlert() }
-                    .transition(.scale(scale: 0.94).combined(with: .opacity))
-            }
-            if let prompt = dialogs.prompt {
-                Color.black.opacity(0.42).ignoresSafeArea()
-                    .transition(.opacity)
-                PromptCard(item: prompt) { dismissPrompt() }
-                    .transition(.scale(scale: 0.94).combined(with: .opacity))
-            }
+            toastLayer
+                .alert(dialogs.alert?.title ?? "",
+                       isPresented: Binding(
+                           get: { dialogs.alert != nil },
+                           set: { if !$0 { dialogs.alert = nil } })
+                ) {
+                    alertButtons
+                } message: {
+                    Text(dialogs.alert?.message ?? "")
+                }
+
+            promptBase
+        }
+        .animation(.easeOut(duration: 0.2), value: dialogs.toast?.id)
+        .onChange(of: dialogs.prompt?.id) { _, _ in
+            promptText = dialogs.prompt?.initial ?? ""
+        }
+    }
+
+    private var toastLayer: some View {
+        ZStack {
             if let toast = dialogs.toast {
                 VStack {
                     Spacer()
-                    ToastView(text: toast.text, icon: toast.icon)
+                    ToastView(text: toast.text, icon: toast.icon, level: toast.level)
                         .padding(.bottom, 110)
                         .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
                 .allowsHitTesting(false)
             }
         }
-        .animation(.easeOut(duration: 0.2), value: dialogs.alert?.id)
-        .animation(.easeOut(duration: 0.2), value: dialogs.prompt?.id)
-        .animation(.easeOut(duration: 0.2), value: dialogs.toast?.id)
     }
 
-    private func dismissAlert() {
-        withAnimation(.easeIn(duration: 0.15)) { dialogs.alert = nil }
-    }
-
-    private func dismissPrompt() {
-        withAnimation(.easeIn(duration: 0.15)) { dialogs.prompt = nil }
-    }
-}
-
-private struct AlertCard: View {
-    var item: AlertItem
-    var dismiss: () -> Void
-
-    var body: some View {
-        VStack(spacing: 0) {
-            VStack(spacing: 8) {
-                Text(item.title)
-                    .font(.system(size: AppTheme.fsTitle, weight: .semibold))
-                    .foregroundStyle(AppTheme.text)
-                if !item.message.isEmpty {
-                    Text(item.message)
-                        .font(.system(size: AppTheme.fsBody))
-                        .foregroundStyle(AppTheme.secondary)
-                        .multilineTextAlignment(.center)
-                        .fixedSize(horizontal: false, vertical: true)
+    /// prompt 宿主：透明、不可交互，只作为第二个系统 alert 的挂载节点。
+    private var promptBase: some View {
+        Color.clear
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .allowsHitTesting(false)
+            .alert(dialogs.prompt?.title ?? "",
+                   isPresented: Binding(
+                       get: { dialogs.prompt != nil },
+                       set: { if !$0 { dialogs.prompt = nil } })
+            ) {
+                TextField(dialogs.prompt?.placeholder ?? "", text: $promptText)
+                Button("取消", role: .cancel) {}
+                Button(dialogs.prompt?.confirmTitle ?? "确定") {
+                    let item = dialogs.prompt
+                    let value = promptText.trimmingCharacters(in: .whitespacesAndNewlines)
+                    dialogs.prompt = nil
+                    item?.onSubmit(value)
                 }
+            } message: {
+                Text(dialogs.prompt?.message ?? "")
             }
-            .padding(.horizontal, 22)
-            .padding(.top, 22)
-            .padding(.bottom, 20)
+    }
 
-            Divider().overlay(AppTheme.divider)
-
-            HStack(spacing: 0) {
-                ForEach(item.actions) { action in
-                    Button {
-                        dismiss()
-                        action.action()
-                    } label: {
-                        Text(action.title)
-                            .font(.system(size: AppTheme.fsSubtitle, weight: .medium))
-                            .foregroundStyle(action.destructive ? AppTheme.red : AppTheme.accent)
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 14)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    if action.id != item.actions.last?.id {
-                        Divider().frame(height: 44).overlay(AppTheme.divider)
-                    }
-                }
+    /// 系统 alert 的按钮：最多 2 个（取消 + 确认），1 个时按默认按钮。
+    @ViewBuilder
+    private var alertButtons: some View {
+        if let actions = dialogs.alert?.actions {
+            if actions.count >= 2 {
+                Button(actions[0].title, role: .cancel) { actions[0].action() }
+                Button(actions[1].title,
+                       role: actions[1].destructive ? .destructive : nil) { actions[1].action() }
+            } else if let only = actions.first {
+                Button(only.title,
+                       role: only.destructive ? .destructive : nil) { only.action() }
             }
         }
-        .frame(width: 290)
-        .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(AppTheme.surface))
-        .shadow(color: .black.opacity(0.28), radius: 30, y: 12)
-    }
-}
-
-private struct PromptCard: View {
-    var item: PromptItem
-    var dismiss: () -> Void
-    @State private var text: String = ""
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            VStack(alignment: .leading, spacing: 6) {
-                Text(item.title)
-                    .font(.system(size: AppTheme.fsTitle, weight: .semibold))
-                    .foregroundStyle(AppTheme.text)
-                if !item.message.isEmpty {
-                    Text(item.message)
-                        .font(.system(size: AppTheme.fsBody))
-                        .foregroundStyle(AppTheme.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-            }
-
-            Group {
-                if item.secure {
-                    SecureField(item.placeholder, text: $text)
-                } else {
-                    TextField(item.placeholder, text: $text)
-                }
-            }
-            .textInputAutocapitalization(.never)
-            .autocorrectionDisabled()
-            .font(.system(size: AppTheme.fsSubtitle))
-            .foregroundStyle(AppTheme.text)
-            .padding(.horizontal, 12)
-            .padding(.vertical, 10)
-            .background(RoundedRectangle(cornerRadius: 8).fill(AppTheme.surfaceRaised))
-
-            HStack(spacing: 10) {
-                Button("取消") { dismiss() }
-                    .font(.system(size: AppTheme.fsSubtitle, weight: .medium))
-                    .foregroundStyle(AppTheme.secondary)
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 10)
-                    .background(RoundedRectangle(cornerRadius: 9).fill(AppTheme.surfaceRaised))
-                    .pressable(0.97)
-                Button(item.confirmTitle) {
-                    let value = text.trimmingCharacters(in: .whitespacesAndNewlines)
-                    dismiss()
-                    item.onSubmit(value)
-                }
-                .font(.system(size: AppTheme.fsSubtitle, weight: .semibold))
-                .foregroundStyle(.white)
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 10)
-                .background(RoundedRectangle(cornerRadius: 9).fill(AppTheme.accent))
-                .pressable(0.97)
-            }
-        }
-        .padding(20)
-        .frame(width: 320)
-        .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(AppTheme.surface))
-        .shadow(color: .black.opacity(0.28), radius: 30, y: 12)
-        .onAppear { text = item.initial }
     }
 }

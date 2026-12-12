@@ -2,11 +2,29 @@ import SwiftUI
 
 // MARK: - 首页
 
+/// 首页容器：按「设置 → 内容与推荐 → 新版首页」开关，选择经典单源首页或海报墙。
+/// 2026-12-06：首页多源聚合已整块移除；海报墙（v2）是新的可选首页，默认关。
+struct HomeView: View {
+    @EnvironmentObject private var store: AppStore
+
+    var body: some View {
+        Group {
+            if store.settings.posterWallEnabled {
+                PosterWallHomeView()
+            } else {
+                ClassicHomeView()
+            }
+        }
+    }
+}
+
+// MARK: - 经典首页（原 HomeView 主体）
+
 /// 结构：沉浸 Hero → 继续观看 → 媒体类型 → 最新影视。
 ///
 /// 顶部不再有任何悬浮控件：搜索与「我的」是系统 TabView 的两个页签，片源胶囊浮在 Hero 左上角。
 /// 所以这里没有顶栏、没有滚动渐变的玻璃条；Hero 顶部让出 28pt，再从上往下淡入。
-struct HomeView: View {
+struct ClassicHomeView: View {
     @EnvironmentObject private var store: AppStore
     @EnvironmentObject private var router: AppRouter
     @EnvironmentObject private var dialogs: DialogCenter
@@ -59,7 +77,7 @@ struct HomeView: View {
                 }
                 .refreshable {
                     if let site {
-                        await model.refresh(site: site, allSites: store.playableSites)
+                        await model.refresh(site: site)
                     }
                 }
                 .ignoresSafeArea(edges: .top)
@@ -89,11 +107,11 @@ struct HomeView: View {
                 seedHeroCovers()
                 enqueueVisibleHeroCovers()
             }
-            .task(id: "\(site?.key ?? "none")|\(store.settings.aggregateEnabled)") {
+            .task(id: "\(site?.key ?? "none")|\(store.settings.preferredGenres.joined(separator: ","))") {
                 guard let site else { return }
                 heroIndex = 0
-                await model.start(site: site, allSites: store.playableSites,
-                                  aggregate: store.settings.aggregateEnabled)
+                await model.start(site: site,
+                                  preferredGenres: store.settings.preferredGenres)
                 // 首屏数据到位后立即吃一轮缓存 + 预取，别等低清上报。
                 seedHeroCovers()
                 enqueueVisibleHeroCovers()
@@ -156,9 +174,9 @@ struct HomeView: View {
         .accessibilityLabel("选择片源")
     }
 
-    /// 顶栏片源按钮文案：单源显示当前源；聚合模式显示「全源聚合」。
+    /// 顶栏片源按钮文案：显示当前源。
     private var sourceToolbarTitle: String {
-        let name = model.aggregate ? "全源聚合" : (site?.presentableName ?? "选择片源")
+        let name = site?.presentableName ?? "选择片源"
         return name.count > 10 ? String(name.prefix(10)) + "…" : name
     }
 
@@ -753,8 +771,7 @@ struct HomeView: View {
     ///   会把「电影解说」混进电影、「两性课堂」塞进更多，点进去标题和内容对不上。
     ///   聚合模式（多源）不显示这一块：各源分类 id 不同，只按名字对齐必然混内容。
     private var typeEntries: [MediaTypeEntry] {
-        guard !model.aggregate else { return [] }
-        return MediaTypeEntry.build(from: model.classes)
+        MediaTypeEntry.build(from: model.classes)
     }
 
     @ViewBuilder
@@ -781,7 +798,7 @@ struct HomeView: View {
             // 指示器那行 8pt + 这里 4pt = 12pt，与「继续观看」那侧（8 + 4）完全一致。
             .padding(.top, 4)
             .padding(.bottom, 20)
-        } else if model.isLoading && !model.aggregate && model.classes.isEmpty {
+        } else if model.isLoading && model.classes.isEmpty {
             mediaTypeSkeleton
         }
     }
@@ -849,7 +866,7 @@ struct HomeView: View {
         } else if let error = model.errorText, model.movies.isEmpty {
             ErrorStateView(title: "加载失败", message: error) {
                 guard let site else { return }
-                Task { await model.refresh(site: site, allSites: store.playableSites) }
+                Task { await model.refresh(site: site) }
             }
             .padding(.top, 10)
             .padding(.bottom, 28)
@@ -867,34 +884,13 @@ struct HomeView: View {
                 .padding(.horizontal, 16)
 
                 LazyVGrid(columns: gridColumns, spacing: 16) {
-                    if model.aggregate {
-                        // 聚合模式：同一部剧的各季并成一张系列卡（共N季 / N个源 角标）。
-                        // 单源模式仍走 PosterCard —— 单源每一季本来就是独立条目，合并会少掉入口。
-                        ForEach(model.seriesGroups) { group in
-                            SeriesCard(group: group, width: 112, altPics: altPics(of: group)) {
-                                // 带各季进详情：合并后一张卡只带一个条目，若不带 seasons
-                                // 第 2 季反而不可达（比合并前更难用）。
-                                router.push(.seriesDetail(SeriesRoute(movie: group.pick,
-                                                                      seasons: seasonRefs(of: group))))
-                            }
-                            .onAppear {
-                                if group.id == model.seriesGroups.last?.id {
-                                    Task { await model.loadMore() }
-                                }
-                            }
+                    ForEach(model.movies) { movie in
+                        PosterCard(movie: movie, width: 112) {
+                            router.push(.detail(movie))
                         }
-                    } else {
-                        ForEach(model.movies) { movie in
-                            PosterCard(movie: movie,
-                                       showSource: model.aggregate,
-                                       sourceName: store.site(for: movie.siteKey)?.name,
-                                       width: 112) {
-                                router.push(.detail(movie))
-                            }
-                            .onAppear {
-                                if movie.id == model.movies.last?.id {
-                                    Task { await model.loadMore() }
-                                }
+                        .onAppear {
+                            if movie.id == model.movies.last?.id {
+                                Task { await model.loadMore() }
                             }
                         }
                     }
@@ -916,31 +912,6 @@ struct HomeView: View {
 
     private var gridColumns: [GridItem] {
         [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)]
-    }
-
-    /// 把系列卡的各季转成 `SeasonRef`：每季取代表条目（优先当前片源）。
-    /// 与鸿蒙 `NewHomeView.seasonRefsOf` 等价。
-    private func seasonRefs(of group: SeriesGroup) -> [SeasonRef] {
-        let current = site?.key
-        return group.seasons.map { season in
-            let pick = season.movies.first { $0.siteKey == current } ?? season.movies[0]
-            return SeasonRef(season: season.season,
-                             movie: pick,
-                             label: season.label(total: group.seasonCount))
-        }
-    }
-
-    /// 系列卡的备选海报：同一部剧在其它源的海报地址（最多 3 个）。
-    /// 某个源图床不可达时（实测有站会「连接被重置」），换另一个源的图，避免整张卡空着。
-    private func altPics(of group: SeriesGroup) -> [String] {
-        var out: [String] = []
-        for season in group.seasons {
-            for movie in season.movies where out.count < 3 {
-                let pic = movie.pic
-                if !pic.isEmpty, pic != group.pic, !out.contains(pic) { out.append(pic) }
-            }
-        }
-        return out
     }
 
     // MARK: 定时轮播

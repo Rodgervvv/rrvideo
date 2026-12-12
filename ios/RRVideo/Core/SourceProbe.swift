@@ -25,6 +25,9 @@ final class SourceProbe: @unchecked Sendable {
     private let network = NetworkClient.shared
 
     /// T1：只测延迟与有效性。
+    /// ★2026-11-30 修复误判：`ac=list` 没有 class 时退回 `ac=videolist` 再试一次——
+    ///   只支持 videolist 的正常 CMS 源之前会被 T1 判失败、第一次就进「不可用」
+    ///   （对齐 `CMSClient.fetchClasses` 的回退行为）。
     func probeLatency(site: Site) async -> ProbeResult {
         let started = Date()
         do {
@@ -48,8 +51,27 @@ final class SourceProbe: @unchecked Sendable {
                 let root = try JSONCleaner.object(from: trimmed)
                 count = root.array("class").count
             }
+            if count > 0 {
+                return ProbeResult(siteKey: site.key, tier: .t1, ok: true, latencyMs: latency,
+                                   itemCount: count)
+            }
+            // ac=list 没有 class：videolist 回退（只要能取回一页列表就算源活着）。
+            let fallbackURL = CMSClient.join(site.api, "ac=videolist&pg=1")
+            let page = try await network.fetchText(urlString: fallbackURL, site: site, timeout: 8)
+            let pageTrimmed = page.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !pageTrimmed.isEmpty, !JSONCleaner.isHTMLPage(pageTrimmed) else {
+                return ProbeResult(siteKey: site.key, tier: .t1, ok: false, latencyMs: latency,
+                                   failureClass: "empty", message: "响应为空")
+            }
+            let pageCount: Int
+            if pageTrimmed.hasPrefix("<") {
+                pageCount = (try? CMSXMLParser.parseClasses(pageTrimmed))?.count ?? 0
+            } else {
+                let pageRoot = try JSONCleaner.object(from: pageTrimmed)
+                pageCount = pageRoot.array("list").count
+            }
             return ProbeResult(siteKey: site.key, tier: .t1, ok: true, latencyMs: latency,
-                               itemCount: count)
+                               itemCount: pageCount)
         } catch {
             return ProbeResult(siteKey: site.key, tier: .t1, ok: false, latencyMs: nil,
                                failureClass: (error as? RRVideoError)?.failureClass ?? "net",

@@ -1,0 +1,600 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>首页 v2 海报墙 · 设计提案</title>
+<style>
+*{box-sizing:border-box}
+:root{--bg:#08080a;--panel:#121214;--panel2:#17171a;--line:#26262b;--text:#ededf2;--sec:#9a9aa5;--ter:#63636e;--accent:#ff6a00;--gold:#ffb400;--green:#46a758;--red:#e5484d;--blue:#6e9bea}
+html{scroll-behavior:smooth}
+body{margin:0;background:var(--bg);color:var(--text);font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","PingFang SC","Helvetica Neue",sans-serif;line-height:1.7;-webkit-font-smoothing:antialiased}
+body::before{content:"";position:fixed;inset:0;z-index:-1;pointer-events:none;background:radial-gradient(1000px 520px at 12% -8%,rgba(255,106,0,.14),transparent 62%),radial-gradient(800px 500px at 92% 6%,rgba(70,167,88,.08),transparent 60%),linear-gradient(rgba(255,255,255,.022) 1px,transparent 1px),linear-gradient(90deg,rgba(255,255,255,.022) 1px,transparent 1px);background-size:auto,auto,68px 68px,68px 68px}
+.page{max-width:1180px;margin:0 auto;padding:64px 26px 110px}
+header.hero{position:relative;padding:18px 0 36px;border-bottom:1px solid var(--line)}
+.eyebrow{display:flex;gap:10px;align-items:center;color:var(--accent);font-size:12px;font-weight:700;letter-spacing:.16em;text-transform:uppercase}
+.eyebrow i{width:26px;height:1px;background:var(--accent);display:inline-block}
+h1{font-size:52px;line-height:1.08;letter-spacing:-.03em;margin:18px 0 16px;font-weight:800}
+h1 em{font-style:normal;color:var(--accent)}
+.lede{max-width:780px;color:var(--sec);font-size:16px;line-height:1.85;margin:0}
+.metarow{display:flex;flex-wrap:wrap;gap:8px;margin-top:22px}
+.pill{font-size:11.5px;color:var(--sec);border:1px solid var(--line);background:var(--panel);padding:5px 11px;border-radius:999px}
+.pill.hot{color:var(--accent);border-color:rgba(255,106,0,.35);background:rgba(255,106,0,.08)}
+.toc{display:flex;flex-wrap:wrap;gap:6px 18px;padding:18px 0 8px;margin-bottom:18px;border-bottom:1px solid var(--line);font-size:12.5px}
+.toc a{color:var(--ter);text-decoration:none;transition:color .2s}
+.toc a:hover{color:var(--accent)}
+section{padding:42px 0 6px}
+.sec-head{display:flex;gap:14px;align-items:baseline;margin-bottom:20px}
+.num{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px;color:var(--accent);letter-spacing:.12em;min-width:34px}
+.sec-head h2{font-size:24px;letter-spacing:-.02em;margin:0 0 6px;font-weight:700}
+.sec-head p{margin:0;color:var(--sec);font-size:13.5px;max-width:760px}
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:14px}
+.card{background:linear-gradient(180deg,var(--panel2),var(--panel));border:1px solid var(--line);border-radius:16px;padding:18px 18px 16px}
+.card .k{font-size:10.5px;color:var(--ter);letter-spacing:.14em;text-transform:uppercase;margin-bottom:8px}
+.card h3{font-size:15px;margin:0 0 6px;font-weight:650}
+.card p{margin:0;color:var(--sec);font-size:12.5px;line-height:1.75}
+.callout{border-left:2px solid var(--accent);background:linear-gradient(90deg,rgba(255,106,0,.09),transparent 55%);border-radius:0 12px 12px 0;padding:14px 18px;margin:16px 0;color:var(--sec);font-size:13px}
+.callout b{color:var(--text)}
+table{width:100%;border-collapse:collapse;font-size:13px;margin:10px 0 6px}
+th{text-align:left;color:var(--ter);font-weight:600;font-size:11px;letter-spacing:.08em;text-transform:uppercase;padding:10px 12px;border-bottom:1px solid var(--line);white-space:nowrap}
+td{padding:11px 12px;border-bottom:1px solid rgba(255,255,255,.05);color:var(--sec);vertical-align:top}
+td b,td strong{color:var(--text);font-weight:600}
+tr:hover td{background:rgba(255,255,255,.02)}
+.ok{color:var(--green);font-weight:700}
+.no{color:var(--red);font-weight:700}
+.warn{color:var(--gold);font-weight:700}
+.mono{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:11.5px;color:#c9c9d2;background:rgba(255,255,255,.04);padding:2px 6px;border-radius:5px}
+.diagram{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:20px 22px;overflow:auto;color:#b9b9c4;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px;line-height:1.8;white-space:pre}
+.screens{display:flex;flex-wrap:wrap;gap:30px 28px;justify-content:center;align-items:flex-start}
+figure.dev{margin:6px 0 26px;width:326px}
+.bezel{position:relative;width:326px;height:664px;background:#050506;border:7px solid #232327;border-radius:44px;box-shadow:0 34px 90px rgba(0,0,0,.62),inset 0 0 0 1px #000;overflow:hidden}
+.screen{position:absolute;inset:0;background:var(--bg);overflow:hidden}
+.island{position:absolute;top:8px;left:50%;transform:translateX(-50%);width:80px;height:20px;background:#000;border-radius:12px;z-index:9}
+.sb{height:31px;display:flex;align-items:center;justify-content:space-between;padding:0 20px;font-size:9px;color:#d8d8df;letter-spacing:.02em;position:relative;z-index:8}
+.sb .right{display:flex;gap:5px;align-items:center;opacity:.85}
+.phone-body{padding:0 13px}
+.pnav{display:flex;align-items:center;justify-content:space-between;height:34px;margin-top:2px}
+.pnav .t{font-size:17px;font-weight:750;letter-spacing:-.01em}
+.pnav .icons{display:flex;gap:12px;color:var(--sec);font-size:14px}
+.modes{display:flex;gap:6px;margin:10px 0 12px;overflow:hidden}
+.mode{font-size:10px;padding:5px 11px;border-radius:999px;background:var(--panel2);color:var(--sec);border:1px solid transparent;white-space:nowrap}
+.mode.on{background:rgba(255,106,0,.13);color:var(--accent);border-color:rgba(255,106,0,.32);font-weight:650}
+.mode-line{display:flex;gap:14px;font-size:10.5px;color:var(--ter);border-bottom:1px solid var(--line);margin-bottom:12px;padding-bottom:7px}
+.mode-line .on{color:var(--text);font-weight:650;position:relative}
+.mode-line .on:after{content:"";position:absolute;left:0;right:0;bottom:-8px;height:1.5px;background:var(--accent);border-radius:2px}
+.greet{font-size:19px;font-weight:750;letter-spacing:-.02em;margin:2px 0 2px}
+.greet-sub{font-size:9px;color:var(--ter);margin-bottom:11px}
+.hero{position:relative;height:142px;border-radius:12px;overflow:hidden;background:linear-gradient(125deg,#2b1c38 0%,#5d3c76 45%,#b0615d 100%);border:1px solid rgba(255,255,255,.08);margin-bottom:12px}
+.hero:before{content:"";position:absolute;right:-28px;top:-34px;width:150px;height:200px;border-radius:10px;background:linear-gradient(160deg,#3a2a4d,#a96a91);transform:rotate(9deg);opacity:.88;box-shadow:0 18px 36px rgba(0,0,0,.4)}
+.hero:after{content:"";position:absolute;inset:0;background:linear-gradient(90deg,rgba(8,8,10,.92) 0%,rgba(8,8,10,.55) 52%,rgba(8,8,10,.05) 100%)}
+.hero .inner{position:absolute;left:12px;right:12px;bottom:12px;z-index:2}
+.hero .badge{display:inline-block;font-size:8px;letter-spacing:.12em;color:var(--accent);background:rgba(255,106,0,.14);border:1px solid rgba(255,106,0,.3);border-radius:999px;padding:2px 7px;margin-bottom:6px}
+.hero .ht{font-size:17px;font-weight:800;line-height:1.2;text-shadow:0 2px 14px rgba(0,0,0,.6)}
+.hero .hm{font-size:8.5px;color:#c6c6cf;margin-top:3px}
+.hero .cta{display:inline-flex;align-items:center;gap:4px;margin-top:7px;font-size:8.5px;font-weight:650;color:#fff;background:rgba(255,106,0,.9);border-radius:999px;padding:4px 9px}
+.sec-title{display:flex;align-items:baseline;justify-content:space-between;margin:12px 0 7px}
+.sec-title .s{font-size:11px;font-weight:700}
+.sec-title .more{font-size:8px;color:var(--ter)}
+.wall2{display:grid;grid-template-columns:repeat(2,1fr);gap:8px 9px}
+.wall3{display:grid;grid-template-columns:repeat(3,1fr);gap:8px 8px}
+.pcell{min-width:0}
+.poster{position:relative;border-radius:8px;overflow:hidden;background:linear-gradient(155deg,var(--a),var(--b));isolation:isolate}
+.poster:before{content:"";position:absolute;right:-22%;top:-18%;width:85%;height:75%;border-radius:50%;background:radial-gradient(circle,rgba(255,255,255,.26),transparent 66%);z-index:0}
+.poster:after{content:"";position:absolute;inset:auto 0 0 0;height:58%;background:linear-gradient(transparent,rgba(0,0,0,.7));z-index:1}
+.poster .cap{position:absolute;left:6px;right:6px;bottom:5px;z-index:2;font-size:8.5px;font-weight:650;color:#fff;line-height:1.25;text-shadow:0 1px 6px rgba(0,0,0,.75);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.poster .score{position:absolute;right:5px;top:5px;z-index:3;font-size:8px;font-weight:750;color:#ffd98f;background:rgba(0,0,0,.62);padding:2px 5px;border-radius:999px;backdrop-filter:blur(4px)}
+.poster .live{position:absolute;left:5px;top:5px;z-index:3;display:flex;align-items:center;gap:3px;font-size:7px;font-weight:650;color:#dff5e2;background:rgba(0,0,0,.55);border-radius:999px;padding:2px 5px}
+.poster .live i{width:4px;height:4px;border-radius:50%;background:var(--green);display:inline-block}
+.ptitle{font-size:9.5px;font-weight:600;line-height:1.35;margin-top:5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pmeta{font-size:8px;color:var(--ter);line-height:1.4;margin-top:1px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.chips{display:flex;flex-wrap:wrap;gap:5px;margin:4px 0 10px}
+.chip{font-size:8.5px;padding:4px 8px;border-radius:999px;background:var(--panel2);border:1px solid var(--line);color:var(--sec);white-space:nowrap}
+.chip.on{color:var(--accent);border-color:rgba(255,106,0,.4);background:rgba(255,106,0,.1);font-weight:650}
+.rail{display:flex;gap:8px;overflow:hidden;margin-bottom:12px}
+.rail .pcell{width:90px;flex:0 0 90px}
+.rail .poster{height:128px}
+.tabbar{position:absolute;left:0;right:0;bottom:0;height:47px;background:rgba(12,12,14,.94);border-top:1px solid var(--line);display:flex;justify-content:space-around;align-items:center;font-size:8.5px;color:var(--ter);z-index:7}
+.tabbar .on{color:var(--accent);font-weight:650}
+.tabbar span{display:flex;flex-direction:column;align-items:center;gap:2px}
+.tabbar i{width:16px;height:1.5px;background:currentColor;opacity:.5;display:block}
+figcaption{margin-top:12px;font-size:12px;color:var(--sec);line-height:1.65}
+figcaption b{display:block;color:var(--text);font-size:13px;margin-bottom:3px}
+figcaption .tag{display:inline-block;margin-right:6px;font-size:9px;color:var(--accent);border:1px solid rgba(255,106,0,.3);border-radius:999px;padding:1px 7px;vertical-align:1px}
+.note{font-size:12px;color:var(--ter);margin-top:8px}
+.split{height:1px;background:var(--line);margin:34px 0}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:22px}
+@media(max-width:760px){.two{grid-template-columns:1fr}h1{font-size:38px}.page{padding:40px 16px 80px}}
+.timeline{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:12px}
+.phase{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:15px}
+.phase .p{font-size:10px;color:var(--accent);letter-spacing:.12em;font-weight:700}
+.phase h4{font-size:13px;margin:5px 0 6px}
+.phase p{font-size:11.5px;color:var(--sec);margin:0;line-height:1.7}
+.phase .d{font-size:10px;color:var(--ter);margin-top:8px}
+.questions{display:grid;gap:10px}
+.q{display:flex;gap:12px;background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:13px 15px;font-size:13px;color:var(--sec)}
+.q b{color:var(--text);font-weight:600;flex:0 0 auto}
+.q .rec{color:var(--accent);font-size:11px;margin-left:auto;white-space:nowrap}
+footer{margin-top:50px;padding-top:24px;border-top:1px solid var(--line);color:var(--ter);font-size:11.5px;display:flex;justify-content:space-between;gap:20px;flex-wrap:wrap}
+.food{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px}
+.food .item{border:1px solid var(--line);border-radius:10px;padding:10px 12px;background:var(--panel)}
+.food .item b{display:block;font-size:12px;margin-bottom:3px}
+.food .item span{font-size:11px;color:var(--sec)}
+.colgrid{display:grid;grid-template-columns:repeat(2,1fr);gap:8px}
+.colcard{border:1px solid var(--line);border-radius:10px;overflow:hidden;background:var(--panel2)}
+.mosaic{display:grid;grid-template-columns:1.5fr 1fr;grid-template-rows:1fr 1fr;height:88px;gap:1px;background:#000}
+.mosaic .m{background:linear-gradient(155deg,var(--a),var(--b))}
+.mosaic .m:first-child{grid-row:1/3}
+.colbody{padding:6px 7px 7px}
+.colbody b{display:block;font-size:9.5px;line-height:1.3}
+.colbody span{font-size:7.5px;color:var(--ter)}
+.dim{position:absolute;inset:0;background:rgba(0,0,0,.6);z-index:6}
+.sheet{position:absolute;left:0;right:0;bottom:0;background:#141416;border-radius:20px 20px 0 0;padding:10px 14px 16px;border-top:1px solid rgba(255,255,255,.08);z-index:8;height:78%}
+.grab{width:34px;height:4px;border-radius:99px;background:#3a3a40;margin:0 auto 10px}
+.rrow{display:flex;gap:9px;align-items:flex-start}
+.rposter{width:58px;height:84px;border-radius:7px;background:linear-gradient(155deg,#3b2b52,#8b5fbf);flex:0 0 auto;position:relative}
+.rposter:after{content:"";position:absolute;inset:auto 0 0 0;height:48%;background:linear-gradient(transparent,rgba(0,0,0,.5))}
+.rt{font-size:14px;font-weight:750}
+.rmeta{font-size:8px;color:var(--sec);margin-top:2px}
+.rintro{font-size:8.5px;color:var(--sec);line-height:1.6;margin:8px 0}
+.progress{height:3px;background:#26262b;border-radius:99px;margin:8px 0 9px;overflow:hidden}
+.progress i{display:block;width:34%;height:100%;background:var(--accent);border-radius:99px}
+.match{border:1px solid var(--line);border-radius:8px;padding:7px 8px;margin-top:6px;display:flex;gap:8px;align-items:center}
+.match b{font-size:9px;flex:1}
+.match span{font-size:7.5px;color:var(--ter)}
+.match .go{font-size:8px;color:var(--green);font-weight:700}
+.pbtn{display:flex;gap:6px;margin-top:9px}
+.pbtn .b{flex:1;text-align:center;font-size:9px;font-weight:650;border-radius:8px;padding:8px 0;background:var(--accent);color:#fff}
+.pbtn .b.ghost{background:var(--panel2);color:var(--sec);border:1px solid var(--line)}
+.plhead{display:flex;gap:10px;align-items:center;margin-bottom:9px}
+.plmosaic{width:104px;height:70px;flex:0 0 auto;display:flex;gap:2px;border-radius:8px;overflow:hidden}
+.plmosaic i{flex:1;background:linear-gradient(155deg,var(--a,#3b2b52),var(--b,#8b5fbf));display:block}
+.plhead .t{font-size:13px;font-weight:750;line-height:1.2}
+.plhead .s{font-size:8px;color:var(--ter);margin-top:3px}
+.desc{font-size:8.5px;color:var(--sec);line-height:1.6;margin:0 0 8px}
+.rank{position:absolute;left:5px;top:5px;z-index:3;font-size:9px;font-weight:800;color:#fff;background:rgba(0,0,0,.62);border-radius:5px;padding:1px 5px}
+.pref-group{margin-bottom:12px}
+.glabel{font-size:9px;font-weight:700;color:var(--text);margin:0 0 5px;display:flex;justify-content:space-between}
+.glabel span{font-size:7.5px;color:var(--ter);font-weight:400}
+</style>
+</head>
+<body>
+<div class="page">
+<header class="hero">
+  <div class="eyebrow"><i></i>RR影视 · iOS · 设计提案</div>
+  <h1>首页 v2：<em>海报墙</em></h1>
+  <p class="lede">聚合首页整块移除。新的首屏由豆瓣 + TMDB 双主源共同策展，IMDb 补榜单、AniList 补动画；同一条目字段级择优，英文/日文内容在端侧翻译成中文。海报点开时才去你的片源里匹配可播条目。</p>
+  <div class="metarow">
+    <span class="pill hot">已定方向</span>
+    <span class="pill">2026-12-06</span>
+    <span class="pill">未实现</span>
+    <span class="pill">豆瓣 + TMDB 双主源</span>
+    <span class="pill">系统本地翻译</span>
+    <span class="pill">开关默认关闭</span>
+  </div>
+</header>
+
+<nav class="toc">
+  <a href="#summary">摘要</a>
+  <a href="#switch">开关与拆除</a>
+  <a href="#screens">页面结构</a>
+  <a href="#modes">推荐模式</a>
+  <a href="#data">数据源实测</a>
+  <a href="#arch">技术架构</a>
+  <a href="#plan">实施计划</a>
+  <a href="#risk">风险</a>
+  <a href="#ask">已定方向</a>
+</nav>
+
+<section id="summary">
+  <div class="sec-head"><span class="num">01</span><div><h2>摘要</h2><p>一句话：首页从“源驱动”改成“编辑策展驱动”，播放仍由现有片源完成。</p></div></div>
+  <div class="cards">
+    <div class="card"><div class="k">Switch</div><h3>新版首页开关</h3><p>设置 → 内容与推荐。关闭时保持现有单源首页；打开即海报墙。聚合相关设置与代码整体消失。</p></div>
+    <div class="card"><div class="k">Sources</div><h3>媒体站做目录</h3><p>豆瓣：榜单 / 标签 / 详情 / 封面（已实测）。IMDb：高分、热门、剧集榜。AniList：当季 / 年份 / 题材动画。</p></div>
+    <div class="card"><div class="k">Modes</div><h3>四种推荐模式</h3><p>精选 · 类型 · 年代 · 片单。片单再分榜单、主题、地区、当季，全部落到同一套海报墙。</p></div>
+    <div class="card"><div class="k">Resolve</div><h3>点开才找片源</h3><p>目录条目不等于可播放。点击时跨源搜索、按标题 + 年份 + 季号评分，结果缓存 24 小时。</p></div>
+  </div>
+  <div class="callout"><b>关键取舍：</b>不预解析整屏（12 张海报 × 12 个源 = 144 次搜索）。只做“可见条目按需解析 + 缓存”，首页加载不被片源速度拖死。</div>
+</section>
+
+<section id="switch">
+  <div class="sec-head"><span class="num">02</span><div><h2>开关、拆除与边界</h2><p>聚合模式整块删除；“搜索按片聚合”和“分类子类聚合”不是同一个东西，保留。</p></div></div>
+  <div class="two">
+    <div>
+      <table>
+        <tr><th>聚合遗留</th><th>处理</th></tr>
+        <tr><td><span class="mono">aggregateEnabled</span> / <span class="mono">aggregateSiteLimit</span> / <span class="mono">aggregateAcrossRepos</span></td><td>设置字段、CodingKeys、LooseSettings 解码全部删除</td></tr>
+        <tr><td><span class="mono">SeriesMerge.swift</span> / <span class="mono">SeriesGroup</span> / <span class="mono">SeriesCard</span></td><td>整文件 / 组件删除；<b>TitleKey / SeriesSeasons 保留</b></td></tr>
+        <tr><td><span class="mono">HomeFeedModel.aggregate</span> / seriesGroups / 多源合并</td><td>恢复单源 start/refresh/fetchPages</td></tr>
+        <tr><td><span class="mono">SourcePlanner.aggregateSites</span> / <span class="mono">AppStore.aggregateSites</span></td><td>删除（无其它调用方）</td></tr>
+        <tr><td>设置页“聚合首页 / 聚合源数量”；选源时自动关聚合</td><td>删除</td></tr>
+        <tr><td><span class="mono">.seriesDetail</span> 路由 / <span class="mono">SeriesRoute</span></td><td>删除；详情页自动找季不受影响</td></tr>
+        <tr><td><span class="mono">scripts/series-probe</span></td><td>去掉 SeriesMerge 编译与断言，保留 TitleKey 测试</td></tr>
+      </table>
+      <div class="callout"><b>保留：</b>搜索页按片聚合、分类页薄父类子类聚合、换源、自动兜底、<span class="mono">mergeRepoLimit</span>（多仓导入合并，和首页聚合无关）。</div>
+    </div>
+    <div>
+      <div class="card" style="margin-bottom:12px">
+        <div class="k">Settings</div>
+        <h3>设置 › 内容与推荐</h3>
+        <div style="display:flex;justify-content:space-between;align-items:center;padding:9px 0;border-bottom:1px solid rgba(255,255,255,.06);font-size:12.5px"><span>海报墙首页</span><span style="width:34px;height:19px;border-radius:999px;background:var(--accent);position:relative"><i style="position:absolute;right:2px;top:2px;width:15px;height:15px;border-radius:50%;background:#fff;display:block"></i></span></div>
+        <div style="display:flex;justify-content:space-between;padding:9px 0;border-bottom:1px solid rgba(255,255,255,.06);font-size:12.5px;color:var(--sec)"><span>海报墙数据源</span><span>豆瓣 · TMDB · IMDb · AniList ›</span></div>
+        <div style="display:flex;justify-content:space-between;padding:9px 0;border-bottom:1px solid rgba(255,255,255,.06);font-size:12.5px;color:var(--sec)"><span>TMDB 读访问令牌 / Key</span><span>已配置 ›</span></div>
+        <div style="display:flex;justify-content:space-between;padding:9px 0;border-bottom:1px solid rgba(255,255,255,.06);font-size:12.5px;color:var(--sec)"><span>翻译</span><span>系统本地 · 中文 ›</span></div>
+        <div style="display:flex;justify-content:space-between;padding:9px 0;font-size:12.5px;color:var(--sec)"><span>Trakt Client ID</span><span>未设置 ›</span></div>
+        <div style="padding-top:8px;font-size:10.5px;color:var(--ter)">开关默认关；原“聚合首页 / 聚合源数量”两行已移除。</div>
+      </div>
+      <div class="card">
+        <div class="k">State</div>
+        <h3>开关语义</h3>
+        <p><b>关</b>：现有经典单源首页（Hero / 继续观看 / 媒体类型 / 最新影视）。<br><b>开</b>：海报墙首页。<br>切换即时生效；偏好与片单缓存保留。首次打开若口味为空，顶部出现一张可关闭的“设置口味”引导卡。</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section id="screens">
+  <div class="sec-head"><span class="num">03</span><div><h2>页面结构</h2><p>首屏以海报为主：一张编辑精选 + 双列大海报，模式条负责切换内容组织方式。以下为关键页面线框。</p></div></div>
+  <div class="screens">
+    <figure class="dev">
+      <div class="bezel"><div class="screen">
+        <div class="island"></div>
+        <div class="sb"><span>9:41</span><span class="right">5G ▮</span></div>
+        <div class="phone-body">
+          <div class="pnav"><div class="t">发现</div><div class="icons">⌕ ☰</div></div>
+          <div class="greet">今晚，看点好的</div>
+          <div class="greet-sub">12月5日 周五 · 豆瓣 / IMDb 片单</div>
+          <div class="modes"><span class="mode on">精选</span><span class="mode">类型</span><span class="mode">年代</span><span class="mode">片单</span></div>
+          <div class="hero">
+            <div class="inner">
+              <div class="badge">本周主打 · 编辑精选</div>
+              <div class="ht">沙丘：第三部分</div>
+              <div class="hm">豆瓣 8.7 · TMDB 8.6 · 2026 · 科幻</div>
+              <div class="cta">在 12 个片源中查找 →</div>
+            </div>
+          </div>
+          <div class="sec-title"><span class="s">为你推荐 · 因为你在看《繁花》</span><span class="more">换一批</span></div>
+          <div class="wall2">
+            <div class="pcell"><div class="poster" style="--a:#3b2b52;--b:#8b5fbf;height:174px"><span class="score">8.7</span><span class="live"><i></i>可播</span><span class="cap">沙丘：第三部分</span></div><div class="ptitle">沙丘：第三部分</div><div class="pmeta">2026 · 科幻 / 冒险</div></div>
+            <div class="pcell"><div class="poster" style="--a:#123a4a;--b:#2f8fa8;height:174px"><span class="score">8.9</span><span class="cap">幕府将军</span></div><div class="ptitle">幕府将军</div><div class="pmeta">2024 · 剧情 / 历史</div></div>
+            <div class="pcell"><div class="poster" style="--a:#4a2a1e;--b:#b06a3a;height:174px"><span class="score">9.4</span><span class="live"><i></i>可播</span><span class="cap">星际穿越</span></div><div class="ptitle">星际穿越</div><div class="pmeta">2014 · 科幻 / 冒险</div></div>
+            <div class="pcell"><div class="poster" style="--a:#1e2f1a;--b:#568a46;height:174px"><span class="score">9.7</span><span class="cap">肖申克的救赎</span></div><div class="ptitle">肖申克的救赎</div><div class="pmeta">1994 · 剧情 / 犯罪</div></div>
+          </div>
+        </div>
+        <div class="tabbar"><span class="on"><i></i>影视</span><span><i></i>我的</span><span><i></i>设置</span></div>
+      </div></div>
+      <figcaption><span class="tag">① 首屏</span><b>精选：海报墙直接开场</b>全宽编辑精选卡 + 双列大海报。第一屏能看到 5 张以上海报；往下依次是继续观看、各片单行、探索片单。</figcaption>
+    </figure>
+
+    <figure class="dev">
+      <div class="bezel"><div class="screen">
+        <div class="island"></div>
+        <div class="sb"><span>9:41</span><span class="right">5G ▮</span></div>
+        <div class="phone-body">
+          <div class="pnav"><div class="t">发现</div><div class="icons">⌕ ☰</div></div>
+          <div class="greet">按类型找片</div>
+          <div class="greet-sub">分类来自豆瓣 / AniList，不再读当前片源的 class 表</div>
+          <div class="modes"><span class="mode">精选</span><span class="mode on">类型</span><span class="mode">年代</span><span class="mode">片单</span></div>
+          <div class="chips"><span class="chip on">全部</span><span class="chip">电影</span><span class="chip">剧集</span><span class="chip">动画</span><span class="chip">综艺</span><span class="chip">纪录片</span></div>
+          <div class="chips"><span class="chip on">科幻</span><span class="chip">悬疑</span><span class="chip">犯罪</span><span class="chip">爱情</span><span class="chip">喜剧</span><span class="chip">动作</span><span class="chip">奇幻</span><span class="chip">恐怖</span><span class="chip">历史</span><span class="chip">战争</span></div>
+          <div class="sec-title"><span class="s">科幻 · 高分</span><span class="more">排序：评分 ▾</span></div>
+          <div class="wall3">
+            <div class="pcell"><div class="poster" style="--a:#2a1e3a;--b:#6e5ab0;height:120px"><span class="score">9.4</span><span class="cap">星际穿越</span></div><div class="ptitle">星际穿越</div></div>
+            <div class="pcell"><div class="poster" style="--a:#1e2a4a;--b:#4a6ab0;height:120px"><span class="score">9.4</span><span class="cap">盗梦空间</span></div><div class="ptitle">盗梦空间</div></div>
+            <div class="pcell"><div class="poster" style="--a:#3a1e2a;--b:#a0456a;height:120px"><span class="score">9.0</span><span class="cap">黑客帝国</span></div><div class="ptitle">黑客帝国</div></div>
+            <div class="pcell"><div class="poster" style="--a:#3a3220;--b:#9a8a4a;height:120px"><span class="score">8.8</span><span class="cap">沙丘 2</span></div><div class="ptitle">沙丘 2</div></div>
+            <div class="pcell"><div class="poster" style="--a:#1e3a34;--b:#3f8a78;height:120px"><span class="score">8.7</span><span class="cap">阿凡达：水之道</span></div><div class="ptitle">阿凡达：水之道</div></div>
+            <div class="pcell"><div class="poster" style="--a:#3a1e1e;--b:#a04a4a;height:120px"><span class="score">8.5</span><span class="cap">流浪地球 2</span></div><div class="ptitle">流浪地球 2</div></div>
+          </div>
+          <div class="sec-title"><span class="s">科幻 · 热门新作</span><span class="more">全部 ›</span></div>
+          <div class="rail">
+            <div class="pcell"><div class="poster" style="--a:#1e2a4a;--b:#4a6ab0"><span class="score">8.1</span><span class="cap">某种物质</span></div></div>
+            <div class="pcell"><div class="poster" style="--a:#3a1e2a;--b:#a0456a"><span class="score">7.9</span><span class="cap">异形：夺命舰</span></div></div>
+            <div class="pcell"><div class="poster" style="--a:#2a1e3a;--b:#6e5ab0"><span class="score">8.4</span><span class="cap">挑战者</span></div></div>
+          </div>
+        </div>
+        <div class="tabbar"><span class="on"><i></i>影视</span><span><i></i>我的</span><span><i></i>设置</span></div>
+      </div></div>
+      <figcaption><span class="tag">② 类型</span><b>内容形态 × 题材</b>两行筛选胶囊。默认选中偏好里的高权重题材；网格支持“口碑 / 热门 / 最新”排序与无限加载。</figcaption>
+    </figure>
+
+    <figure class="dev">
+      <div class="bezel"><div class="screen">
+        <div class="island"></div>
+        <div class="sb"><span>9:41</span><span class="right">5G ▮</span></div>
+        <div class="phone-body">
+          <div class="pnav"><div class="t">发现</div><div class="icons">⌕ ☰</div></div>
+          <div class="greet">按年代找片</div>
+          <div class="greet-sub">时间轴 + 年代编辑导读 + 子片单</div>
+          <div class="modes"><span class="mode">精选</span><span class="mode">类型</span><span class="mode on">年代</span><span class="mode">片单</span></div>
+          <div class="chips"><span class="chip">2026</span><span class="chip">2025</span><span class="chip">2020s</span><span class="chip">2010s</span><span class="chip">2000s</span><span class="chip on">1990s</span><span class="chip">1980s</span><span class="chip">更早</span></div>
+          <div style="border:1px solid var(--line);border-radius:10px;padding:10px 11px;background:linear-gradient(100deg,rgba(255,106,0,.1),rgba(20,20,23,.6));margin-bottom:11px">
+            <div style="font-size:12px;font-weight:750">1990 年代 · 编辑导读</div>
+            <div style="font-size:8.5px;color:var(--sec);line-height:1.6;margin-top:3px">港片黄金年代、好莱坞类型片与华语作者电影。先看高分代表作，再按地区与年份深入。</div>
+          </div>
+          <div class="sec-title"><span class="s">1990s 高分电影</span><span class="more">全部 ›</span></div>
+          <div class="rail">
+            <div class="pcell"><div class="poster" style="--a:#3a1e2a;--b:#a0456a"><span class="score">9.6</span><span class="cap">霸王别姬</span></div><div class="ptitle">霸王别姬</div></div>
+            <div class="pcell"><div class="poster" style="--a:#3a3220;--b:#9a8a4a"><span class="score">9.5</span><span class="cap">阿甘正传</span></div><div class="ptitle">阿甘正传</div></div>
+            <div class="pcell"><div class="poster" style="--a:#1e2f1a;--b:#568a46"><span class="score">9.4</span><span class="cap">这个杀手不太冷</span></div><div class="ptitle">这个杀手不太冷</div></div>
+          </div>
+          <div class="sec-title"><span class="s">1990s 华语经典</span><span class="more">全部 ›</span></div>
+          <div class="rail">
+            <div class="pcell"><div class="poster" style="--a:#2a1e3a;--b:#6e5ab0"><span class="score">9.2</span><span class="cap">重庆森林</span></div><div class="ptitle">重庆森林</div></div>
+            <div class="pcell"><div class="poster" style="--a:#1e3a34;--b:#3f8a78"><span class="score">9.2</span><span class="cap">活着</span></div><div class="ptitle">活着</div></div>
+            <div class="pcell"><div class="poster" style="--a:#1e2a4a;--b:#4a6ab0"><span class="score">9.0</span><span class="cap">阳光灿烂的日子</span></div><div class="ptitle">阳光灿烂的日子</div></div>
+          </div>
+          <div class="sec-title"><span class="s">1999 年度</span><span class="more">全部 ›</span></div>
+          <div class="rail">
+            <div class="pcell"><div class="poster" style="--a:#3a1e1e;--b:#a04a4a"><span class="score">9.4</span><span class="cap">搏击俱乐部</span></div><div class="ptitle">搏击俱乐部</div></div>
+            <div class="pcell"><div class="poster" style="--a:#1e2a4a;--b:#4a6ab0"><span class="score">9.2</span><span class="cap">黑客帝国</span></div><div class="ptitle">黑客帝国</div></div>
+          </div>
+        </div>
+        <div class="tabbar"><span class="on"><i></i>影视</span><span><i></i>我的</span><span><i></i>设置</span></div>
+      </div></div>
+      <figcaption><span class="tag">③ 年代</span><b>时间轴 + 子片单</b>TMDB 提供完整年代（电影 + 剧集），豆瓣补充中文经典；TMDB 不可达时才降级为“电影全年代 + 剧集近年/经典”。</figcaption>
+    </figure>
+
+    <figure class="dev">
+      <div class="bezel"><div class="screen">
+        <div class="island"></div>
+        <div class="sb"><span>9:41</span><span class="right">5G ▮</span></div>
+        <div class="phone-body">
+          <div class="pnav"><div class="t" style="font-size:14px">‹ 片单</div><div class="icons">⌕</div></div>
+          <div class="greet" style="font-size:17px">片单广场</div>
+          <div class="greet-sub">编辑片单 + 榜单 + 地区 + 当季</div>
+          <div class="chips"><span class="chip on">全部</span><span class="chip">榜单</span><span class="chip">主题</span><span class="chip">地区</span><span class="chip">当季</span></div>
+          <div class="colgrid">
+            <div class="colcard"><div class="mosaic"><span class="m" style="--a:#3b2b52;--b:#8b5fbf"></span><span class="m" style="--a:#123a4a;--b:#2f8fa8"></span><span class="m" style="--a:#4a2a1e;--b:#b06a3a"></span></div><div class="colbody"><b>豆瓣电影 Top 250</b><span>250 部 · 豆瓣 · 每周更新</span></div></div>
+            <div class="colcard"><div class="mosaic"><span class="m" style="--a:#1e3a34;--b:#3f8a78"></span><span class="m" style="--a:#3a1e2a;--b:#a0456a"></span><span class="m" style="--a:#1e2a4a;--b:#4a6ab0"></span></div><div class="colbody"><b>IMDb Top 250</b><span>250 部 · IMDb · 高分榜</span></div></div>
+            <div class="colcard"><div class="mosaic"><span class="m" style="--a:#2a1e3a;--b:#6e5ab0"></span><span class="m" style="--a:#3a3220;--b:#9a8a4a"></span><span class="m" style="--a:#1e2f1a;--b:#568a46"></span></div><div class="colbody"><b>一周口碑榜</b><span>10 部 · 豆瓣 · 本周</span></div></div>
+            <div class="colcard"><div class="mosaic"><span class="m" style="--a:#3a1e1e;--b:#a04a4a"></span><span class="m" style="--a:#1e3a34;--b:#3f8a78"></span><span class="m" style="--a:#3b2b52;--b:#8b5fbf"></span></div><div class="colbody"><b>冷门佳片</b><span>20 部 · 豆瓣 · 主题</span></div></div>
+          </div>
+          <div class="sec-title" style="margin-top:12px"><span class="s">当季新番 · AniList</span><span class="more">全部 ›</span></div>
+          <div class="rail">
+            <div class="pcell"><div class="poster" style="--a:#3b2b52;--b:#8b5fbf"><span class="score">8.8</span><span class="cap">赛博朋克：边缘行者 2</span></div></div>
+            <div class="pcell"><div class="poster" style="--a:#123a4a;--b:#2f8fa8"><span class="score">8.5</span><span class="cap">药屋少女的呢喃 3</span></div></div>
+            <div class="pcell"><div class="poster" style="--a:#4a2a1e;--b:#b06a3a"><span class="score">8.2</span><span class="cap">胆大党 2</span></div></div>
+          </div>
+          <div class="sec-title"><span class="s">地区片单</span><span class="more">查看全部</span></div>
+          <div class="chips"><span class="chip">华语</span><span class="chip">港台</span><span class="chip">日韩</span><span class="chip">欧美</span><span class="chip">英国</span><span class="chip">法国</span></div>
+        </div>
+      </div></div>
+      <figcaption><span class="tag">④ 片单</span><b>片单广场</b>榜单、主题、地区、当季四组。每张卡是“海报拼贴 + 标题 + 数量 + 来源”，点进片单详情页。</figcaption>
+    </figure>
+
+    <figure class="dev">
+      <div class="bezel"><div class="screen">
+        <div class="island"></div>
+        <div class="sb"><span>9:41</span><span class="right">5G ▮</span></div>
+        <div class="phone-body">
+          <div class="pnav"><div class="t" style="font-size:13px">‹ 豆瓣电影 Top 250</div><div class="icons">⌕</div></div>
+          <div class="plhead">
+            <div class="plmosaic"><i style="--a:#3b2b52;--b:#8b5fbf"></i><i style="--a:#123a4a;--b:#2f8fa8"></i><i style="--a:#4a2a1e;--b:#b06a3a"></i></div>
+            <div><div class="t">豆瓣电影 Top 250</div><div class="s">250 部 · 豆瓣 · 每周更新</div></div>
+          </div>
+          <div class="desc">根据“看过”人数、评分、评价等因素，通过算法得出的电影综合排名。</div>
+          <div class="chips"><span class="chip on">全部</span><span class="chip">电影</span><span class="chip">剧集</span><span class="chip">只看可播放</span><span class="chip">排序：榜单</span></div>
+          <div class="wall3">
+            <div class="pcell"><div class="poster" style="--a:#3a3220;--b:#9a8a4a;height:112px"><span class="rank">#1</span><span class="score">9.7</span><span class="cap">肖申克的救赎</span></div></div>
+            <div class="pcell"><div class="poster" style="--a:#3a1e2a;--b:#a0456a;height:112px"><span class="rank">#2</span><span class="score">9.6</span><span class="cap">霸王别姬</span></div></div>
+            <div class="pcell"><div class="poster" style="--a:#123a4a;--b:#2f8fa8;height:112px"><span class="rank">#3</span><span class="score">9.5</span><span class="cap">泰坦尼克号</span></div></div>
+            <div class="pcell"><div class="poster" style="--a:#1e2f1a;--b:#568a46;height:112px"><span class="rank">#4</span><span class="score">9.5</span><span class="cap">阿甘正传</span></div></div>
+            <div class="pcell"><div class="poster" style="--a:#2a1e3a;--b:#6e5ab0;height:112px"><span class="rank">#5</span><span class="score">9.4</span><span class="cap">星际穿越</span></div></div>
+            <div class="pcell"><div class="poster" style="--a:#1e2a4a;--b:#4a6ab0;height:112px"><span class="rank">#6</span><span class="score">9.4</span><span class="cap">盗梦空间</span></div></div>
+            <div class="pcell"><div class="poster" style="--a:#3a1e1e;--b:#a04a4a;height:112px"><span class="rank">#7</span><span class="score">9.4</span><span class="cap">楚门的世界</span></div></div>
+            <div class="pcell"><div class="poster" style="--a:#1e3a34;--b:#3f8a78;height:112px"><span class="rank">#8</span><span class="score">9.4</span><span class="cap">千与千寻</span></div></div>
+            <div class="pcell"><div class="poster" style="--a:#3b2b52;--b:#8b5fbf;height:112px"><span class="rank">#9</span><span class="score">9.4</span><span class="cap">辛德勒的名单</span></div></div>
+          </div>
+          <div style="font-size:8px;color:var(--ter);text-align:center;margin-top:10px">加载更多…</div>
+        </div>
+      </div></div>
+      <figcaption><span class="tag">⑤ 片单详情</span><b>榜单 / 网格 / 只看可播放</b>榜单保留名次；主题片单不显示名次。打开“只看可播放”时，后台只解析当前可见范围，不阻塞整页。</figcaption>
+    </figure>
+
+    <figure class="dev">
+      <div class="bezel"><div class="screen">
+        <div class="island"></div>
+        <div class="sb"><span>9:41</span><span class="right">5G ▮</span></div>
+        <div class="phone-body" style="opacity:.3">
+          <div class="pnav"><div class="t" style="font-size:14px">‹ 豆瓣电影 Top 250</div><div class="icons">⌕</div></div>
+          <div class="wall3" style="margin-top:12px">
+            <div class="pcell"><div class="poster" style="--a:#3a3220;--b:#9a8a4a;height:112px"></div></div>
+            <div class="pcell"><div class="poster" style="--a:#3a1e2a;--b:#a0456a;height:112px"></div></div>
+            <div class="pcell"><div class="poster" style="--a:#123a4a;--b:#2f8fa8;height:112px"></div></div>
+            <div class="pcell"><div class="poster" style="--a:#1e2f1a;--b:#568a46;height:112px"></div></div>
+            <div class="pcell"><div class="poster" style="--a:#2a1e3a;--b:#6e5ab0;height:112px"></div></div>
+            <div class="pcell"><div class="poster" style="--a:#1e2a4a;--b:#4a6ab0;height:112px"></div></div>
+          </div>
+        </div>
+        <div class="dim"></div>
+        <div class="sheet">
+          <div class="grab"></div>
+          <div class="rrow">
+            <div class="rposter"></div>
+            <div><div class="rt">沙丘：第三部分</div><div class="rmeta">豆瓣 8.7 · TMDB 8.6 · 2026 · 科幻</div><div class="rmeta">丹尼斯·维伦纽瓦 / 提莫西·查拉梅</div></div>
+          </div>
+          <div class="rintro">保罗·厄崔迪与契妮联手，在复仇与预言之间走向沙丘的终局。简介来自媒体站，与片源条目无关。</div>
+          <div style="display:flex;justify-content:space-between;font-size:8.5px;color:var(--sec)"><span>正在 12 个片源中查找…</span><span>4 / 12</span></div>
+          <div class="progress"><i></i></div>
+          <div class="match"><b>源 A · 已完结</b><span>1080P · 匹配 96%</span><span class="go">✓</span></div>
+          <div class="match"><b>源 B · 更新至第 8 集</b><span>匹配 88%</span><span class="go">✓</span></div>
+          <div class="match" style="opacity:.55"><b>源 C</b><span>未找到</span><span>—</span></div>
+          <div class="pbtn"><div class="b">播放（源 A）</div><div class="b ghost">换一个来源</div></div>
+          <div style="font-size:8px;color:var(--ter);text-align:center;margin-top:8px">找不到？收藏到想看 · 手动搜索</div>
+        </div>
+      </div></div>
+      <figcaption><span class="tag">⑥ 找片源</span><b>目录 → 播放的桥</b>当前源优先，按标题 + 年份 + 季号评分；命中两个高置信源即可播放。结果正负都缓存，第二次点同一张海报是瞬时的。</figcaption>
+    </figure>
+
+    <figure class="dev">
+      <div class="bezel"><div class="screen">
+        <div class="island"></div>
+        <div class="sb"><span>9:41</span><span class="right">5G ▮</span></div>
+        <div class="phone-body">
+          <div class="pnav"><div class="t" style="font-size:14px">‹ 偏好与推荐</div><div class="icons">清空</div></div>
+          <div class="greet" style="font-size:16px">为海报墙选口味</div>
+          <div class="greet-sub">只影响推荐排序；不影响片源搜索与播放</div>
+          <div class="pref-group"><div class="glabel">内容形态 <span>多选</span></div><div class="chips"><span class="chip on">电影</span><span class="chip on">剧集</span><span class="chip">动画</span><span class="chip">综艺</span><span class="chip">纪录片</span></div></div>
+          <div class="pref-group"><div class="glabel">题材 <span>来自豆瓣 / AniList</span></div><div class="chips"><span class="chip on">科幻</span><span class="chip on">悬疑</span><span class="chip">犯罪</span><span class="chip">爱情</span><span class="chip">喜剧</span><span class="chip">动作</span><span class="chip">奇幻</span><span class="chip">恐怖</span><span class="chip">历史</span><span class="chip">战争</span><span class="chip">家庭</span><span class="chip">音乐</span></div></div>
+          <div class="pref-group"><div class="glabel">年代</div><div class="chips"><span class="chip on">2020s</span><span class="chip">2010s</span><span class="chip">2000s</span><span class="chip">90s</span><span class="chip">更早</span></div></div>
+          <div class="pref-group"><div class="glabel">地区</div><div class="chips"><span class="chip on">华语</span><span class="chip">日韩</span><span class="chip">欧美</span><span class="chip">其他</span></div></div>
+          <div class="pref-group"><div class="glabel">不想看 <span>硬过滤</span></div><div class="chips"><span class="chip">恐怖</span><span class="chip">惊悚</span><span class="chip">情色</span><span class="chip">短剧</span></div></div>
+          <div style="border-top:1px solid var(--line);padding-top:9px;font-size:8px;color:var(--ter);line-height:1.6">数据来源：豆瓣 · IMDb · AniList<br>偏好只保存在本机，不上传。</div>
+        </div>
+      </div></div>
+      <figcaption><span class="tag">⑦ 偏好</span><b>媒体站分类，而非片源分类</b>类型 / 年代 / 地区 / 内容形态全部来自媒体站目录；“不想看”是硬过滤，其余偏好只参与排序，避免页面被过滤空。</figcaption>
+    </figure>
+  </div>
+</section>
+
+<section id="modes">
+  <div class="sec-head"><span class="num">04</span><div><h2>推荐模式与内容配方</h2><p>模式不是“筛选器换皮”，每个模式有自己的编排逻辑和取数端点。</p></div></div>
+  <table>
+    <tr><th>模式</th><th>首屏形态</th><th>取数</th><th>交互</th></tr>
+    <tr><td><b>精选</b></td><td>编辑精选大卡 + 双列墙 + 片单行</td><td>TMDB trending + 豆瓣一周口碑 合并；IMDb Top 补榜</td><td>换一批、看全部、点海报找源</td></tr>
+    <tr><td><b>类型</b></td><td>内容形态 × 题材胶囊 + 三列网格</td><td>TMDB <span class="mono">discover</span> 为主；豆瓣标签补充/回退</td><td>口碑 / 热门 / 最新排序，无限加载</td></tr>
+    <tr><td><b>年代</b></td><td>时间轴 + 2–4 个子片单</td><td>TMDB 年份区间（电影 + 剧集）；豆瓣兜底</td><td>切年代、进子片单</td></tr>
+    <tr><td><b>片单</b></td><td>片单拼贴卡网格 + 片单详情</td><td>豆瓣 collection / TMDB 榜单 / IMDb chart / AniList season</td><td>榜单名次、只看可播放</td></tr>
+  </table>
+  <div class="callout"><b>双主源怎么合：</b>先按外部 ID / 标题 + 年份 + 类型匹配作品；同日再次出现时，中文标题择优、海报择优、评分选评价人数更多的一方、简介择优。低置信不合并，保留两张卡。英文/日文标题与简介在端侧翻译，卡片上标一个极小的“译”。</div>
+  <div class="food" style="margin-top:14px">
+    <div class="item"><b>榜单</b><span>豆瓣 Top250 · 一周口碑 · 热映 · IMDb Top250 · IMDb 热门 · 当季新番</span></div>
+    <div class="item"><b>主题</b><span>冷门佳片 · 治愈 · 女性 · 青春 · 家庭 · 公路 · 音乐 · 传记 · 历史 · 黑色电影</span></div>
+    <div class="item"><b>地区</b><span>华语 · 港台 · 日韩 · 欧美；剧集：美剧 / 韩剧 / 日剧 / 国产剧 / 英剧</span></div>
+    <div class="item"><b>当季</b><span>AniList 本季新番；豆瓣“日本动画”作为中文标题备份</span></div>
+  </div>
+  <div class="callout"><b>“为你推荐”怎么排：</b>评分 35% + 热度 20% + 偏好命中 20% + 新鲜度 15% + 历史/收藏相似 10%；同题材每 12 张最多 3 张，先按系列去重，再混排。偏好为空时退化为“编辑精选 + 热门”。</div>
+</section>
+
+<section id="data">
+  <div class="sec-head"><span class="num">05</span><div><h2>数据源与分工（2026-12-06 定稿）</h2><p>豆瓣 / IMDb / AniList 为本机实测；TMDB 2026-12-06 本机实测通过，Bearer 令牌与 v3 Key 均可用。</p></div></div>
+  <table>
+    <tr><th>数据源</th><th>角色 / 能力</th><th>状态</th><th>关键限制</th></tr>
+    <tr><td><b>豆瓣</b></td><td>中文编辑层：片单、榜单、主题标签、详情、封面</td><td class="ok">✓ 主力</td><td>非官方接口；匿名限流；图片必须带 Referer</td></tr>
+    <tr><td><b>TMDB</b></td><td>结构化发现层：类型/年代/地区、趋势、榜单、详情、中文元数据</td><td class="ok">✓ 主力（实测）</td><td>Bearer 令牌优先，v3 Key 兼容；Key 存 Keychain，不进备份</td></tr>
+    <tr><td><b>IMDb</b></td><td>Top 250、热门电影、高分剧集、热门剧集、评分</td><td class="ok">✓ chartTitles</td><td>网页搜索 202/403；advancedTitleSearch 受限；只做榜单</td></tr>
+    <tr><td><b>AniList</b></td><td>当季新番、年份/题材动画、评分、封面</td><td class="ok">✓ GraphQL</td><td>只进动画区；50 条/页；日文/罗马音需中文桥接</td></tr>
+    <tr><td><b>TVmaze</b></td><td>剧集英文名、海报兜底</td><td class="ok">✓ 可用</td><td>只做元数据兜底，不做目录</td></tr>
+    <tr><td><b>Trakt</b></td><td>趋势/热门榜单</td><td class="warn">需 client_id</td><td>已有设置项，后续可选</td></tr>
+    <tr><td><b>OMDb / Bangumi / Jikan</b></td><td>—</td><td class="no">未采用</td><td>需 key 或本机直连失败；本期不接</td></tr>
+  </table>
+  <div class="two" style="margin-top:16px">
+    <div class="card">
+      <div class="k">Douban endpoints</div>
+      <h3>已验证的核心端点</h3>
+      <p style="line-height:1.9"><span class="mono">/rexxar/api/v2/subject_collection/{id}/items</span><br>
+      <span class="mono">/j/search_subjects?type=movie|tv&tag=…&sort=rank</span><br>
+      <span class="mono">/j/new_search_subjects?tags=电影,科幻,2025</span><br>
+      <span class="mono">/rexxar/api/v2/{movie|tv}/{id}</span></p>
+      <p style="margin-top:8px;color:var(--ter);font-size:11.5px">片单 ID 已验证：movie_top250 / movie_weekly_best / movie_showing / movie_soon / movie_hot / tv_hot / tv_domestic / tv_american / tv_japanese / tv_korean / tv_animation / tv_variety_show / show_hot。</p>
+    </div>
+    <div class="card">
+      <div class="k">IMDb GraphQL</div>
+      <h3>只走榜单，不爬网页</h3>
+      <p style="line-height:1.9"><span class="mono">chartTitles(first: 50, chart: {chartType: TOP_RATED_MOVIES})</span><br>
+      <span class="mono">MOST_POPULAR_MOVIES</span> / <span class="mono">TOP_RATED_TV_SHOWS</span> / <span class="mono">MOST_POPULAR_TV_SHOWS</span></p>
+      <p style="margin-top:8px;color:var(--ter);font-size:11.5px">返回 pageInfo 与 endCursor，可翻页。IMDb 声明数据仅限非商业使用；卡片与片单页标注“数据：IMDb”。</p>
+    </div>
+  </div>
+  <div class="two" style="margin-top:14px">
+    <div class="card">
+      <div class="k">TMDB</div>
+      <h3>结构化发现层</h3>
+      <p style="line-height:1.9"><span class="mono">/3/discover/{movie|tv}</span><br>
+      <span class="mono">/3/trending/{movie|tv}/week</span><br>
+      <span class="mono">/3/movie/{top_rated|popular|now_playing}</span><br>
+      <span class="mono">/3/tv/{top_rated|popular|on_the_air}</span></p>
+      <p style="margin-top:8px;color:var(--ter);font-size:11.5px">统一 <span class="mono">language=zh-CN</span>；按 genre / origin_country / 日期区间筛选。Key 存 Keychain，不进备份。</p>
+      <p style="margin-top:6px;color:var(--green);font-size:11px">实测：discover TV 1990s 167 条、discover 科幻 1990s 147 条；find IMDb 直接返回中文标题/简介；海报 CDN 200。</p>
+    </div>
+    <div class="card">
+      <div class="k">Translation</div>
+      <h3>系统本地翻译</h3>
+      <p style="line-height:1.9">Apple Translation（iOS 18+；iOS 26+ 可后台批量）。只翻标题 / 简介 / 标签；人名优先豆瓣中文名，缺省保留原文。</p>
+      <p style="margin-top:8px;color:var(--ter);font-size:11.5px">顺序：TMDB zh-CN → 豆瓣中文 → 端侧翻译 → 原文（标“译”）。缓存标题 90 天、简介 30 天；iOS 17 回退原文。</p>
+    </div>
+  </div>
+  <div class="callout"><b>已知坑：</b>豆瓣部分标签在 <span class="mono">sort=recommend</span> 下返回空（如“喜剧”“恐怖”），改用 <span class="mono">sort=rank</span> 即可；TV 聚合片单（tv_hot 等）条目没有封面字段，展示时改用有封面的标签列表，或只对可见卡片懒加载详情补图。TMDB 401 时整页回退豆瓣，不把错误抛到首屏。</div>
+</section>
+
+<section id="arch">
+  <div class="sec-head"><span class="num">06</span><div><h2>技术架构</h2><p>目录层与播放层解耦；每个 provider 独立失败，首页逐区降级。</p></div></div>
+  <div class="diagram">豆瓣（片单 / 标签 / 中文编辑） ─┐
+TMDB（类型 / 年代 / 地区 / 榜单）─┼─▶ CatalogService ─▶ CatalogMerger ─▶ TranslationService ─▶ 海报墙
+IMDb（Top / 热门 / 剧集榜） ────┤        │                 │                   │
+AniList（当季 / 动画） ────────┘   CatalogCache       字段级择优           端侧翻译 / “译”
+点海报 ─▶ CatalogResolver ─▶ SourceService.search ─▶ DetailView / 播放</div>
+  <div class="two" style="margin-top:16px">
+    <div>
+      <h3 style="font-size:14px;margin:0 0 8px">新增模块</h3>
+      <p style="font-size:12.5px;color:var(--sec);line-height:1.9"><span class="mono">Core/Discovery/</span><br>
+      CatalogModels · CatalogTaxonomy · CatalogProvider<br>
+      DoubanProvider · TMDBProvider · IMDbProvider · AniListProvider<br>
+      CatalogService · CatalogMerger · TranslationService<br>
+      CatalogCache · CatalogResolver<br><br>
+      <span class="mono">UI/PosterWall/</span><br>
+      PosterWallHomeView · PosterWallModel · PosterWallComponents<br>
+      PosterWallGrid · PlaylistDetailView · ResolveSheet<br>
+      TasteProfileView · WatchlistView</p>
+    </div>
+    <div>
+      <h3 style="font-size:14px;margin:0 0 8px">缓存与请求预算</h3>
+      <p style="font-size:12.5px;color:var(--sec);line-height:1.9">片单/榜单 30–60 分钟；条目详情 7 天；解析结果 24h（负 6h）；翻译标题 90 天 / 简介 30 天。<br>
+      每个 provider 单飞 + 300–500ms 最小间隔；429/418 退避；TMDB Key 存 Keychain。<br>
+      首屏只加载 3–4 个请求，其余滚动到可见再加载；骨架逐区出现。<br>
+      缓存命中 &lt;300ms，冷启动 &lt;3s。</p>
+    </div>
+  </div>
+</section>
+
+<section id="plan">
+  <div class="sec-head"><span class="num">07</span><div><h2>实施计划</h2><p>先做“海报墙 → 找片源 → 播放”的闭环，再扩模式和个性化。</p></div></div>
+  <div class="timeline">
+    <div class="phase"><div class="p">P0</div><h4>拆除聚合</h4><p>按清单删代码、设置、脚本；编译与现有 UI 测试。</p><div class="d">0.5–1 天</div></div>
+    <div class="phase"><div class="p">P1</div><h4>目录数据层</h4><p>Catalog 模型、豆瓣 + TMDB Provider、合并器、缓存、离线 probe。</p><div class="d">3–4 天</div></div>
+    <div class="phase"><div class="p">P2</div><h4>海报墙骨架</h4><p>开关、容器、精选首屏、编辑精选、为你推荐（消费合并后的 Work）。</p><div class="d">2–3 天</div></div>
+    <div class="phase"><div class="p">P3</div><h4>模式页</h4><p>类型 / 年代 / 地区（TMDB 主）、片单、片单详情、网格分页。</p><div class="d">3–4 天</div></div>
+    <div class="phase"><div class="p">P4</div><h4>找片源闭环</h4><p>解析服务、半屏页、缓存、只看可播放、首屏预热。</p><div class="d">2 天</div></div>
+    <div class="phase"><div class="p">P5</div><h4>偏好 + 翻译</h4><p>TasteProfile、偏好页、想看、收藏片单、翻译服务/语言包提示。</p><div class="d">2–3 天</div></div>
+    <div class="phase"><div class="p">P6</div><h4>多源与打磨</h4><p>IMDb / AniList、离线态、UI 测试、截图、HANDOFF。</p><div class="d">2–3 天</div></div>
+  </div>
+  <div class="callout" style="margin-top:16px"><b>建议先做的最小切片：</b>P0 + 海报墙壳 + 豆瓣 3 个固定片单 + 点击找片源。先验证真实可播率，再投入类型/年代/主题的全量编排。</div>
+</section>
+
+<section id="risk">
+  <div class="sec-head"><span class="num">08</span><div><h2>风险与边界</h2></div></div>
+  <div class="cards">
+    <div class="card"><div class="k">Risk 01</div><h3>豆瓣非官方接口</h3><p>可能变更、限流、返回空。Provider 隔离 + 磁盘缓存 + 空响应金丝雀 + 逐区降级；失败只坏一行。</p></div>
+    <div class="card"><div class="k">Risk 02</div><h3>可播率不一致</h3><p>媒体站热门不等于你的片源有。点击时匹配、缓存；“只看可播放”与手动搜索兜底。</p></div>
+    <div class="card"><div class="k">Risk 03</div><h3>标题误匹配</h3><p>同名、翻拍、不同季。标题 + 年份 + 类型 + 季号四重校验；低置信只展示候选，不自动跳转。</p></div>
+    <div class="card"><div class="k">Risk 04</div><h3>首屏请求爆炸</h3><p>多源 × 多片单很容易几十个请求。首屏 3–4 个，其余懒加载；所有列表独立缓存与骨架。</p></div>
+    <div class="card"><div class="k">Risk 05</div><h3>数据合规</h3><p>仅个人使用公开元数据；不绕过登录/付费墙；标注豆瓣/TMDB/IMDb/AniList 来源；IMDb 明确非商业使用，TMDB 需归属声明。</p></div>
+    <div class="card"><div class="k">Risk 06</div><h3>AniList 中文标题</h3><p>日文/罗马音标题难匹配中文片源。用 synonyms + 豆瓣 suggest / TMDB find 桥接中文名，失败时本地翻译。</p></div>
+    <div class="card"><div class="k">Risk 07</div><h3>TMDB 可达性</h3><p>2026-12-06 本机实测可直连，但移动网络仍可能超时或 Key 失效。所有 TMDB 页面必须有豆瓣回退，设置页明确提示 Key 状态。</p></div>
+    <div class="card"><div class="k">Risk 08</div><h3>翻译质量 / 语言包</h3><p>标题机翻可能生硬；优先 TMDB zh-CN / 豆瓣中文，翻译只兜底。语言包缺失时不阻塞首页，显示“译”提示；人名不机翻。</p></div>
+    <div class="card"><div class="k">Risk 09</div><h3>双主源合并误判</h3><p>同名、翻拍、不同季。外部 ID + 标题 + 年份 + 类型四重校验；低置信不合并，保留两张卡，避免错误合并后找不到片源。</p></div>
+  </div>
+</section>
+
+<section id="ask">
+  <div class="sec-head"><span class="num">09</span><div><h2>已定方向</h2><p>这些已经拍板，不再来回改；剩下的是实施细节。</p></div></div>
+  <div class="cards">
+    <div class="card"><div class="k">01 首屏</div><h3>编辑海报墙</h3><p>全宽编辑精选卡 + 双列大海报，首屏 5–7 张；不做全屏 Hero。</p></div>
+    <div class="card"><div class="k">02 点击</div><h3>半屏找源</h3><p>首次点开展示简介 + 匹配进度 + 来源；解析缓存命中直接进详情。</p></div>
+    <div class="card"><div class="k">03 数据源</div><h3>豆瓣 + TMDB 双主源</h3><p>互相补缺、同条目字段级择优；IMDb 榜单；AniList 只进动画/当季。</p></div>
+    <div class="card"><div class="k">04 年代</div><h3>TMDB 补全</h3><p>电影和剧集都用 TMDB 年份区间；豆瓣做补充与降级。</p></div>
+    <div class="card"><div class="k">05 翻译</div><h3>系统本地翻译</h3><p>标题 / 简介 / 标签必须中文；人名优先豆瓣中文名，缺省保留原文。</p></div>
+    <div class="card"><div class="k">06 想看</div><h3>v1 独立清单</h3><p>无源条目可收藏到“想看”，与现有“收藏”分开。</p></div>
+    <div class="card"><div class="k">07 开关 / 预热</div><h3>默认关 + 轻度预热</h3><p>开关默认关；仅 Wi-Fi 下预热首屏 2–3 张，其余按需。</p></div>
+    <div class="card"><div class="k">08 片单</div><h3>只做收藏书签</h3><p>v1 只收藏片单，不做用户自建片单。</p></div>
+  </div>
+  <div class="callout"><b>剩下的都是实施细节：</b>TMDB Key 保存与校验、翻译语言包下载引导、合并阈值、缓存容量。不需要再定产品方向。</div>
+</section>
+
+<footer>
+  <span>RR影视 · 首页 v2 设计提案 · 2026-12-06（决策版）</span>
+  <span>豆瓣 / IMDb / AniList 本机实测；TMDB 2026-12-06 实测通过（Bearer / v3 Key）</span>
+</footer>
+</div>
+</body>
+</html>

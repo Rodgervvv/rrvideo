@@ -36,6 +36,7 @@
 
 # ---- iOS 工程（XcodeGen 生成，第三方二进制不入库）----
 /ios/build/
+/ios/build-dev-check/
 /ios/DerivedData/
 /ios/Vendor/
 /ios/RRVideo.xcodeproj/xcuserdata/

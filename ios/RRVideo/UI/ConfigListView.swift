@@ -8,6 +8,8 @@ struct ConfigListView: View {
     @State private var showTVBox = false
     @State private var showCMS = false
     @State private var showEmby = false
+    /// 长按「编辑配置」的目标（nil = 不展示）。
+    @State private var editingConfig: ConfigEntry?
     @State private var showScanner = false
     /// 扫码得到的候选地址：送进 TVBox 表单预填，仍由用户确认后才导入
     @State private var scannedURL = ""
@@ -23,6 +25,7 @@ struct ConfigListView: View {
                         configSection
                     }
                     addSection
+                    healthSection
                     explainSection
                 }
                 .padding(.vertical, 16)
@@ -33,9 +36,13 @@ struct ConfigListView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbarBackground(.hidden, for: .navigationBar)
         .immersiveScrollEdge()
+        .onChange(of: store.settings) { _, _ in store.saveSettings() }
         .sheet(isPresented: $showTVBox) { TVBoxConfigSheet(initialURL: scannedURL) }
         .sheet(isPresented: $showCMS) { CMSConfigSheet() }
         .sheet(isPresented: $showEmby) { EmbyConfigSheet() }
+        .sheet(item: $editingConfig) { config in
+            EditConfigSheet(config: config)
+        }
         .fullScreenCover(isPresented: $showScanner) {
             QRScannerScreen { code in
                 let trimmed = code.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -90,8 +97,9 @@ struct ConfigListView: View {
 
     private func configRow(_ config: ConfigEntry) -> some View {        let active = config.id == store.activeConfigID
         return HStack(spacing: 8) {
-            // 点主体 = 切换到这个配置；点右侧箭头 = 进片源清单（改名/删源/恢复内置源）。
-            // 两件事都要常用，所以拆成并排两个按钮，而不是让其中一个藏进长按菜单。
+            // 点主体 = 切换到这个配置；长按 = 编辑配置 / 查看片源列表 / 删除。
+            // ★不给右侧箭头（2026-11-29 用户定稿）：它和长按里的「查看片源列表」重复，
+            //   行尾只保留「当前配置」的对勾，其余操作统一进长按菜单。
             Button {
                 store.selectConfig(config)
                 dialogs.showToast("已切换到 \(config.name)", icon: "checkmark.circle")
@@ -122,22 +130,15 @@ struct ConfigListView: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-
-            Button {
-                router.push(.sources(config.id))
-            } label: {
-                Image(systemName: "chevron.right")
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(AppTheme.tertiary)
-                    .frame(width: 30, height: 40)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("查看 \(config.name) 的片源列表")
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 12)
         .contextMenu {
+            Button {
+                editingConfig = config
+            } label: {
+                Label("编辑配置", systemImage: "pencil")
+            }
             Button {
                 router.push(.sources(config.id))
             } label: {
@@ -202,6 +203,28 @@ struct ConfigListView: View {
         }
     }
 
+    /// 源体检开关（2026-11-29 从「设置 → 源与体检」迁入：与片源导入/维护同场景）。
+    private var healthSection: some View {
+        SettingsGroup(title: "源体检",
+                      footer: "仅 Wi-Fi 测速已同时作用于手动测速与片源列表；回前台复检与播放失败自动换源目前为预留开关。") {
+            SettingRow(icon: "bolt.horizontal", title: "导入时测速",
+                       subtitle: "抽样播放测吞吐，按实测速度排序后再选默认源",
+                       accessory: .toggle($store.settings.sourceProbeOnImport))
+            RowDivider()
+            SettingRow(icon: "arrow.clockwise.heart", title: "回前台复检",
+                       subtitle: "冷启动或回到前台时复检陈旧的源",
+                       accessory: .toggle($store.settings.sourceProbeOnForeground))
+            RowDivider()
+            SettingRow(icon: "wifi", title: "仅 Wi-Fi 下测速",
+                       subtitle: "蜂窝网络只做轻量延迟探测，不下载分片",
+                       accessory: .toggle($store.settings.probeOnWiFiOnly))
+            RowDivider()
+            SettingRow(icon: "arrow.triangle.branch", title: "播放失败自动换源",
+                       subtitle: "失败时自动切到其它健康源，最多试 3 个",
+                       accessory: .toggle($store.settings.autoSourceFallback))
+        }
+    }
+
     private var explainSection: some View {
         VStack(alignment: .leading, spacing: 6) {
             Text("说明")
@@ -257,9 +280,9 @@ private struct FormErrorBanner: View {
         }
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: 10, style: .continuous)
+        .background(RoundedRectangle(cornerRadius: AppTheme.radiusControl, style: .continuous)
             .fill(AppTheme.yellow.opacity(0.12)))
-        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous)
+        .overlay(RoundedRectangle(cornerRadius: AppTheme.radiusControl, style: .continuous)
             .strokeBorder(AppTheme.yellow.opacity(0.28), lineWidth: 0.5))
     }
 }
@@ -289,8 +312,8 @@ private struct FormField: View {
             .foregroundStyle(AppTheme.text)
             .padding(.horizontal, 12)
             .padding(.vertical, 11)
-            .background(RoundedRectangle(cornerRadius: 9).fill(AppTheme.surface))
-            .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(AppTheme.divider, lineWidth: 0.5))
+            .background(RoundedRectangle(cornerRadius: AppTheme.radiusControl, style: .continuous).fill(AppTheme.controlBackground))
+            .overlay(RoundedRectangle(cornerRadius: AppTheme.radiusControl, style: .continuous).strokeBorder(AppTheme.divider, lineWidth: 0.5))
         }
     }
 }
@@ -311,7 +334,7 @@ private struct SubmitButton: View {
             .foregroundStyle(.white)
             .frame(maxWidth: .infinity)
             .padding(.vertical, 13)
-            .background(RoundedRectangle(cornerRadius: 10).fill(enabled ? AppTheme.accent : AppTheme.tertiary))
+            .background(RoundedRectangle(cornerRadius: AppTheme.radiusControl, style: .continuous).fill(enabled ? AppTheme.accent : AppTheme.tertiary))
         }
         .disabled(!enabled || loading)
         .pressable(0.98)
@@ -409,6 +432,146 @@ private struct CMSConfigSheet: View {
             Text("自动识别 JSON / XML 接口；若接口需要特殊请求头，可在添加后于配置中调整。")
                 .font(.system(size: AppTheme.fsCaption))
                 .foregroundStyle(AppTheme.tertiary)
+        }
+    }
+}
+
+// MARK: - 编辑配置（2026-12-01）
+
+/// 「编辑配置」弹窗：按**添加方式**决定可改哪些项。
+///   · TVBox 订阅：名称 + 订阅地址（改地址会按导入同一套解析链重建源表）
+///   · CMS 接口：名称 + 接口地址
+///   · Emby 服务器：名称 + 服务器 / 用户名 / 密码 / 设备 ID（保存时重新登录）
+///   · 内置片源：只有名称（地址来自 App 包，不可改）
+private struct EditConfigSheet: View {
+    var config: ConfigEntry
+
+    @EnvironmentObject private var store: AppStore
+    @EnvironmentObject private var dialogs: DialogCenter
+    @Environment(\.dismiss) private var dismiss
+
+    @State private var name: String
+    @State private var address: String
+    @State private var account: String
+    @State private var password = ""
+    @State private var deviceID = ""
+    @State private var loading = false
+    @State private var errorText = ""
+
+    init(config: ConfigEntry) {
+        self.config = config
+        _name = State(initialValue: config.name)
+        // 多仓配置的真实订阅地址在 repoURL（sourceURL 可能是当前仓的最终地址）。
+        _address = State(initialValue: config.repoURL ?? config.sourceURL)
+        if let site = config.sites.first(where: { $0.isEmby }) ?? config.sites.first {
+            _account = State(initialValue: site.account)
+            _deviceID = State(initialValue: site.deviceId)
+        } else {
+            _account = State(initialValue: "")
+        }
+    }
+
+    private var isBuiltin: Bool { store.isBuiltinConfig(config) }
+    private var isEmby: Bool { config.kind == .emby }
+    private var addressLabel: String {
+        switch config.kind {
+        case .tvbox: return "订阅地址"
+        case .cms: return "接口地址"
+        default: return "服务器地址"
+        }
+    }
+
+    private var addressPlaceholder: String {
+        switch config.kind {
+        case .tvbox: return "https://example.com/config.json"
+        case .cms: return "https://example.com/api.php/provide/vod"
+        default: return "https://emby.example.com:8920"
+        }
+    }
+
+    private var canSubmit: Bool {
+        if loading { return false }
+        if isBuiltin { return !name.trimmingCharacters(in: .whitespaces).isEmpty }
+        if isEmby {
+            return !address.trimmingCharacters(in: .whitespaces).isEmpty
+                && !account.trimmingCharacters(in: .whitespaces).isEmpty
+        }
+        return !address.trimmingCharacters(in: .whitespaces).isEmpty
+    }
+
+    var body: some View {
+        ConfigFormShell(title: "编辑配置") {
+            FormField(label: "名称", placeholder: "配置名称", text: $name)
+
+            if !isBuiltin {
+                FormField(label: addressLabel, placeholder: addressPlaceholder, text: $address)
+            }
+
+            if isEmby {
+                FormField(label: "用户名", placeholder: "账号", text: $account)
+                FormField(label: "密码", placeholder: "留空表示不修改", text: $password, secure: true)
+                FormField(label: "设备 ID（可选）", placeholder: "留空沿用当前设备 ID", text: $deviceID)
+            }
+
+            SubmitButton(title: "保存", loading: loading, enabled: canSubmit) {
+                Task { await submit() }
+            }
+            if !errorText.isEmpty { FormErrorBanner(text: errorText) }
+
+            Text(footnote)
+                .font(.system(size: AppTheme.fsCaption))
+                .foregroundStyle(AppTheme.tertiary)
+        }
+    }
+
+    private var footnote: String {
+        if isBuiltin {
+            return "内置片源的地址随 App 包提供，不可修改；改名不影响收藏与历史。"
+        }
+        switch config.kind {
+        case .tvbox:
+            return "修改订阅地址后会重新拉取配置并重建片源列表；同名片源保留原有收藏与历史。"
+        case .cms:
+            return "修改接口地址只影响后续请求；当前配置下的收藏与历史按片源保留。"
+        case .emby:
+            return "保存时会用新的服务器与账号重新登录；密码留空则沿用当前密码。密码仅保存在本机 Keychain。"
+        }
+    }
+
+    private func submit() async {
+        loading = true
+        defer { loading = false }
+        do {
+            switch config.kind {
+            case .tvbox:
+                if isBuiltin {
+                    store.renameConfig(config.id, to: name)
+                } else {
+                    let result = try await store.updateTVBoxConfig(id: config.id,
+                                                                   name: name, urlString: address)
+                    if case .multiRepo(_, let reports) = result {
+                        let ok = reports.filter { $0.succeeded }.count
+                        dismiss()
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
+                            dialogs.showToast("已更新 · \(reports.count) 个仓库中 \(ok) 个可用",
+                                              icon: "checkmark.circle")
+                        }
+                        return
+                    }
+                }
+            case .cms:
+                store.updateCMSConfig(id: config.id, name: name, apiURL: address)
+            case .emby:
+                try await store.updateEmbyConfig(id: config.id, name: name, host: address,
+                                                 account: account, password: password,
+                                                 deviceIDOverride: deviceID)
+            }
+            dismiss()
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
+                dialogs.showToast("已保存", icon: "checkmark.circle")
+            }
+        } catch {
+            errorText = error.localizedDescription
         }
     }
 }

@@ -395,3 +395,21 @@ func embyDeviceID(host: String, account: String, override: String = "") -> Strin
     }
     return "\(part(0, 8))-\(part(8, 12))-\(part(12, 16))-\(part(16, 20))-\(part(20, 32))"
 }
+
+// MARK: - 网速文案（2026-11-29）
+
+/// 把「字节/秒」格式化成播放器网速文案（B/s → KB/s → MB/s）。
+/// AVPlayer 走 `AccessLog.observedBitrate`（bit/s，先 ÷8）；VLC 走
+/// `VLCMedia.statistics.inputBitrate`（字节/秒，直接用）。
+enum SpeedText {
+    static func format(bytesPerSecond: Double) -> String {
+        guard bytesPerSecond.isFinite, bytesPerSecond > 0 else { return "" }
+        if bytesPerSecond >= 1_048_576 {
+            return String(format: "%.1f MB/s", bytesPerSecond / 1_048_576)
+        }
+        if bytesPerSecond >= 1024 {
+            return String(format: "%.0f KB/s", bytesPerSecond / 1024)
+        }
+        return String(format: "%.0f B/s", bytesPerSecond)
+    }
+}

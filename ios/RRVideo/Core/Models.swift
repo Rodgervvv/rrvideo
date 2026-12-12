@@ -286,6 +286,8 @@ struct AppSettings: Codable, Hashable, Sendable {
     var seekForward: Int = 10
     var seekBackward: Int = 10
     var keepAwake: Bool = true
+    /// 播放器「时间 + 电量」状态条在控件隐藏后是否仍常驻显示（2026-11-29 用户要求）。
+    var playerStatusPersistent: Bool = false
     var skipAd: Bool = true
     var adFilterProxy: Bool = true
     var showResumeToast: Bool = true
@@ -296,7 +298,6 @@ struct AppSettings: Codable, Hashable, Sendable {
 
     // 数据
     var hdPoster: Bool = true
-    var aggregateEnabled: Bool = false
     var searchConcurrency: Int = 8
     var preferredAudioLanguage: String = ""
     var preferredSubtitleLanguage: String = ""
@@ -310,10 +311,6 @@ struct AppSettings: Codable, Hashable, Sendable {
     var probeFreshHours: Int = 12
     /// 全局搜索最多同时打多少个源（首批）。
     var searchSiteLimit: Int = 12
-    /// 聚合首页最多用多少个源。
-    var aggregateSiteLimit: Int = 10
-    /// 聚合是否跨仓取源（否则只取当前仓）。
-    var aggregateAcrossRepos: Bool = true
     /// 多仓导入时最多合并几个仓进当前源表。
     var mergeRepoLimit: Int = 3
     /// 是否把被降权的源也纳入搜索（默认不纳入）。
@@ -322,6 +319,19 @@ struct AppSettings: Codable, Hashable, Sendable {
     var autoSourceFallback: Bool = true
     /// 只在 Wi-Fi 下做抽样播放探测（蜂窝只做轻量延迟探测）。
     var probeOnWiFiOnly: Bool = false
+
+    /// 用户偏好的内容类型（「电影」「电视剧」「动漫」「综艺」「纪录片」…）。
+    /// 经典首页横幅推荐会据此加权（见 `HomeHeroPicker.pick`）。
+    var preferredGenres: [String] = []
+
+    // MARK: - 海报墙（2026-12-05 v2）
+    /// 新版首页开关（默认关；关闭时使用经典单源首页）。
+    var posterWallEnabled: Bool = false
+    /// 海报墙口味：内容形态 / 题材 / 年代 / 地区 / 不想看。
+    var tasteProfile: TasteProfile = TasteProfile()
+    /// 海报墙数据源开关。
+    var imdbChartsEnabled: Bool = true
+    var aniListEnabled: Bool = true
 
     /// 多评分渠道：Trakt 官方 API 的 client_id（选填）。
     /// 空 = 不请求、不显示 Trakt 分数。其余渠道（豆瓣/IMDb/烂番茄）都是直连公开数据，无需凭据。
@@ -334,14 +344,16 @@ struct AppSettings: Codable, Hashable, Sendable {
 
     private enum CodingKeys: String, CodingKey {
         case autoNext, autoResume, preferredRate
-        case seekForward, seekBackward, keepAwake, skipAd, adFilterProxy
-        case showResumeToast, autoPlayOnDetail, hdPoster, aggregateEnabled
+        case seekForward, seekBackward, keepAwake, playerStatusPersistent, skipAd, adFilterProxy
+        case showResumeToast, autoPlayOnDetail, hdPoster
         case searchConcurrency, preferredAudioLanguage, preferredSubtitleLanguage, verboseLog
         case doubleTapSeek, traktClientId, swipeBackHaptic
         // 源层（S4/S6）
         case sourceProbeOnImport, sourceProbeOnForeground, probeFreshHours
-        case searchSiteLimit, aggregateSiteLimit, aggregateAcrossRepos, mergeRepoLimit
+        case searchSiteLimit, mergeRepoLimit
         case includeDemotedInSearch, autoSourceFallback, probeOnWiFiOnly
+        case preferredGenres
+        case posterWallEnabled, tasteProfile, imdbChartsEnabled, aniListEnabled
     }
 
     init(from decoder: Decoder) throws {
@@ -352,13 +364,13 @@ struct AppSettings: Codable, Hashable, Sendable {
         seekForward = (try? container.decodeIfPresent(Int.self, forKey: .seekForward)) ?? 10
         seekBackward = (try? container.decodeIfPresent(Int.self, forKey: .seekBackward)) ?? 10
         keepAwake = (try? container.decodeIfPresent(Bool.self, forKey: .keepAwake)) ?? true
+        playerStatusPersistent = (try? container.decodeIfPresent(Bool.self, forKey: .playerStatusPersistent)) ?? false
         skipAd = (try? container.decodeIfPresent(Bool.self, forKey: .skipAd)) ?? true
         adFilterProxy = (try? container.decodeIfPresent(Bool.self, forKey: .adFilterProxy)) ?? true
         showResumeToast = (try? container.decodeIfPresent(Bool.self, forKey: .showResumeToast)) ?? true
         autoPlayOnDetail = (try? container.decodeIfPresent(Bool.self, forKey: .autoPlayOnDetail)) ?? false
         doubleTapSeek = (try? container.decodeIfPresent(Bool.self, forKey: .doubleTapSeek)) ?? true
         hdPoster = (try? container.decodeIfPresent(Bool.self, forKey: .hdPoster)) ?? true
-        aggregateEnabled = (try? container.decodeIfPresent(Bool.self, forKey: .aggregateEnabled)) ?? false
         searchConcurrency = (try? container.decodeIfPresent(Int.self, forKey: .searchConcurrency)) ?? 8
         preferredAudioLanguage = (try? container.decodeIfPresent(String.self, forKey: .preferredAudioLanguage)) ?? ""
         preferredSubtitleLanguage = (try? container.decodeIfPresent(String.self, forKey: .preferredSubtitleLanguage)) ?? ""
@@ -370,12 +382,15 @@ struct AppSettings: Codable, Hashable, Sendable {
         sourceProbeOnForeground = (try? container.decodeIfPresent(Bool.self, forKey: .sourceProbeOnForeground)) ?? true
         probeFreshHours = (try? container.decodeIfPresent(Int.self, forKey: .probeFreshHours)) ?? 12
         searchSiteLimit = (try? container.decodeIfPresent(Int.self, forKey: .searchSiteLimit)) ?? 12
-        aggregateSiteLimit = (try? container.decodeIfPresent(Int.self, forKey: .aggregateSiteLimit)) ?? 10
-        aggregateAcrossRepos = (try? container.decodeIfPresent(Bool.self, forKey: .aggregateAcrossRepos)) ?? true
         mergeRepoLimit = (try? container.decodeIfPresent(Int.self, forKey: .mergeRepoLimit)) ?? 3
         includeDemotedInSearch = (try? container.decodeIfPresent(Bool.self, forKey: .includeDemotedInSearch)) ?? false
         autoSourceFallback = (try? container.decodeIfPresent(Bool.self, forKey: .autoSourceFallback)) ?? true
         probeOnWiFiOnly = (try? container.decodeIfPresent(Bool.self, forKey: .probeOnWiFiOnly)) ?? false
+        preferredGenres = (try? container.decodeIfPresent([String].self, forKey: .preferredGenres)) ?? []
+        posterWallEnabled = (try? container.decodeIfPresent(Bool.self, forKey: .posterWallEnabled)) ?? false
+        tasteProfile = (try? container.decodeIfPresent(TasteProfile.self, forKey: .tasteProfile)) ?? TasteProfile()
+        imdbChartsEnabled = (try? container.decodeIfPresent(Bool.self, forKey: .imdbChartsEnabled)) ?? true
+        aniListEnabled = (try? container.decodeIfPresent(Bool.self, forKey: .aniListEnabled)) ?? true
     }
 }
 
@@ -390,6 +405,10 @@ struct AppSnapshot: Codable, Sendable {
     var history: [HistoryItem] = []
     var resumes: [String: ResumeSpot] = [:]
     var settings: AppSettings = AppSettings()
+    /// 海报墙：想看清单（目录条目，与收藏分开）。
+    var watchlist: [WatchlistItem] = []
+    /// 海报墙：收藏片单书签（v1 只做书签）。
+    var playlistBookmarks: [PlaylistBookmark] = []
 }
 
 struct PlaybackRequest: Identifiable, Sendable {

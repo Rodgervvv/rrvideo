@@ -72,42 +72,6 @@ final class SourcePlanner {
         return Array(candidates.prefix(limit))
     }
 
-    // MARK: - 聚合集
-
-    /// 聚合首页用的源：健康 top K，且**每个仓至少保证 1 个代表**，避免单仓垄断。
-    func aggregateSites(_ input: Input) -> [Site] {
-        var candidates = input.sites.filter { site in
-            guard isUsable(site) else { return false }
-            guard SourceCapabilityResolver.resolve(site).playable else { return false }
-            if health.state(for: site.key) == .demoted { return false }
-            return true
-        }
-        candidates = ranked(candidates)
-        let limit = max(1, input.settings.aggregateSiteLimit)
-        guard input.settings.aggregateAcrossRepos else {
-            return Array(candidates.prefix(limit))
-        }
-        // 每仓先取一个代表，再按分数补满。
-        var picked: [Site] = []
-        var seenRepos = Set<String>()
-        var rest: [Site] = []
-        for site in candidates {
-            guard let repoID = site.extras?.repoID else {
-                rest.append(site)
-                continue
-            }
-            if seenRepos.insert(repoID).inserted, picked.count < limit {
-                picked.append(site)
-            } else {
-                rest.append(site)
-            }
-        }
-        for site in rest where picked.count < limit {
-            picked.append(site)
-        }
-        return picked
-    }
-
     // MARK: - 换源候选
 
     /// 换源面板与自动换源用：全部可播源，按分数排序，失败原因随行带出。

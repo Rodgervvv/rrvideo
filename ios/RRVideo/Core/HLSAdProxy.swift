@@ -1,5 +1,6 @@
 import Foundation
 import Network
+import Darwin
 
 /// 本机 HLS 广告过滤代理。
 ///
@@ -15,6 +16,14 @@ import Network
 /// 因此那边把代理层停用、只留运行时 seek 兜底。iOS 的 AVPlayer 走的是
 /// AVFoundation HTTP 流媒体栈，本机回环 HLS 是大量商用 App 的标准做法，没有这个限制。
 /// 即便如此，`PlaybackHost` 仍保留兜底 seek：代理这一层任何异常都不能让片子播不了。
+///
+/// ## ★与 AirPlay 的硬冲突
+/// 代理地址是本机回环（127.0.0.1），AirPlay 接收端无法访问 —— 开着回环代理投屏必然失败。
+/// `PlaybackHost` 监听 `isExternalPlaybackActive`：投送时切到**局域网模式**（绑所有 IPv4 接口、
+/// 清单与分片地址统一用手机 Wi-Fi IP 重写），接收端因此能继续拉流、广告过滤保持生效；
+/// 拿不到局域网 IP（未连 Wi-Fi / 路由器 AP 隔离）时自动退回上游直连。
+/// 断投屏后换回回环代理续播。（旧的「投屏时关闭广告过滤」开关已删除：它是死代码，
+/// 现在由局域网/直连自动降级，不再需要用户干预。）
 ///
 /// ## 端口与生命周期
 /// 单例，首个会话按需启动，端口随机（`.any`）并只绑 `127.0.0.1`（不暴露到局域网）。
@@ -37,6 +46,14 @@ final class HLSAdProxy: @unchecked Sendable {
     private var listener: NWListener?
     private var port: UInt16 = 0
     private var starting = false
+    /// ★2026-11-30 投屏用局域网代理（方案 C）：默认只绑回环；投屏时改绑 0.0.0.0，
+    /// 让接收端（Apple TV）能用 `http://<手机局域网IP>:<port>` 拉到**已去广告**的清单。
+    private var serveLAN = false
+    /// 供清单重写使用的主机前缀（回环 or 局域网 IP）。必须在同一个监听生命周期内恒定，
+    /// 否则子清单/分片地址会一半回环一半局域网，接收端必然拉不到。
+    private var hostPrefix = "127.0.0.1"
+    /// 局域网 IP 缓存（Wi-Fi 切换后由 `refreshLANAddress` 刷新）
+    private var lanAddress = ""
     private var stats = Stats()
     private let lock = NSLock()
     private let listenerQueue = DispatchQueue(label: "com.rodger.rrvideo.hls.listener")
@@ -77,15 +94,70 @@ final class HLSAdProxy: @unchecked Sendable {
     }
 
     /// 把上游播放地址包装成本机代理地址。失败返回 nil（调用方应退回直连）。
-    func localURL(for remote: String, headers: [String: String]) -> String? {
+    /// - parameter lan: true 时监听 0.0.0.0 并返回局域网 IP（供 AirPlay 接收端拉流）；
+    ///   拿不到局域网地址就返回 nil，调用方自动退回直连（AP 隔离/蜂窝网络下即如此）。
+    func localURL(for remote: String, headers: [String: String], lan: Bool = false) -> String? {
         guard !remote.isEmpty, !remote.hasPrefix("http://127.0.0.1"), !remote.hasPrefix("http://localhost") else {
             return nil
         }
-        guard let p = ensureStarted() else { return nil }
+        guard let p = ensureStarted(lan: lan) else { return nil }
         lock.lock()
         upstreamHeaders = headers
+        let host = hostPrefix
         lock.unlock()
-        return "http://127.0.0.1:\(p)/p/\(Self.encode(remote))"
+        return "http://\(host):\(p)/p/\(Self.encode(remote))"
+    }
+
+    /// 预先切到局域网模式（投送前调用）。返回 false 表示拿不到局域网地址，调用方应退回直连。
+    /// 注意：这里只做准备与地址探测，真正的监听在 `localURL(lan: true)` 里建立。
+    func prepareLANMode() -> Bool {
+        Self.detectLANAddress().isEmpty ? false : true
+    }
+
+    /// 局域网地址是否可用（投送前用它决定走局域网代理还是直连）。
+    var lanReady: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return serveLAN && !lanAddress.isEmpty && port != 0
+    }
+
+    /// 枚举当前 Wi-Fi 的 IPv4 地址。拿不到就返回空串。
+    /// 只认 `en0`（iPhone 的 Wi-Fi 接口）：蜂窝（pdp_ip*）与回环都不能给接收端用。
+    private static func detectLANAddress() -> String {
+        var address = ""
+        var ifaddr: UnsafeMutablePointer<ifaddrs>?
+        guard getifaddrs(&ifaddr) == 0, let first = ifaddr else { return "" }
+        defer { freeifaddrs(ifaddr) }
+        for ptr in sequence(first: first, next: { $0.pointee.ifa_next }) {
+            let iface = ptr.pointee
+            guard let addr = iface.ifa_addr, addr.pointee.sa_family == UInt8(AF_INET) else { continue }
+            guard String(cString: iface.ifa_name) == "en0" else { continue }
+            var hostname = [CChar](repeating: 0, count: Int(NI_MAXHOST))
+            let rc = getnameinfo(addr, socklen_t(addr.pointee.sa_len),
+                                 &hostname, socklen_t(hostname.count),
+                                 nil, 0, NI_NUMERICHOST)
+            guard rc == 0 else { continue }
+            let text = String(cString: hostname)
+            if !text.isEmpty, text != "0.0.0.0" { address = text }
+        }
+        return address
+    }
+
+    /// 该地址是否是本机代理生成的（回环地址）。
+    /// ★AirPlay 接收端（Apple TV 等）访问不到本机 127.0.0.1 —— 带代理地址投屏必然失败，
+    /// 投送前必须用 `PlaybackHost.handleExternalPlaybackChanged` 换回上游原始地址。
+    static func isProxyURL(_ urlString: String) -> Bool {
+        guard let url = URL(string: urlString) else { return false }
+        guard let scheme = url.scheme?.lowercased(), scheme == "http" else { return false }
+        let host = url.host?.lowercased()
+        if host == "127.0.0.1" || host == "localhost" { return true }
+        // 局域网代理地址：主机是本机 Wi-Fi IP 且路径是 /p/ 或 /s/。
+        shared.lock.lock()
+        let lanHost = shared.lanAddress
+        shared.lock.unlock()
+        guard !lanHost.isEmpty, host == lanHost.lowercased() else { return false }
+        let path = url.path
+        return path.hasPrefix("/p/") || path.hasPrefix("/s/")
     }
 
     func stop() {
@@ -100,18 +172,39 @@ final class HLSAdProxy: @unchecked Sendable {
 
     // MARK: - 监听
 
-    private func ensureStarted() -> UInt16? {
+    private func ensureStarted(lan: Bool = false) -> UInt16? {
         lock.lock()
-        if port != 0 {
+        // 已有监听且模式一致 → 直接复用。
+        if port != 0, serveLAN == lan {
             let p = port
             lock.unlock()
             return p
+        }
+        // 模式不一致（例如播放中投屏）→ 关掉旧监听重建，否则绑定地址与清单里的主机对不上。
+        if port != 0, serveLAN != lan {
+            let old = listener
+            listener = nil
+            port = 0
+            lock.unlock()
+            old?.cancel()
+            lock.lock()
         }
         if starting {
             lock.unlock()
             return nil // 并发起播时让后到的那次走直连，避免等锁
         }
         starting = true
+        let wantedLAN = lan
+        let detected = lan ? Self.detectLANAddress() : ""
+        if lan, detected.isEmpty {
+            // 局域网模式但拿不到 IP（AP 隔离预兆/未连 Wi-Fi）→ 直接失败，调用方退回直连。
+            starting = false
+            lock.unlock()
+            return nil
+        }
+        serveLAN = lan
+        lanAddress = detected
+        hostPrefix = lan ? detected : "127.0.0.1"
         lock.unlock()
 
         defer {
@@ -123,8 +216,13 @@ final class HLSAdProxy: @unchecked Sendable {
         do {
             let parameters = NWParameters.tcp
             parameters.allowLocalEndpointReuse = true
-            // 只绑回环：广告代理是进程内私有设施，不该在局域网可见。
-            parameters.requiredLocalEndpoint = .hostPort(host: .ipv4(.loopback), port: .any)
+            if wantedLAN {
+                // 投屏模式：绑所有 IPv4 接口，接收端才能连进来。
+                parameters.requiredLocalEndpoint = .hostPort(host: .ipv4(.any), port: .any)
+            } else {
+                // 默认只绑回环：广告代理是进程内私有设施，不该在局域网可见。
+                parameters.requiredLocalEndpoint = .hostPort(host: .ipv4(.loopback), port: .any)
+            }
             let l = try NWListener(using: parameters)
             let sem = DispatchSemaphore(value: 0)
             var bound: UInt16 = 0
@@ -339,7 +437,13 @@ final class HLSAdProxy: @unchecked Sendable {
     }
 
     private static func localPath(for absolute: String, playlist: Bool) -> String {
-        "http://127.0.0.1:\(shared.currentPort)/\(playlist ? "p" : "s")/\(encode(absolute))"
+        // ★主机与端口必须与本次监听的绑定模式一致：投屏时是局域网 IP，本机播放时是回环。
+        //   一次加锁取两个值，避免 localPath 持锁后再调 currentPort（NSLock 非递归，会死锁）。
+        shared.lock.lock()
+        let host = shared.hostPrefix
+        let port = shared.port
+        shared.lock.unlock()
+        return "http://\(host):\(port)/\(playlist ? "p" : "s")/\(encode(absolute))"
     }
 
     // MARK: - 分片

@@ -17,6 +17,16 @@ struct SourceManageView: View {
     @State private var switchingRepo = ""
     /// 切换仓库失败原因（内联显示，避免被 sheet/转场挡住）
     @State private var switchError = ""
+    /// 右上角「测试全部片源」的进行中状态（按钮转圈并禁用重复点击）
+    @State private var testing = false
+
+    /// 可测试的源（可运行且能播放）；没有时右上角按钮置灰。
+    private var testableSites: [Site] {
+        (config?.sites ?? []).filter {
+            let resolved = SourceCapabilityResolver.resolve($0)
+            return resolved.playable && !$0.isEmby
+        }
+    }
 
     private var config: ConfigEntry? { store.configs.first { $0.id == configID } }
     private var isBuiltin: Bool {
@@ -62,6 +72,25 @@ struct SourceManageView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbarBackground(.hidden, for: .navigationBar)
         .immersiveScrollEdge()
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                // ★「测试全部片源」放右上角（2026-11-29 用户定稿）：
+                //   它是这个页面的主要动作，放列表最下方要滑到底才看得到。
+                Button {
+                    startTest()
+                } label: {
+                    if testing {
+                        ProgressView().controlSize(.small).tint(AppTheme.text)
+                    } else {
+                        Image(systemName: "bolt.horizontal")
+                            .font(.system(size: 17))
+                            .foregroundStyle(AppTheme.text)
+                    }
+                }
+                .disabled(testing || testableSites.isEmpty)
+                .accessibilityLabel("测试全部片源")
+            }
+        }
         .sheet(item: $editing) { site in
             SiteEditSheet(site: site) { name, api, searchable in
                 store.updateSite(configID: configID, siteKey: site.key,
@@ -173,13 +202,23 @@ struct SourceManageView: View {
 
     // MARK: 片源列表
 
+    /// ★2026-11-30 性能修复：片源可能上千，SettingsGroup 内部是普通 VStack，
+    ///   打开页面就同步构建全部行 + RowDivider，滚动严重掉帧。
+    ///   改用 LazyVStack 惰性构建；卡片外观、标题不变（RowDivider 也省掉以减少视图数）。
     private func siteSection(_ config: ConfigEntry) -> some View {
-        SettingsGroup(title: "片源（\(config.sites.count)）") {
-            ForEach(Array(config.sites.enumerated()), id: \.element.id) { index, site in
-                siteRow(site, config: config)
-                if index < config.sites.count - 1 { RowDivider() }
+        VStack(alignment: .leading, spacing: 8) {
+            Text("片源（\(config.sites.count)）")
+                .font(.system(size: AppTheme.fsCaption, weight: .medium))
+                .foregroundStyle(AppTheme.tertiary)
+                .padding(.leading, 28)
+            LazyVStack(spacing: 0) {
+                ForEach(config.sites, id: \.id) { site in
+                    siteRow(site, config: config)
+                }
             }
+            .background(RoundedRectangle(cornerRadius: AppTheme.radiusCard, style: .continuous).fill(AppTheme.groupedCard))
         }
+        .padding(.horizontal, AppTheme.horizontalPadding)
     }
 
     private func siteRow(_ site: Site, config: ConfigEntry) -> some View {
@@ -313,17 +352,26 @@ struct SourceManageView: View {
     }
 
     /// 手动重新测试：T1 延迟必测，可播的 CMS 源再抽样测一次吞吐。
-    private func retest(_ sites: [Site]) {
-        guard !sites.isEmpty else { return }
-        dialogs.showToast("正在测试 \(sites.count) 个源…", icon: "bolt.horizontal")
+    /// 跑一轮探测。`onFinish` 在全部结束后回调（右上角按钮用它收起转圈）。
+    private func retest(_ sites: [Site], onFinish: (() -> Void)? = nil) {
+        guard !sites.isEmpty else { onFinish?(); return }
+        // ★2026-11-30：只探测 CMS 源（JSON/XML/JSONLegacy）；JS 源走 JS 引擎代价高、
+        //   Emby 有自己的 API，CMS 方式的 ac=list 对它们必然失败并污染健康库。
+        let cmsSites = sites.filter { $0.kind == .cmsJSON || $0.kind == .cmsXML }
+        let skipped = sites.count - cmsSites.count
+        let skippedNote = skipped > 0 ? "（跳过 \(skipped) 个 JS/Emby 源）" : ""
+        dialogs.showToast("正在测试 \(cmsSites.count) 个源…\(skippedNote)", icon: "bolt.horizontal")
         Task {
-            for site in sites {
+            defer { onFinish?() }
+            for site in cmsSites {
                 let result = await SourceProbe.shared.probeLatency(site: site)
                 if result.ok {
                     SourceHealthStore.shared.recordSuccess(key: site.key, latencyMs: result.latencyMs)
-                    // 抽样播放只在 CMS 可播源上做（type3 走 JS 引擎，代价太高）。
+                    // 抽样播放只在 CMS 可播源上做；
+                    // 用户开了「仅 Wi-Fi 下测速」时，蜂窝网络只保留 T1 延迟。
                     if SourceCapabilityResolver.resolve(site).playable, !site.isEmby,
-                       site.kind == .cmsJSON || site.kind == .cmsXML {
+                       NetworkMonitor.shared.allowsPlaybackProbe(
+                        wifiOnly: store.settings.probeOnWiFiOnly) {
                         let throughput = await SourceProbe.shared.probeThroughput(site: site)
                         if throughput.ok {
                             SourceHealthStore.shared.recordSuccess(key: site.key,
@@ -350,23 +398,23 @@ struct SourceManageView: View {
 
     // MARK: 恢复内置源
 
-    /// 多仓配置的维护动作：测试全部 / 刷新此仓 / 只保留此仓 / 合并更多仓。
+    /// 右上角按钮的动作：对全部可运行源做一轮探测。
+    private func startTest() {
+        let sites = testableSites
+        guard !sites.isEmpty else {
+            dialogs.showAlert(title: "没有可测试的源", message: "当前配置里没有可运行的源。")
+            return
+        }
+        testing = true
+        retest(sites) { testing = false }
+    }
+
+    /// 多仓配置的维护动作：刷新此仓（测试入口已移到右上角）。
     @ViewBuilder
     private func maintenanceSection(_ config: ConfigEntry) -> some View {
-        SettingsGroup(title: "维护",
-                      footer: "「测试全部」会对每个可运行源做一次延迟探测，抽样播放只在 CMS 源上做。结果只影响排序与搜索集，不会删除任何源。") {
-            SettingRow(icon: "bolt.horizontal", title: "测试全部片源",
-                       subtitle: "重新测一遍延迟与速度，按结果重排",
-                       tint: AppTheme.accent) {
-                let sites = config.sites.filter { SourceCapabilityResolver.resolve($0).playable }
-                guard !sites.isEmpty else {
-                    dialogs.showAlert(title: "没有可测试的源", message: "当前配置里没有可运行的源。")
-                    return
-                }
-                retest(sites)
-            }
-            if let repos = config.repos, repos.count > 1 {
-                RowDivider()
+        if let repos = config.repos, repos.count > 1 {
+            SettingsGroup(title: "维护",
+                          footer: "刷新会用最新抓取结果替换片源；你的重命名与已删除的源会保留。") {
                 SettingRow(icon: "arrow.clockwise", title: "刷新当前仓库",
                            subtitle: "重新抓取「\(repoName(config))」并替换源（保留你的改名与删除）") {
                     Task {
@@ -508,8 +556,8 @@ private struct SiteEditSheet: View {
                 .keyboardType(urlKeyboard ? .URL : .default)
                 .padding(.horizontal, 12)
                 .padding(.vertical, 11)
-                .background(RoundedRectangle(cornerRadius: 9).fill(AppTheme.surface))
-                .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(AppTheme.divider, lineWidth: 0.5))
+                .background(RoundedRectangle(cornerRadius: AppTheme.radiusControl, style: .continuous).fill(AppTheme.controlBackground))
+                .overlay(RoundedRectangle(cornerRadius: AppTheme.radiusControl, style: .continuous).strokeBorder(AppTheme.divider, lineWidth: 0.5))
         }
     }
 }

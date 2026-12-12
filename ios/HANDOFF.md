@@ -1,5 +1,56 @@
 # RR影视 · iOS 工程交接文档
 
+## 0. 首页 v2 海报墙（2026-12-06 已落地）
+
+**开关**：设置 → 内容与推荐 → **新版首页**（`AppSettings.posterWallEnabled`，默认关）。
+关闭时 `HomeView` 走 `ClassicHomeView`（原经典单源首页）；打开走 `PosterWallHomeView`。
+
+**聚合模式已整块移除**：`aggregateEnabled` / `aggregateSiteLimit` / `aggregateAcrossRepos`、
+`SeriesMerge.swift`、`SeriesCard`、`SourcePlanner.aggregateSites`、`.seriesDetail` 路由、
+设置页两行全部删除。保留：搜索页按片聚合、分类页子类聚合、详情页自动找季、`mergeRepoLimit`。
+
+**新增目录层** `RRVideo/Core/Discovery/`：
+
+| 文件 | 职责 |
+| --- | --- |
+| `CatalogModels.swift` | `CatalogRecord` / `CatalogWork` / `CatalogPlaylist` / `CatalogQuery` |
+| `CatalogTaxonomy.swift` | 中文题材 ↔ 豆瓣 tag / TMDB genre id / AniList genre；地区与年代映射 |
+| `CatalogProvider.swift` | provider 协议 + `RequestGate`（单飞 / 最小间隔 / 429 退避）+ JSON 便捷读取 |
+| `DoubanProvider.swift` | 片单 / 标签 / 组合检索 / 详情；空响应回退 `sort=rank`；榜单名次 |
+| `TMDBProvider.swift` | discover / 榜单 / 详情 / `find` 反查；Bearer 令牌优先，v3 key 兼容 |
+| `IMDbProvider.swift` | 只走 `chartTitles` 四个榜单 |
+| `AniListProvider.swift` | 当季 / 年份 / 题材动画 |
+| `CatalogService.swift` | 注册表 + 磁盘缓存 + 逐源失败隔离 + 中文化 |
+| `CatalogMerger.swift` | 双主源合并：先把记录合成作品，再字段级择优 |
+| `CatalogResolver.swift` | 目录 → 可播：标题/年份/类型/季号打分，正 24h 负 6h 缓存 |
+| `TranslationService.swift` | 端侧翻译缓存 + `TextCJK`；iOS 17 无框架时为空实现 |
+| `HomeCatalog.swift` | 固定片单配方（榜单 / 主题 / 当季 / 类型 / 年代） |
+| `TasteProfile.swift` / `Watchlist.swift` | 口味模型；想看与收藏片单（快照字段） |
+
+**新增 UI** `RRVideo/UI/PosterWall/`：`PosterWallHomeView`（精选/类型/年代/片单四模式）、
+`PosterWallModel`、`PosterWallComponents`（目录海报卡/片单拼贴/模式条）、`PlaylistDetailView`、
+`PosterGridView`、`ResolveSheet`（半屏找源）、`TasteProfileView`、`WatchlistView`、
+`CatalogTranslationHost`（`.translationTask` 宿主，iOS 18+）。
+
+**关键纪律**：
+- 点海报先查 `CatalogResolver` 缓存；命中直接进详情，未命中才弹半屏。**不预解析整屏**。
+- 豆瓣图床必须带 Referer（`PosterStore.image(urlString:hd:referer:)`），否则 418。
+- 豆瓣主题标签走 `search_subjects`（`tagList`），**不能**走 `new_search` 组合检索（会返回空）。
+- `kind` 为空时豆瓣默认按电影取；剧集/动画才用 tv。
+- 翻译只翻「无中文」的标题；人名不翻；TMDB `zh-CN` 本身返回中文标题/简介/演员。
+- 测试：`UITests/PosterWallUITests.swift` + `scripts/rrmock/server.py`；
+  启动参数 `-posterWallMock`（DEBUG）会打开开关、写入假源，`-tmdbToken <token>` 写入 Keychain。
+
+**设计文档**：`../docs/design/home-v2/DESIGN.md`、`wireframes.html`（已定方向版 + TMDB 实测）。
+
+**第二轮收尾（2026-12-12）**：
+- 下拉刷新走 `forceRefresh`（绕过 30 分钟列表缓存）；首屏用 `.task(id:)` 跟随数据源开关 / 口味变化。
+- 「只看可播放」改为真正按需解析（并发 2、进度提示、三态缓存 `unknown/none/matches`），不再只看缓存。
+- 豆瓣组合检索对「题材 + 精确年份」为空时退回去年份重试；主题标签固定走 `search_subjects`。
+- IMDb 榜单游标顺序翻页（修复翻页重复）；网格/片单翻页去重；图片失败退避重试 2 次。
+- 片单广场补「TMDB 高分剧集」；「为你推荐 → 全部」支持跨内容形态。
+- 设置页补 IMDb / AniList 开关与翻译缓存清理；「我的」页删除重复的首页开关；设置项定名为「新版首页」。
+
 > **本文是 iOS 侧唯一交接入口。** 读完这一篇就能接手，不需要先读别的。
 >
 > - 功能清单与「已知边界」→ `README.md`
@@ -263,7 +314,7 @@ AVPlayer 周期回调 / VLC 周期轮询 → AdSkipEngine.observe(position)
 | `Core/CoverApi.swift` | 149 | 封面升清链 | 中 |
 | `App/AppOrientation.swift` | 141 | 方向锁（必须刷最顶层已呈现 VC） | **高**（见 §5.23） |
 | `UI/RootView.swift` | 146 | 路由分发 / 各 Tab 装配 | 中（加页面要同时改 `App/Router.swift`） |
-| `Core/SeriesMerge.swift` | 142 | 同名多季合并 | 中（有 series-probe） |
+| `Core/Discovery/*` | ~2600 | 目录层（豆瓣/TMDB/IMDb/AniList + 合并 + 翻译 + 解析） | 高（新增） |
 | `UI/TabBarAnimator.swift` | 123 | 二级页 Tab 栏隐藏动画（宿主 VC 必须取祖先） | 中 |
 | `UI/ScrollEdgeBlur.swift` | 97 | 沉浸式滚动边缘 | 低 |
 | `App/Router.swift` | 97 | `enum Route` 单栈路由 | 中 |
@@ -928,7 +979,7 @@ v6 的由来：v5 上线后用户仍觉得「海报位置偏上」，希望「�
 **搜索行**：`SearchRow` 改为两栏，左栏只放节目本身（海报/名称/年份地区类型/备注），
 右栏放「N 个片源」+ 片源名称列表（最多 3 个）；箭头仍固定在行尾垂直居中，源信息不占箭头位置，选项文字也不会被顶开。
 
-**全源聚合模式**（设置页「聚合首页」开关，`AppSettings.aggregateEnabled`）：
+**全源聚合模式**（设置页「聚合首页」开关，`AppSettings.aggregateEnabled`）—— **2026-12-06 已整块移除，以下为历史记录**：
 1. `HomeFeedModel.start` 传 `allSites: store.playableSites`，并发取每个源第一页；
 2. **只去同源同 vodId 重复**，不再按片名去重 —— 跨源同名条目必须全部保留；
 3. `SeriesMerge.merge` 按系列基名合并各源各季，`sourceCount` 反映真实源数；
@@ -1355,6 +1406,431 @@ RRVideo/
 
 ---
 
+### 5.49 搜索页原生重构（2026-11-29 三十三改）
+
+用户反馈：搜索页「关闭按钮、上下滑、布局间隙的响应都有问题」，要求按现有入口
+（首页右上角按钮 → sheet）规划并**尽量用原生组件**重构。
+
+**旧实现的三个病根**（都是自绘/手包造成的）：
+1. 搜索框是手包 `UISearchBar`（`.minimal` + delegate），取消键走「delegate → 闭包 →
+   sheet dismiss + router 复位」链路，时序竞态 → 关闭按钮响应不可靠；
+2. 整页挂 `simultaneousGesture(DragGesture)` 收键盘 —— 与原生滚动手势互相打架 → 上下滑迟滞；
+3. 搜索框手工 52pt 高 + 各处手工 padding + 底部 28pt 占位 → 间隙不齐。
+
+**新结构**（`SearchView.swift` 整层重写，`SearchModel` 流式上屏/缓存/分页不动；同日三改定稿）：
+
+| 关注点 | 实现 |
+|---|---|
+| 搜索行 | **手搭原生组件**：放大镜 + SwiftUI `TextField` + 常驻「取消」文字钮，同一行。★不再用 `.searchable`——它无法跨版本保证「右侧常驻关闭」与搜索框同行（iOS 26.x 会把 toolbar 关闭钮拆到搜索框上方单独一行，即用户反馈的「搜索栏顶部的关闭按钮」；`.automatic` 在 sheet 里又会把搜索框挪到键盘上方）。自动聚焦用 `@FocusState` |
+| 关闭 | 右侧「取消」钮聚焦与否**常驻**，点它 = 关掉整个搜索弹窗（`close()`：复位 router.showSearch + dismiss）；下滑手势同样可关。系统导航栏整体隐藏（`.toolbar(.hidden)`），不留空行 |
+| 结果区 | 原生 `List`（`.plain` + `.scrollContentBackground(.hidden)`），滚动物理、`scrollDismissesKeyboard` 全系统管理；按源模式用原生 `Section`（自动吸顶） |
+| 键盘 | `@FocusState` 一个状态管全部：滚动收键盘、点胶囊收、选中结果收；回车（搜索键）也收 |
+| 布局 | 行高归 List、分组头归 Section，搜索行高度自控（Capsule 底 + 11pt 垂直内边距），无手工补差 |
+
+**连带改动**：`RootView` 的 sheet 内容包一层 `NavigationStack`（`.searchable` 必须依附导航栏）；
+`testSearchKeyboardFollowsFocus` 的关页步骤改为优先点「关闭」→ 点「取消」收键盘再点「关闭」→
+下拉兜底。`SearchRow` 行样式（用户已认可）原样保留。
+
+---
+
+### 5.50 播放器提示规范化 / 投屏专属控件 / 分辨率标签（2026-11-29 三十四改）
+
+用户三点要求：①提示规范化（该弹窗弹窗、该 toast toast，别放屏幕正中被播放键挡住）；
+②投屏时用**投屏专属控件**，不复用普通播放器；③解析出片源后展示当前片源分辨率。
+
+| 项 | 实现 |
+|---|---|
+| 提示规范化 | toast（换线/重试/投屏提示/PiP 提示等）统一移到**顶栏下方**一条线，与广告跳过胶囊共用一个顶部堆叠（`PlayerScreen` 顶部 VStack），不再放屏幕正中；时长 0.65s → 2s（「已切换到线路2」读不完）。**播放失败（自动恢复用尽）改系统 `.alert`**：重试 / 切换线路（`host.canSwitchLineManually` 条件显示）/ 返回；自绘 `errorOverlay` 已删。两个 alert 必须挂在**不同 view 节点**（同一节点两个 `.alert` 会互相顶掉）—— 失败 alert 挂外层、AirPlay 提示 alert 挂 ZStack 链 |
+| 投屏专属控件 | `host.isExternalPlayback == true` 时 `PlayerScreen` 整体切换为 `castScreen`（遥控器页，2026-12-01 三改）：**返回**=结束播放、标题/集名/分辨率、大播放暂停键（三态）+ 下方一句「正在通过 AirPlay 播放」（无图标）、**底部进度条回到本机播放的位置**（拖动中不回写，松手才 seek）、广告跳过胶囊与 toast 在顶部浮层；右上角=**系统路由选择器 + 设置按钮**（与正常播放同一个 `showPanel` 面板，投屏时隐藏「画幅」分组）。**「断开投屏」按钮已删除**（`disconnectExternalPlayback` 一并删除）—— 断开/换设备统一走系统路由选择器 |
+| 分辨率标签 | `PlaybackHost.resolution`：AV 从 `item.presentationSize`（readyToPlay + 时间观察者逐拍兜底，HLS 常要首帧才非零）；VLC 从 `player.videoSize`（`VLCBridge.videoSize` 新暴露，进度回调里逐拍兜底）。`resolutionLabel(from:)`：短边 2160→4K / 1440→2K / 1080 / 720 / 480 / 其它「NP」，竖屏按短边算。换集清空重算。展示：播放器顶栏集名旁的小胶囊 + 投屏遥控页标题旁 |
+
+---
+
+### 5.51 全局提示规范化 / 播放器状态行 / 网速显示（2026-11-29 三十五改）
+
+用户两点要求：①全 App 的报警/提醒/提示统一样式并分级（toast / 弹窗 / 通知），适配多场景与横竖屏；
+②播放器最上方显示时间与电量（控件设置里给常驻开关）；③加载/卡缓冲时显示网速（正常播放不显示）。
+
+**提示三级体系**（规范写在 `DialogCenter.swift` 头部注释，改提示前先读）：
+
+| 级别 | 形式 | 用在哪 |
+|---|---|---|
+| toast | 全局唯一 `ToastView` 胶囊（`Theme.swift`，level: info/success/warning 决定图标与配色）——页面底部居中（`DialogOverlay`）、播放器顶栏下方（`PlayerScreen`），2.2s 自动消失 | 瞬时无需决策：已复制/已切换/画中画不可用… |
+| 弹窗 | **系统 `.alert`** —— `DialogCenter.showAlert`/`confirm`/`showPrompt` 统一托管（`DialogOverlay` 内两个 alert 挂**两个不同视图节点**，同一节点挂两个会互相顶掉）；`AlertItem` 动作上限 2 个（静态 builder 限制，当前用满 1~2 个） | 需要决策：删除确认/导入确认/重命名输入（TextField 内嵌系统 alert）/播放失败（PlayerScreen 原生 alert） |
+| 通知/状态纽 | 页面内持久胶囊（`AdSkipTipPill`、投屏徽标） | 持续状态：广告跳过中/正在投屏 |
+
+- 自绘 `AlertCard`/`PromptCard` 已删 —— 系统 alert 自带横竖屏/深色/动态字体/VoiceOver 适配。
+- 播放器（fullScreenCover）会盖住 RootView 的 `DialogOverlay`：播放器内 toast 由 `PlayerScreen`
+  用**同一个 `ToastView`** 自渲染（顶部），PiP 提示等已从 `dialogs.showToast` 改为 `showHint(level:)`；
+  `PlayerScreen` 不再依赖 DialogCenter。
+
+**播放器状态行（`PlayerStatusRow`）**：
+- 播放器里系统状态栏**始终隐藏**（`.statusBarHidden(true)`，此前是跟控件同步显隐），
+  时间/电量改由自绘状态行固定在顶部中央 —— 横竖屏同一位置，Home 指示条仍跟控件同步。
+- 电量：`UIDevice.isBatteryMonitoringEnabled` + `batteryLevelDidChange/batteryStateDidChange` 通知；
+  充电/满电显示 bolt 符号。时间：`TimelineView` 30s 刷新。
+- 常驻开关：`AppSettings.playerStatusPersistent`（默认关）→ 播放设置「画面与声音 → 常驻时间与电量」。
+  开 = 控件隐藏后状态行仍在；关 = 跟控件一起隐。投屏遥控页始终显示。
+- 控件激活时状态行末尾自动追加**网速**。
+
+**网速（`PlaybackHost.speedText`）**：
+- AV：按 `AVPlayerItem.accessLog` 的**累计媒体字节数差分**算真实视频下载速度
+  （`numberOfBytesTransferred` / 采样间隔，不是手机全局网速；首拍用 `observedBitrate` 兜底）；
+- VLC：`VLCMedia.statistics.inputBitrate`（字节/秒，`VLCBridge.statisticsSpeedText`，注意 media 引用要自己留存）；
+- 采样：`timeObserver` 1 秒一拍 + watchdog 2 秒兜底；**从进入播放器（解析/起播）就开始采样**，
+  不依赖真正开播。每次 `loadCurrentEpisode` 重置差分基线。
+- 显示：状态行固定在播放器最上方，**进入播放器即显示**时间、电量、网速；控件隐藏后只有开启
+  「常驻时间与电量」才保留。**正常播放且控件隐藏时不显示**。
+- 中央播放键三态（2026-11-29 三十八改）：`isLoading` → 系统转圈；否则按 `isPlaying` 显示播放/暂停。
+  起播/卡缓冲不再额外叠加居中转圈。
+
+---
+
+### 5.52 搜索栏玻璃质感 + 顶行重叠（2026-11-29 三十六改）
+
+用户反馈：手搭搜索行的「放大镜 + TextField + 半透明胶囊」不是原生液态玻璃，且搜索行与上方横条重叠。
+
+**最终改法（只动 `SearchView.swift`）**：
+- 新增 `SearchGlassCapsule` ViewModifier：iOS 26+ 用系统 `glassEffect(.regular.interactive(), in: Capsule())`，
+  iOS 17–25 用 `.ultraThinMaterial` + `AppTheme.glassThin/glassLine` 兜底；搜索框与「取消」按钮
+  都套用，聚焦/非聚焦同行常驻。
+- 顶行 padding `.top 6 → 24`。sheet 的 drag indicator 浮在 safe area 内且不占布局，12pt 时
+  截图仍压线；24pt 实测完全分离。搜索框与取消钮统一 `minHeight: 44`。
+- 交互不变：FocusState、点取消关整个 sheet、下拉关页、流式搜索、List 滚动物理全保留。
+- ★不要改回 `.searchable`：iOS 26.x 会把 toolbar 取消钮拆到搜索框上方一行（被用户否决）。
+
+**SDK 依据**（只读调查核实）：`glassEffect` 声明在 SwiftUICore.swiftinterface:3082-3086（iOS 26+）；
+UIKit 有 `UIGlassEffect`（iOS 26）；不存在公开 `liquidGlass` API；UISearchBar 的玻璃由系统上下文
+自动给、无强制开关。
+
+**验证**：`testSearchStreaming` + `testSearchKeyboardFollowsFocus` 2/2 通过；xcresulttool 导出截图
+（`20-search-landing`、`23-search-done`、`25-search-keyboard-after-scroll`）确认 drag indicator 与
+搜索行分离、两枚玻璃胶囊一致。
+
+---
+
+### 5.53 占位底色 / 菜单 / 圆角统一为 iOS 标准（2026-11-29 三十七改）
+
+用户要求参考 iOS 原生设置页（分组卡片底色、圆角 10–14pt）统一全项目占位底色、菜单与圆角。
+
+**`Theme.swift` 设计令牌（单一真相源）**：
+- 底色改用 UIKit 系统分组色（App 强制 dark 自动取深色值）：`background = .systemGroupedBackground`、
+  `surface = .secondarySystemGroupedBackground`（卡片）、`surfaceRaised = .tertiarySystemGroupedBackground`
+  （控件/胶囊高一级）；旧名保留兼容，另加语义别名 `groupedBackground/groupedCard/controlBackground`。
+  `divider = .separator@0.35`、`skeleton = .tertiarySystemFill`。
+- 圆角阶梯：`radiusCard=12`（分组卡）、`radiusControl=10`（输入框/按钮）、`radiusPanel=14`、
+  `radiusBadge=4`（小徽标/骨架文字条）、海报继续 12；`Capsule` 保留给药丸。
+- 设置列表：`SettingRow` 用 44pt **最低**行高 + 左右 16pt 内边距（上下仍保留 13pt padding，
+  主副两行的选项会自然增高，不能改成固定 44）；`RowDivider` 0.33pt（1/scale）+ 50pt 缩进；
+  `SettingsGroup` 用 `groupedCard` + 12pt 连续圆角——MineView(17 处)、ConfigListView、SourceManageView、
+  PreferenceView 的调用点自动受益，无需逐页重写。
+- 调用点令牌化：`ConfigListView`/`DetailView`/`SourceManageView`/`MineView`/`HomeView`/`SplashView`
+  的写死圆角（3/6/9/10/14/20）与半透明底色换成 token；Toast 黑胶囊与既有 Liquid Glass
+  组件（GlassCircleChrome 等）不变。SearchView 的 chipMenu 按任务边界未动（与 CategoryView
+  的玻璃菜单外观差异是已知遗留）。
+
+**验证**：模拟器 BUILD SUCCEEDED；XCUITest `testSettingsAndSources` + `testTabBarHidesOnSecondaryPages`
+2/2 全绿；截图目视确认「我的」页卡片为系统深灰分组底 + 12pt 连续圆角，橙 accent 未变。
+
+---
+
+### 5.54 设置重组 / 播放器面板收拢 / 首页切换片源（2026-11-29 三十八改）
+
+用户四点：①播放器中央键接管加载图标（加载/播放/暂停三态）；②网速从进入播放器就显示且必须是
+**当前视频的下载速度**；③连播/续播/跳广告等播放开关多处重复，只留一份，且大部分播放设置要在
+播放器面板里实时调；④首页左上角「片源设置」改「切换片源」：只选首页源、打开即测速排序、
+不可用源收起进二级页。设置页也按用途重新归类。
+
+**设置页结构（`MineView.swift` SettingsView）**：内容与推荐（海报墙首页、TMDB 令牌、Trakt）→ 播放（只留
+「播放偏好」入口）→ 片源（片源与配置入口、搜索源数量、聚合源数量、并发检索数）→ 数据与其它。
+- 连播/续播/跳过广告/本机过滤代理/投屏关闭广告过滤/常亮/常驻时间电量**全部收进播放器
+  `PlayerSettingsPanel`**（播放行为 + 显示两组），设置页不再有同名开关。
+- `PlaybackSettingsView` 改名「播放偏好」，只留「起播」（默认倍速、进入详情自动播放）与「画面」
+  （高清海报）。
+- 「源体检」4 个体检开关迁到 `ConfigListView`（片源与配置页）底部；其中 `probeOnWiFiOnly`
+  已真正接线（片源列表测速 + 源管理手动测速都会在蜂窝下跳过 T2 抽样吞吐）；
+  `sourceProbeOnForeground` / `autoSourceFallback` 目前仍是预留字段（无业务读取）。
+
+**播放器三态 + 网速**：见 §5.51 更新。普通播放页的状态行是 ZStack 里**唯一常驻实例**
+（控件可见或开启常驻时显示，`controls()` 用 `statusRowHeight` 等高占位让位）；投屏遥控页
+`castScreen()` 保留自己的状态行。网速用 `accessLog.numberOfBytesTransferred`
+差分，watchdog 从 `start()` 起 2 秒兜底采样。
+
+**首页「切换片源」（`SourcePickerSheet.swift` 重写）**：
+- 标题「切换片源」，删除全源聚合开关与配置管理出口（聚合开关在「设置 → 内容与推荐」）。
+- 标题下方搜索框只按**片源名称**做本地模糊筛选（`localizedStandardContains`），不发网络请求；
+  不可用二级页也沿用同一筛选词。
+- 新增 `SourceListModel`：先用 `SourceHealthStore` 缓存出可用/不可用两组并排序；后台按
+  `settings.searchConcurrency` 限并发跑 `SourceProbe` T1 延迟，可播 CMS 源再跑 T2 吞吐
+  （缓存新鲜则跳过 T2）；每个结果回来即更新行、重排，失败源**立即移入不可用组**。
+  排序：吞吐降序 → 延迟升序 → 健康分降序 → 原始顺序。
+- 可用行显示测速摘要（KB/s 或 MB/s + 延迟），当前源打勾；点击选中并关闭 sheet；
+  若当前是聚合模式，选单源会同时关闭聚合。
+- 「不可用片源（N）」是二级页入口：展示原因与上次测速；**每行有「选用」按钮可强行选用**
+  （2026-11-30 用户改稿，覆盖此前「只读不操作」）——`AppStore.selectSite(_:force:)` 跳过
+  结构不可运行的拦截，选死源后首页会显示 加载失败+重试，后果由用户自担。
+- sheet 关闭时取消在途探测；`.task` 挂在 NavigationStack 上，避免进二级页返回后重新测速。
+
+**状态行闪烁修复（2026-11-30）**：开启「常驻时间与电量」后切换控件显隐，旧实现是
+controls 里的状态行淡出 + 另一个新建的状态行淡入，新实例的 `@State` 电量先回到 -1，看起来闪一下。
+现在状态行只保留 **ZStack 里唯一常驻实例**（`controlsVisible || playerStatusPersistent` 时显示），
+controls / castScreen 用 `statusRowHeight` 等高占位让位，不再重建。设置页三个数量项的副标题
+也去掉了「（当前 N 个）」重复信息（右侧 value 已显示）。
+
+**详情页换源搜索（2026-11-30）**：`DetailView.SourceSwitchSheet` 的搜索框改为筛选**片源名称**
+（`localizedStandardContains`）；换源检索词始终是当前节目名 `movie.name`，输入框不再触发网络搜索。
+首页切换片源的搜索框同样只筛片源名，二者行为一致。
+
+**播放键加载态彻查（2026-11-30）**：旧实现 `isLoading` 在 `replaceCurrentItem` / `vlc.load` 之后
+立刻清掉，只覆盖「解析地址」的极短窗口；失败自动换线重载、手动重试、AirPlay 代理重载、
+媒体服务重置等路径都没把它撑到真正就绪，所以中央键会闪回播放/暂停图标。
+现在：
+- `isLoading` 一直保持到 AV `item.status == .readyToPlay`（KVO 用 `[.initial,.new]`）
+  或 VLC `onPlayingChanged(true)` 才清除；VLC 的 opening/buffering 由新增的
+  `VLCBridge.onBufferingChanged` 驱动 `isBuffering`。
+- UI 统一读 `PlaybackHost.isPreparingPlayback`（`isLoading || isBuffering`）：
+  中央键/投屏键转圈、禁点，无障碍 label「加载中」。
+- 所有恢复入口（`handlePlaybackFailure` 重试/换线、`switchToNextLine`、手动重试/切换线路/
+  原生内核重试、AirPlay 代理重载、媒体服务重置、换集/选集 `beginEpisodeLoad`、`start`）
+  都会**同步**置 `isLoading = true`，失败放弃/停止时清 false。
+- watchdog 增加「加载超时」兜底：`isLoading` 超过 45 秒仍没 ready/playing 就清闸门并走恢复策略，
+  防止 VLC 一直 opening 时中央键永久转圈。
+
+**测试**：`testSettingsAndSources` 改为点「设置」Tab、找「播放偏好」；`testSourceSheetNativeLook`
+增加「切换片源」标题断言。★UI 测试必须先在 `ios/` 下启动 `python3 scripts/rrmock/server.py`
+（8799），否则首页加载失败、媒体类型入口不存在（2026-11-29 本批踩到）。
+
+**片源可用性误判修复（2026-11-30）**：用户反馈「首页正常加载、能播放的源却出现在不可用列表」。
+三个根因与修复：
+1. `SourceHealthStore.recordSuccess` 只清失败计数、**不清 demotedUntil**——源被降权后即使
+   一直成功也判 demoted。现在成功即解除降权（demoteCount 保留用于下次退避档位）。
+2. 当前选中源（`store.activeSiteKey`）永不进「不可用」：它正在给首页供数，健康库的降权
+   必然是历史误伤。`SourceListModel.reload` 增加 `activeSiteKey` 参数做豁免。
+3. `SourceProbe.probeLatency` 只认 `ac=list` 的 class，只支持 videolist 的正常 CMS 被误杀；
+   现在 class 为空时退回 `ac=videolist&pg=1` 再试一次（对齐 `CMSClient.fetchClasses`）。
+另：type4 修复见上文（NetworkClient 按 CMS 解析）；JS/Emby 不再走 CMS 探测
+（`SourceListModel.probe` 按 kind 分流，`probeSkipped` 行显示「· 不支持测速」、保持原顺序排在
+CMS 源之后；`SourceManageView.retest` 同步只探 CMS 源）。
+
+**片源列表性能（2026-11-30）**：`SourceManageView.siteSection` 的 1000+ 行从 SettingsGroup
+（普通 VStack 一次性全建）改为 LazyVStack 惰性构建；首页切换片源面板同样 LazyVStack +
+探测结果 300ms 批量刷新（一次 rank 替代 N 次逐条排序）。
+
+**验证**：模拟器 BUILD SUCCEEDED；`testHomeFlow` / `testSettingsAndSources` /
+`testSourceSheetNativeLook` / `testTabBarHidesOnSecondaryPages` 全绿（rrmock 在跑）；
+2026-11-30 状态行闪烁修复后 `testHomeFlow` + `testSettingsAndSources` 再次 2/2 全绿；
+签名包装机。
+
+**★2026-11-30 真机「任何视频都播不出来」定位（分享页相对路径）**：第二台 iPhone
+（iOS 26.6.2，iPhone 15）上所有视频都失败，同源同片在 iPhone 15 Pro Max 上正常。
+取证路径（记住这一套，比猜快得多，且**系统日志归档在非 root 下拿不到**）：
+- `devicectl device copy from --domain-type appDataContainer --domain-identifier <bundle>`
+  拉出 App 容器，直接读 `snapshot.json` / `source-health.v1.json` / `Preferences/*.plist`
+  —— 能还原「用户今天到底点了什么、进度走到哪、哪些源被标失败」。
+- `devicectl device copy from --domain-type systemCrashLogs` 拉崩溃日志：**无 RRVideo 条目，
+  也无 Jetsam 击杀** → App 没崩，是播放链路静默失败。
+- `/usr/bin/log collect -u <UDID>` **必须 root**（报 `Must be root`），`device sysdiagnose` /
+  `diagnose` 在本机报 `DiagnoseError error 0` 且产出为空 —— 这条路走不通。
+- 可用替代：`DEVICECTL_CHILD_OS_ACTIVITY_DT_MODE=YES xcrun devicectl device process launch
+  --console --terminate-existing --device <UDID> com.rodger.rrvideo` —— `print` 与
+  `Logger`（os_log）都会打到 stdout/err，能实时看到 `[src]` 与 `load:` / `load failed:`。
+- `devicectl device capture screenshot` 可截她手机当前画面；`devicectl device info apps`
+  核对安装（版本号恒为 1.0.0/1，**只能用安装时间区分新包**）。
+
+**根因**：非凡资源（ffzy）这类源的播放页只给**页面相对路径**
+`const url = "/20261117/45761_3bcc8997/index.m3u8?sign=…"`，而
+`PlaybackResolver.extractMediaURL` 的正则 `(?:https?:)?//[^\s"'<>]+` 只认绝对/协议相对地址，
+一条都匹配不上 → 必然抛 `noPlayableURL` → **该源下所有视频都不可播**（不是编码问题：
+实测分片是 H.264 High + AAC LC，iPhone 15 完全能解）。
+
+**修复**（`SourceService.swift` `extractMediaURL`）：三条扫描并联 ——
+① 原绝对/协议相对；② 引号包裹的页面相对路径（`"/…m3u8"`/`"/…mp4"`）；
+③ 无引号裸相对路径（`(?<![:/])/…\.(m3u8|mp4)`）。相对路径一律以**分享页自身 origin**
+（`URL(string:relativeTo: baseURL)?.absoluteURL`）补成绝对地址。
+新增回归探针 `scripts/playback-resolve-probe/run.sh`（8 条用例，含那天的真实分享页样本，
+离线、无需模拟器）。
+
+**她的网络侧还有一条独立事实**：`[src] csp_xml_非凡资源 OK 20721ms` 之后又
+`FAIL net: 网络连接失败：已取消`，同时对 `cj.ffzyapi.com` 出现
+`-1001 请求超时`、`-1200 TLS错误`、`-1005 连接中断` —— 她所在网络到这批源站既慢又易断，
+与上面 bug 叠加。源接口本身在别处可达（`ffzy-online6` 分享页与分片均 200）。
+
+### 5.55 投屏遥控页收敛 / 换源列表测速列（2026-12-01 三十九改）
+
+**投屏遥控页（`PlayerScreen.castScreen`）三处改动，按用户逐条要求**：
+1. **删掉底部「断开投屏」按钮**（连带删除 `PlaybackHost.disconnectExternalPlayback()`）。
+   断开/换设备统一走顶栏的系统路由选择器（`AirPlayButton`），不再有第二个入口。
+2. **进度条回到本机播放的位置**：贴底 + 时间标签，`padding(.bottom, padBottom)`；
+   广告跳过胶囊和 toast 一起挪到**顶部浮层**（不参与布局，否则出现/消失会把播放键顶来顶去）。
+3. **AirPlay 提示降级为一句文字**：去掉 40pt 的 `airplayvideo` 图标，
+   只在中央播放/暂停键**正下方**显示 `正在通过 AirPlay 播放`（`fsCaption`，白 55%）。
+4. **设置入口复用正常播放的按钮**：顶栏路由选择器右侧加 `slider.horizontal.3`，
+   `showPanel = true` 打开同一个 `PlayerSettingsPanel`；该面板从「本机播放」分支里
+   提到 ZStack 层，两种模式共用一层。
+
+**投屏下可显示 / 可设置（现状清单，用户问「还有哪些」）**：
+- 显示：时间、电量、实时网速（`PlayerStatusRow`）；标题、剧集名、分辨率；播放/暂停/加载三态键；
+  进度条 + 当前/总时长；广告跳过胶囊；临时 toast（含「投屏中继续使用广告过滤」「已断开投屏」）。
+- 可设置（设置面板里对投屏有意义的）：选集（线路/剧集）、定时关闭、
+  自动连播/自动续播/自动跳过广告/本机过滤代理、保持屏幕常亮、常驻时间与电量。
+  「画幅」在投屏时隐藏（画面由电视端决定）；音轨/字幕只在 VLC 分支出现，投屏用不了 VLC，天然不显示。
+
+**顺带修的两件事**：
+- **投屏中换集/换线会丢广告过滤**：`loadCurrentEpisode` 里 `wantLAN` 只看
+  `preferLANProxy`（只有投送那一刻传 true），`select`/`nextEpisode` 走默认 false →
+  一换集就退回直连。现在 `isExternalPlayback` 为真也走 LAN 代理（拿不到 IP 仍自动回直连）。
+- **删除死开关 `airplayDisablesAdFilter`**（「投屏时关闭广告过滤」）：全仓没有任何读取处，
+  局域网代理方案上线后语义也已过时。UI、模型字段、解码、文档注释全部清掉。
+
+**换源列表测速列（`DetailView.SourceSwitchSheet`）**：用户要求「方便判断选哪个」。
+`SourceSwitchRow` 增加 `latencyMs` / `throughputKBps` + `speedText`（与「切换片源」面板
+同一套格式：`1.2 MB/s · 320ms`），显示在片源名称行右侧；初始值取健康库历史数据，
+每次搜索返回后回读健康库刷新为**本次实测**值。
+
+**延迟口径修正（`SourceService.scheduled`）**：原实现从 `SourceScheduler.acquire` **之前**
+开始计时，29 个源并发搜索时后排源会被排队时间拖成「慢源」，换源列表和健康评分都被污染。
+现在用 `@Sendable` 闭包内的 `LatencyBox` 只统计真正发请求的时长（`LatencyBox` 定义在
+文件级 —— Swift 不允许在泛型函数里嵌类型）。
+
+**验证**：模拟器 BUILD SUCCEEDED；`playback-resolve` / `source-format` 探针通过；
+UI 回归 `testPlayerAirPlayButtonAlwaysVisible` + `testSettingsAndSources` 2/2 全绿（rrmock 在跑）；
+真机构建成功，两台手机（Rodger / jingyi）均已装机。
+
+### 5.56 投屏双模式（AirPlay / DLNA）+ AirPlay 残留连接修复（2026-12-01 四十改）
+
+**问题一（用户实测）**：从电视端结束投屏、或关掉手机 App 后，AirPlay 仍连着，
+手机其它 App 的声音继续被送到电视。
+根因与修复（`PlaybackHost`）：
+1. 以前 `isExternalPlaybackActive` 变 false 会**立刻在本机外放续播**（用户听到「手机突然出声」）。
+   现在：回到本机但**保持暂停**（`loadCurrentEpisode(autoPlay: false)`），提示「投屏已结束，已在本机暂停」。
+2. 投屏结束分支**立即** `AVAudioSession.setActive(false, .notifyOthersOnDeactivation)` ——
+   AirPlay 路由跟着会话走，晚放一步别的 App 的声音就继续走电视。
+3. 新增两个生命周期观察：`didEnterBackground` 时若非播放中则释放会话；
+   `willTerminate` 时先让 DLNA 电视停下再释放会话。
+4. 续播前 `ensureAudioSessionActive()`（`togglePlay` 里）重新激活，不会因为释放过会话而没声音。
+
+**问题二（新功能，用户指定要做）**：投屏做成双模式，点投屏按钮时二选一 —— AirPlay / DLNA。
+
+- 新文件 `Playback/DLNACaster.swift`：
+  · **发现**：SSDP M-SEARCH。iOS 14+ 组播需要特批 entitlement（个人签名没有），
+    所以走**单播扫段**（本机 /24 每个地址发一份），再向 `239.255.255.250` 组播发一次（失败忽略）。
+  · **描述解析**：`XMLParser` 抓 `friendlyName` / `UDN` / AVTransport 的 `controlURL`，按 UDN 去重。
+  · **控制**：SOAP `SetAVTransportURI` + `Play` / `Pause` / `Seek` / `Stop` /
+    `GetTransportInfo` / `GetPositionInfo`（位置与时长靠轮询，2s 一拍）。
+  · `SilentAudioKeepAlive`：DLNA + 局域网广告代理时，电视拉的是手机上的流，
+    用一段静音音频（`.mixWithOthers`）把 App 留在后台继续供流，**不抢音频路由**。
+- `PlaybackHost` 新增 `isDLNACasting` / `dlnaDeviceName` / `isCasting`（= 任一投屏）：
+  · `startDLNACast(device:resumeAt:)`：解析播放地址 → 可选包进 LAN 广告代理 → 推给电视 →
+    暂停本机内核 → 起轮询。
+  · **起投进度同步（2026-12-01 补齐）**：起投前本机已有进度时，把位置带到电视上。三条纪律：
+    ① 起投位置三级取值 —— 调用方指定（换集传 0）> 本机 `position` > （还在加载时）历史续播点；
+       已加载完但进度是 0 视为用户自己拉回开头，不拿历史覆盖。
+    ② **不能投完立刻 Seek**：电视这时多数还在 TRANSITIONING，会回 UPnP 701 → 表现「没同步、从头播」。
+       改为记 `dlnaPendingSeek`，由 2s 轮询看到 `PLAYING/PAUSED_PLAYBACK` 后再补 Seek，最多试 4 次，
+       4 次都失败提示「电视端不支持跳转进度」。
+    ③ Seek 成功后开 8 秒「落地窗口」（`dlnaSeekFloor`）：电视从收命令到真正跳过去有 1–3 拍延迟，
+       期间回报的旧位置（通常是 0）不写回 UI，避免进度条「先掉回 0 再跳上去」。
+    ④ 兜底：20 秒一直等不到可 Seek 状态（个别机型常驻 TRANSITIONING）就放弃并提示
+       「电视端不支持跳转进度」，位置恢复跟电视走，不让 UI 冻在目标位置。
+  · `stopDLNACast()` / `stop()` / `pauseForSleep()` / `togglePlay()` / `seek()` / 换集换线
+    全部分支处理 DLNA（换集时继续推给电视，绝不在本机偷偷起播）。
+  · 电视端停止（`STOPPED`）→ 存进度、结束投屏、回到本机暂停。
+- UI（**全部系统原生组件**，用户 2026-12-01 要求）：
+  · 新文件 `Playback/CastSheet.swift` 的 `CastMenu`：`List + Section + Label + Button +
+    ProgressView`，用 **原生 popover** 呈现（锚在投屏按钮上、
+    `.presentationCompactAdaptation(.popover)` 强制 iPhone 也用气泡，不弹底部 sheet），
+    只遮按钮旁一小块；高度按设备数估算并夹在 220–360pt（横屏可用高度 ~390pt）。
+    AirPlay 行内嵌**真的** `AVRoutePickerView`（无公开 API 可用代码弹设备列表）。
+  · `scheduleHide()` 增加 `!showCastSheet` 守卫：气泡开着时控件不能自动收，
+    否则按钮消失会把 popover 一起带没；关闭后 `onChange` 恢复隐藏节奏。
+  · 播放器顶栏投屏按钮改为打开该 sheet（`player-airplay` 标识保留，两内核都可用；
+    VLC 时面板里显示「不支持 AirPlay」+「用原生内核重试」）。
+  · 投屏遥控页顶栏同样换成投屏面板入口；中央文案按模式区分
+    「正在通过 AirPlay 播放」/「正在通过 DLNA 播放到「设备名」」。
+  · 设置面板里「画幅 / 常驻时间与电量」改用 `isCasting` 判断（DLNA 下同样隐藏）。
+
+**控制中心接管（2026-12-01 三改）**：DLNA 投屏现在能被 iOS 播控（控制中心/锁屏）接管。
+关键在音频会话模式（Apple 论坛 44842 确认：**混音会话永远拿不到 Now Playing 位**）：
+- `SilentAudioKeepAlive.start(exclusive:)`：DLNA 起投时若手机上**没有**别的音频在放 →
+  用**独占** `.playback`（非 mixWithOthers）的静音保活 —— 系统才把本 App 当 Now Playing，
+  控制中心出现卡片、`MPRemoteCommandCenter` 的远程命令才会路由过来；
+  若有别的音频 → 用混音保活让路（不打断听歌/抖音，此时控制中心归音乐 App）。
+- 远程命令全部映射到 DLNA：play/pause → SOAP Play/Pause；拖动/快进快退 → SOAP Seek；
+  上一集/下一集 → 重新推流。倍速命令在 DLNA 下置灰（倍速由电视决定）。
+- `MPNowPlayingInfoCenter.playbackState` 跟随播放态；轮询每拍把电视的进度 merge 到锁屏；
+  时长第一次拿到时全量刷一次（拖动条 `isEnabled` 依赖 duration > 0）。
+- 音频中断处理对 DLNA 特殊化：`.began`（用户开始放歌/抖音）切混音保活、**不 pause 电视**；
+  `.ended` 后若还在投屏，按「有没有别的音频」重新拿回独占。
+- 保活自愈：每拍轮询调用 `SilentAudioKeepAlive.restartIfNeeded()`，被系统中断停掉的
+  静音播放器会自动重建，后台供流与控制中心卡片不会因为一次抢会话就永久消失。
+
+**已知边界**：DLNA 依赖电视端对 HLS 的支持；不支持 HLS 的电视只推 MP4。发现与投送都是局域网，
+iOS 会触发本地网络权限弹窗（`NSLocalNetworkUsageDescription` 已有）。另：独占静音保活会
+顶掉正在播放的其它 App 音频；若用户正在听歌则自动退回混音模式（放弃控制中心卡片）。
+
+**验证**：模拟器 BUILD SUCCEEDED；11 个离线探针全过
+（adfilter / jse / spider-config / jsspider / series / classtree / ratings / playback-recovery /
+homehero / source-format / playback-resolve）；UI 回归 `testPlayerAirPlayButtonAlwaysVisible` +
+`testSettingsAndSources` 2/2 全绿（rrmock 在跑）；真机构建成功，两台手机均已装机。
+### 5.57 配置长按「重命名」升级为「编辑配置」（2026-12-01 四十一改）
+
+**需求**：片源配置页长按菜单里原来的「重命名」改成「编辑配置」——除了改名，
+还能改订阅地址等信息；**弹窗里显示哪些项由添加方式决定**。
+
+**实现**：
+- `ConfigListView`：长按项改成「编辑配置」，`@State editingConfig: ConfigEntry?` +
+  `.sheet(item:)` → 新 `EditConfigSheet`（`ConfigListView.swift` 内私有）。
+- 字段按 `ConfigEntry.kind` 与内置标记决定：
+  | 添加方式 | 可编辑项 |
+  |---|---|
+  | 内置片源（`sourceURL` 前缀 `builtin://`） | 仅名称 |
+  | TVBox 订阅 | 名称 + 订阅地址 |
+  | CMS 接口 | 名称 + 接口地址 |
+  | Emby 服务器 | 名称 + 服务器地址 + 用户名 + 密码（留空不改）+ 设备 ID |
+- `AppStore` 新增：
+  · `isBuiltinConfig(_:)`
+  · `updateTVBoxConfig(id:name:urlString:)` —— **只改名时零网络请求**；地址变了才重新抓取，
+    并复用导入同一条解析链（`importTVBox` 已拆成 `makeTVBoxEntry` + 落库两步，
+    多仓同理拆出 `makeMultiRepoEntry`）。配置 `id` / `createdAt` / `deletedKeys` 保留，
+    收藏、历史、续播按 `siteKey` 关联，key 没变的源天然保留。
+  · `updateCMSConfig(id:name:apiURL:)` —— 只改配置接口地址，**站点显示名保持独立**
+    （仍可在「查看片源列表」里单独改）。
+  · `updateEmbyConfig(id:name:host:account:password:deviceID:)` —— 保存时重新登录换 token，
+    密码留空沿用旧密码；设备 ID 留空沿用当前值。凭据仍只写 Keychain。
+- 安全边界：编辑**永远不改 `site.key`**（收藏/历史/续播/健康记录都按它关联）。
+
+**验证**：模拟器/真机构建 `BUILD SUCCEEDED`；`testSettingsAndSources` UI 回归通过；
+两台手机已装机。
+
+
+### 5.58 内置片源换成 YM 上游清单（2026-12-05 四十二改）
+
+用户指定：内置源改成
+`https://gh-proxy.com/https://raw.githubusercontent.com/YiMing918/ym-tvbox/main/peter_tvbox_pro.json`
+
+- **关键取舍**：该包 219 个站里 **195 个是 `type:3` 且 `api` 形如 `csp_XXX`** ——
+  这些由 Java 类实现（需 JAR/dex），iOS 端 `configureJSSite` 会判成
+  「该源由 Java 类实现（需 JAR/dex），iOS 版无法运行」。全部混进去只会在片源列表里
+  堆一排不可用源，所以**只保留 type 0/1（CMS JSON/XML）24 个站**。
+  上游当前**没有任何** `.js` 驱动的 type3 源，所以这一步不损失可播能力。
+- **落地文件**：`RRVideo/Resources/BuiltinSources.json`（已被 `.gitignore` 排除、永不公开），
+  直写成 `{name, sites:[…]}` 形态，24 个源全部 `isPlayableSource == true`（真实 `ConfigParser` 验证）。
+- **新脚本** `ios/scripts/sync-builtin-upstream.sh`：默认拉上面这个地址，**gh-proxy 走 LibreSSL
+  容易 `SSL_ERROR_SYSCALL`，失败自动回源直连 githubusercontent**；构型校验 + 过滤 type3 + 
+  排序（本网络实测稳定连通的 12 个排前面）。以后上游更新只需重跑它。
+- **实网探测**（2026-12-05，本机直连）：24 个里 `ac=list` 探活 **12 个 200**，其余 10 超时 /
+  2 连接被重置 / 1 个 `410`。响应的源：百度、光速、极速、豪华、魔都动漫、U酷、淘片、飞速、
+  虎牙、卧龙、最大、360短剧。输的源与旧内置清单里的同类问题一致（离线不可控），
+  不因此从清单里删——`SourceHealth` 体检会自动降权。
+- **装机后生效方式**：`bootstrapIfNeeded` **故意不覆盖已有配置的 sites**（§5.19），
+  所以已装机的手机要在「片源与配置 → 内置片源 → 恢复内置源」点一次，新清单才会灌进去；
+  本次已在真机上重装 App，用户可点该按钮或在「编辑配置」里粘贴订阅地址手工替换。
+- **验证**：`BUILD SUCCEEDED`；`App installed`（iPhone 15 Pro Max）；
+  App 包内 `BuiltinSources.json` 复核 24 个源；专用探针 `ConfigParser.parse` 24/24 runnable。
+
+
+---
+
 ## 6. 构建环境（全部实测踩过，省你几个小时）
 
 ### 6.1 ★ VLCKit：`canImport` 为 false 时会「静默降级」
@@ -1458,12 +1934,15 @@ globalThis.__lastResult = out;
 | 项 | 现状 | 落点 |
 |---|---|---|
 | 拼音搜索 | **暂不做**（用户 2026-11-26 明确） | CMS/type3 源只认中文，本地无全站片名索引 |
-| 多季合并 | **已做**（2026-11-26）：`Core/TitleKey` 归一 + `Core/SeriesMerge` 聚合，首页出「共N季」系列卡；点进详情带各季，可切季。回归脚本 `scripts/series-probe/run.sh` | 同一部剧在不同源命名差异过大（如「庆余年 第二季」vs「庆余年2」）仍可能分家，靠 `TitleKey` 的季标记表兜 |
+| 多季合并（**首页聚合已于 2026-12-06 移除**，`TitleKey`/`SeriesSeasons` 仍用于详情找季） | **已做**（2026-11-26）：`Core/TitleKey` 归一 + `Core/SeriesMerge` 聚合，首页出「共N季」系列卡；点进详情带各季，可切季。回归脚本 `scripts/series-probe/run.sh` | 同一部剧在不同源命名差异过大（如「庆余年 第二季」vs「庆余年2」）仍可能分家，靠 `TitleKey` 的季标记表兜 |
 | 首页横幅推荐 | **已做**（2026-11-26）：移植鸿蒙 `buildHeroPicks` —— 更新/年份/豆瓣缓存热度/评分/连载状态打分，系列去重（只留分最高一季），类型限量 `ceil(N/3)`，最后按类型轮转；12 条。媒体类型圆钮只保留类型色 + 图标 | `Core/HomeHeroPicker.swift`、`UI/HomeFeedModel.swift`、`scripts/homehero-probe` |
 | Trakt 评分 | **已接完**（2026-11-25）：设置页「评分来源 → Trakt Client ID」填入即生效，留空则该 chip 不显示 | 若要改成 OAuth 登录式（而非手填 client_id），再动 `RatingsApi.fetchTrakt` |
 | 无障碍走查 | **主要页面已补**（2026-11-26）：Hero（含多平台评分行）、`PosterCard`、播放设置面板、播放器顶栏/中央控件均有标签。全站 VoiceOver 逐页走查与 Dynamic Type 仍待真机 | `UI/HomeView.swift`、`UI/Theme.swift`、`Playback/PlayerScreen.swift` |
 | 播放恢复 | **已做**（2026-11-26）：失败先原地重试 2 次，再自动切下一线路 2 次；8 秒无进展触发同一恢复流程；跨源换片需重建详情，不在自动恢复内 | `Core/PlaybackRecoveryPolicy.swift`、`Playback/PlaybackHost.swift`、`scripts/playback-recovery-probe` |
 | 音频中断 | **已做**（2026-11-26）：来电/中断暂停并在 `shouldResume` 时恢复；耳机拔出即暂停 | `PlaybackHost.installAudioObservers()` |
+| 系统播控集成 | **已做**（2026-11-29）：锁屏/控制中心全量 —— 进度 1s 一拍跟随、拖动回正、封面缓存去重、`AlbumTitle`=片源名；远程命令补齐 toggle/skip/seek/倍速并按会话与上下集可用态置灰（`remoteHasSession` 快照）；audio session 补 `.allowAirPlay`+`setActive` 生命周期、`.mediaServicesWereReset/Lost` 整链恢复 | `PlaybackHost`（updateNowPlaying / refreshNowPlayingTime / installRemoteCommands / refreshRemoteCommandAvailability / configureAudioSession / handleMediaServices*） |
+| AirPlay | **已做**（2026-11-29）：`isExternalPlaybackActive` KVO 驱动外放徽标与拖动预览退化；**代理互斥** —— 接 AirPlay 自动换上游直连（接收端拿不到 127.0.0.1）、断开恢复代理，防抖闸门 `airplayReloading`；PiP 与外放互斥；VLC 时按钮常驻置灰 + 「用原生内核重试」（`retryWithNativeEngine`）；**2026-12-01**：投屏走**局域网代理**保留广告过滤（`prepareLANMode`，拿不到 LAN IP 自动回直连），换集/换线也保持 LAN 代理；旧开关 `airplayDisablesAdFilter` 是死代码，已连同 UI 一起删除 | `PlaybackHost`（installExternalPlaybackObserver / handleExternalPlaybackChanged / loadCurrentEpisode）、`PlayerScreen`、`HLSAdProxy.isProxyURL` |
+| PiP 就绪等待 | **已做**（2026-11-29）：`isReadyForDisplay` 未就绪时轮询 1.5s 再报失败，起播瞬间点 PiP 不再白点一次 | `PiPPresenter.start()`（async）+ `waitLayerReady` |
 | 拖动预览 | **已做**（2026-11-26，仅 AVPlayer）：2 秒一档抽帧缓存；VLC 自绘不提供缩略图 | `PlaybackHost.previewImage(at:)`、`PlayerScreen.scrubBar` |
 | 高清海报 | **已接线**（2026-11-26）：设置开关经 EnvironmentKey 作用到所有 `PosterImage` | `UI/PosterImage.swift`、`App/RRVideoApp.swift` |
 | 外挂字幕 | 未做（系统内核不支持，VLC 路径支持轨选择） | 若要做，走 VLC 侧 + 字幕文件下载 |
@@ -1475,8 +1954,9 @@ globalThis.__lastResult = out;
    `CONTAINER_ERR-unsupport container format type`）。iOS 理论上没这个限制，但没验证过。
    **验证方法**：真机播一个 m3u8 源，看 hilog/Console 是否有代理请求日志，播放是否正常。
 2. **VLC 路由能不能解 MKV / HEVC / DTS？** 编译进去 ≠ 能解。找一个 MKV 源实测。
-3. **AirPlay 能不能投？** `AVRoutePickerView` 已接在 AVPlayer 路径；VLC 路径不可投（界面已隐藏入口）。
-   需要 Apple TV 或支持 AirPlay 的电视。
+3. **AirPlay 能不能投？** 入口已**常驻**右上角（VLC 内核置灰 + 提示切内核），AV 路径已接
+   `AVRoutePickerView`；代理互斥（投送时自动关广告过滤、断开恢复）已实现但**必须真机 + Apple TV 实测**。
+   注意：AirPlay 本身模拟器验不了，锁屏播控（进度跟随/倍速/封面）也只能真机看。
 
 另外要验：本地网络权限弹窗（拒绝后代理全废）、后台/锁屏播控、耳机拔出暂停、来电打断、
 蜂窝/WiFi 切换、长时间播放的耗电与内存（VLC 尤其）。
@@ -1484,6 +1964,13 @@ globalThis.__lastResult = out;
 **2026-11-26 新增、仅完成代码与模拟器验证的项**：自动换线路、8 秒断流恢复、耳机拔出/来电中断、
 AV 路径拖动预览、VLC 路径睡眠定时、高清海报开关。它们必须真机逐项确认；
 尤其自动换线路要准备“第一条线路坏、第二条可用”的源，断流要能在播放中切飞行模式复现。
+
+**2026-11-29 新增、仅完成代码/模拟器/探针验证的项（真机逐项确认）**：
+- 锁屏进度条 1s 跟随、拖动后回正、控制中心倍速调整（1.5× 等）、封面与剧集信息；
+- 耳机线控：单击暂停/播放、双击快进快退（skip/seek 双通道）；
+- AirPlay：投送到 Apple TV 能起播、代理自动关闭提示、断开后本机续播且代理恢复；
+- VLC 源：AirPlay 按钮置灰、点击弹「用原生内核重试」；
+- PiP：起播瞬间点击不再报「画面还没就绪」（等 1.5s）。
 
 ### 7.5 顺手可做的小事
 
@@ -1514,7 +2001,7 @@ AV 路径拖动预览、VLC 路径睡眠定时、高清海报开关。它们必�
 | `scripts/spider-config-probe/run.sh` | type3 `spider` 基准 / 驱动与 `ext` 路径 / XBPQ 标记 / `parses` / 旧配置兼容 | 改配置解析或模型后 |
 | `scripts/jsspider-probe/run.sh` | 真实 `JSSpider` + 本地 HTTP 驱动：五个入口 / `ext` 对象 / 相对模块 / 请求头 / 播放结果 | 改 `JSSpider.swift`、`JSEngine` 或模块加载后 |
 | `scripts/ratings-probe/run.sh` | 片名清洗 / 类型护栏 / 烂番茄正则（含"年份字段后跟 `-`"这条）/ IMDb JSONP 剥壳 / 评分 TTL 三档 / Trakt 空凭据不发请求 / TVmaze 打分。加 `--live` 额外打真实 IMDb+烂番茄，跑三个样本：`Madden`（英文名）/ `奥德赛2026`（中文名+年份护栏）/ `马登`（**必须全空** fail-open） | 改 `RatingsApi.swift` / `TvmazeApi.swift` / `TitleMeta.swift` / `MetaService.swift` 后 |
-| `scripts/series-probe/run.sh` | 季号归一（中文数字 / 第N部·辑 / S02 / 括号季）/ 基名剥离 / 保守闸门 / 同源去重 / 代表条优先当前源 | 改 `TitleKey.swift` / `SeriesMerge.swift` 后 |
+| `scripts/series-probe/run.sh` | 季号归一（中文数字 / 第N部·辑 / S02 / 括号季）/ 基名剥离 / 保守闸门 / 同源去重 / 代表条优先当前源 | 改 `TitleKey.swift` / `SeriesSeasons.swift` 后 |
 | `scripts/classtree-probe/run.sh` | 扁平 class 表恢复两级（无限源形态 / 不误伤真平铺 / 尊重已有 pid / 部分缺 pid）/ 推荐别名剔除 / 筛选器装配（只保留源 filters，缺失不合成）/ 键名归一 | 改 `ClassTree.swift` / `CategoryFilters.swift` / `MediaTypeCatalog.swift` 后 |
 | `scripts/playback-recovery-probe/run.sh` | 播放恢复策略：原地重试上限 / 换线路上限 / 无线路可换 / 0 与负数配置 | 改 `PlaybackRecoveryPolicy.swift` 或恢复流程后 |
 | `scripts/homehero-probe/run.sh` | 首页横幅：系列键归一（季/年份/语种噪声）/ 无海报与预告过滤 / 新鲜度与豆瓣缓存排序 / 同系列只留高分季 / 类型限量与轮转 / 候选不足 | 改 `HomeHeroPicker.swift` 或首页推荐后 |
@@ -1585,7 +2072,7 @@ xcrun simctl spawn <UDID> log show --last 10m --info \
 ### 8.2 手工清单（真机，按域）
 
 - **配置**：明文 / Base64 / AES 三种 TVBox 订阅；多仓选择；CMS 直连；Emby 登录；扫码（相机 + 相册）；删除与切换。
-- **首页**：Hero 轮播（5s 自动 + 手动 + 指示器跟手）、分类切换、筛选、下拉刷新、无限加载、聚合模式、片源切换。
+- **首页**：经典首页（Hero 轮播 + 媒体类型 + 最新影视）或海报墙（精选/类型/年代/片单，豆瓣 + TMDB 双主源）。聚合模式已移除；开关见「设置 → 内容与推荐」。
 - **搜索**：并发结果逐条冒泡、按片聚合、按源视图、三种排序、分页、无结果空态；
   键盘只在聚焦搜索框时出现（滚动 / 切胶囊 / 进详情 / 回车 / 切 Tab 都收）。
 - **详情**：整图海报头、右上收藏/换源、多线路、选集（带续播时间）、简介展开、相似推荐、多平台评分。
@@ -1723,8 +2210,11 @@ xcodebuild test -project RRVideo.xcodeproj -scheme RRVideo \
   -resultBundlePath /tmp/rr.xcresult -only-testing:RRVideoUITests/HomeFlowUITests
 xcrun xcresulttool export attachments --path /tmp/rr.xcresult --output-path /tmp/shots
 
-# 九个离线回归脚本（无需模拟器/真机）
-for p in adfilter jse spider-config jsspider series classtree ratings playback-recovery homehero; do
+# 离线回归脚本（无需模拟器/真机）
+for p in adfilter jse spider-config jsspider series classtree ratings playback-recovery homehero source-format playback-resolve; do
   bash scripts/$p-probe/run.sh || echo "FAILED: $p"
 done
+
+# 看另一台已连接的真机画面（不需要在电脑前操作）
+xcrun devicectl device capture screenshot --device <UDID> --destination /tmp/shot.png
 ```

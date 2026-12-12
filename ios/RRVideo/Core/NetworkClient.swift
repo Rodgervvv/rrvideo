@@ -433,20 +433,26 @@ enum ConfigParser {
                 site.extras = extras(from: object, rawType: rawType)
                 if rawType == 3 {
                     configureJSSite(site: &site, rawAPI: rawAPI, baseURL: type3Base, object: object)
-                } else if rawType == 0 || rawType == 1 {
+                } else if rawType == 0 || rawType == 1 || rawType == 4 {
+                    // ★type4 修复（2026-11-30）：TVBox 配置里 type4 多数只是普通 CMS 接口（老式 json），
+                    //   之前一刀切判不可运行 + 错误显示「Emby 凭据」，现在按 type0/1 同路径解析 http 地址。
+                    //   protocolClass 保留 cmsJSONLegacy 用于标识来源。
                     let api = resolveAPI(rawAPI, baseURL: baseURL)
-                    guard api.hasPrefix("http://") || api.hasPrefix("https://") else { continue }
+                    guard api.hasPrefix("http://") || api.hasPrefix("https://") else {
+                        site.api = rawAPI
+                        site.runnable = false
+                        site.unsupported = rawType == 4
+                            ? "type4 源的接口地址无法解析"
+                            : "当前版本不支持该接口类型（type \(rawType)）"
+                        continue
+                    }
                     site.api = api
                     site.runnable = true
                 } else {
-                    // type2 / type4 / 未知：保留条目，但**不可运行**。
-                    // ★type4 不能直接当 Emby —— TVBox 配置里 76 个 type4 多数只是普通 CMS 接口，
-                    //   SiteKind 已把 4 映射成 .emby，直接算可播会污染搜索与换源。
+                    // type2 / 未知：保留条目，但**不可运行**。
                     site.api = rawAPI
                     site.runnable = false
-                    site.unsupported = rawType == 4
-                        ? "该源在 TVBox 配置里声明为 type4，当前版本按「不支持的接口类型」处理"
-                        : "当前版本不支持该接口类型（type \(rawType)）"
+                    site.unsupported = "当前版本不支持该接口类型（type \(rawType)）"
                 }
                 result.append(site)
             }

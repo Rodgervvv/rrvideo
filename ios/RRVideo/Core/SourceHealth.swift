@@ -131,6 +131,10 @@ final class SourceHealthStore: @unchecked Sendable {
     // MARK: - 写（只允许 SourceService / PlaybackHost 调用，UI 不写）
 
     /// 记录一次成功。成功一次即清零所有失败计数（这是「成功清零」的唯一入口）。
+    /// ★2026-11-30 修复误判：成功同时**解除降权**（清 demotedUntil）——
+    ///   降权只是「排序置底 + 不进默认搜索集」的临时手段，不是拉黑；
+    ///   源实际在用且成功（首页加载/播放都会走到这里）却没有解除降权，
+    ///   会把正常工作的源误判进「不可用」。demoteCount 保留用于下次退避档位。
     func recordSuccess(key: String, latencyMs: Int? = nil, throughputKBps: Double? = nil) {
         lock.lock()
         var record = records[key] ?? SourceHealthRecord(siteKey: key)
@@ -138,6 +142,7 @@ final class SourceHealthStore: @unchecked Sendable {
         record.parseFailures = 0
         record.lastFailure = nil
         record.lastSuccessAt = Date()
+        record.demotedUntil = nil
         if let latencyMs, latencyMs > 0 { record.latencyMs = latencyMs }
         if let throughputKBps, throughputKBps > 0 { record.throughputKBps = throughputKBps }
         records[key] = record

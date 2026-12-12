@@ -61,17 +61,20 @@ struct LooseSnapshot: Decodable {
     /// ★逐值 Failable：一个 ResumeSpot 坏掉不能拖丢全部续播。
     var resumes: [String: Failable<ResumeSpotSafe>]?
     var settings: LooseSettings?
+    var watchlist: [Failable<WatchlistItem>]?
+    var playlistBookmarks: [Failable<PlaylistBookmark>]?
 
     struct LooseSettings: Decodable {
         private enum CodingKeys: String, CodingKey {
             case autoNext, autoResume, preferredRate, seekForward, seekBackward
             case keepAwake, skipAd, adFilterProxy, showResumeToast, autoPlayOnDetail
-            case hdPoster, aggregateEnabled, searchConcurrency
+            case hdPoster, searchConcurrency
             case preferredAudioLanguage, preferredSubtitleLanguage, traktClientId
             case verboseLog, doubleTapSeek, swipeBackHaptic
             case sourceProbeOnImport, sourceProbeOnForeground, probeFreshHours
-            case searchSiteLimit, aggregateSiteLimit, aggregateAcrossRepos
-            case mergeRepoLimit, includeDemotedInSearch, autoSourceFallback, probeOnWiFiOnly
+            case searchSiteLimit, mergeRepoLimit
+            case includeDemotedInSearch, autoSourceFallback, probeOnWiFiOnly
+            case posterWallEnabled, tasteProfile, imdbChartsEnabled, aniListEnabled
         }
 
         var settings = AppSettings()
@@ -90,7 +93,6 @@ struct LooseSnapshot: Decodable {
             settings.showResumeToast = (try? c.decodeIfPresent(Bool.self, forKey: .showResumeToast)) ?? true
             settings.autoPlayOnDetail = (try? c.decodeIfPresent(Bool.self, forKey: .autoPlayOnDetail)) ?? false
             settings.hdPoster = (try? c.decodeIfPresent(Bool.self, forKey: .hdPoster)) ?? true
-            settings.aggregateEnabled = (try? c.decodeIfPresent(Bool.self, forKey: .aggregateEnabled)) ?? false
             settings.searchConcurrency = (try? c.decodeIfPresent(Int.self, forKey: .searchConcurrency)) ?? 8
             settings.preferredAudioLanguage = (try? c.decodeIfPresent(String.self, forKey: .preferredAudioLanguage)) ?? ""
             settings.preferredSubtitleLanguage = (try? c.decodeIfPresent(String.self, forKey: .preferredSubtitleLanguage)) ?? ""
@@ -102,12 +104,14 @@ struct LooseSnapshot: Decodable {
             settings.sourceProbeOnForeground = (try? c.decodeIfPresent(Bool.self, forKey: .sourceProbeOnForeground)) ?? true
             settings.probeFreshHours = (try? c.decodeIfPresent(Int.self, forKey: .probeFreshHours)) ?? 12
             settings.searchSiteLimit = (try? c.decodeIfPresent(Int.self, forKey: .searchSiteLimit)) ?? 12
-            settings.aggregateSiteLimit = (try? c.decodeIfPresent(Int.self, forKey: .aggregateSiteLimit)) ?? 10
-            settings.aggregateAcrossRepos = (try? c.decodeIfPresent(Bool.self, forKey: .aggregateAcrossRepos)) ?? true
             settings.mergeRepoLimit = (try? c.decodeIfPresent(Int.self, forKey: .mergeRepoLimit)) ?? 3
             settings.includeDemotedInSearch = (try? c.decodeIfPresent(Bool.self, forKey: .includeDemotedInSearch)) ?? false
             settings.autoSourceFallback = (try? c.decodeIfPresent(Bool.self, forKey: .autoSourceFallback)) ?? true
             settings.probeOnWiFiOnly = (try? c.decodeIfPresent(Bool.self, forKey: .probeOnWiFiOnly)) ?? false
+            settings.posterWallEnabled = (try? c.decodeIfPresent(Bool.self, forKey: .posterWallEnabled)) ?? false
+            settings.tasteProfile = (try? c.decodeIfPresent(TasteProfile.self, forKey: .tasteProfile)) ?? TasteProfile()
+            settings.imdbChartsEnabled = (try? c.decodeIfPresent(Bool.self, forKey: .imdbChartsEnabled)) ?? true
+            settings.aniListEnabled = (try? c.decodeIfPresent(Bool.self, forKey: .aniListEnabled)) ?? true
         }
     }
 }
@@ -240,6 +244,8 @@ final class AppFileStore {
         snapshot.history = loose.history ?? []
         snapshot.resumes = (loose.resumes ?? [:]).compactMapValues { $0.value?.spot }
         snapshot.settings = loose.settings?.settings ?? AppSettings()
+        snapshot.watchlist = (loose.watchlist ?? []).compactMap { $0.value }
+        snapshot.playlistBookmarks = (loose.playlistBookmarks ?? []).compactMap { $0.value }
         return snapshot
     }
 

@@ -186,9 +186,20 @@ enum HomeHeroPicker {
 
     /// 选 `limit` 条横幅片单。`ratings` 是豆瓣**本地缓存**快照（key = `movie.identity`），
     /// 没有命中时按其余信号排序，不发起任何网络请求。
+    /// 影片是否命中用户选的偏好类型。
+    /// 比对 `typeName` 与偏好词：偏好是「电影」「电视剧」这类大类时用包含匹配，
+    /// 因为源站的 typeName 五花八门（「动作片」「欧美剧」「日韩动漫」）。
+    static func matchesGenre(_ movie: Movie, _ genres: Set<String>) -> Bool {
+        guard !genres.isEmpty else { return false }
+        let haystack = movie.typeName + " " + movie.name
+        for genre in genres where haystack.contains(genre) { return true }
+        return false
+    }
+
     static func pick(from movies: [Movie],
                      limit: Int = 12,
                      ratings: [String: HeroRating] = [:],
+                     preferredGenres: Set<String> = [],
                      now: Date = Date()) -> [Movie] {
         guard limit > 0 else { return [] }
         var scored: [(movie: Movie, score: Double, index: Int, seriesKey: String)] = []
@@ -199,7 +210,13 @@ enum HomeHeroPicker {
             guard isEligible(movie) else { continue }
             let key = seriesKey(movie.name)
             guard !key.isEmpty else { continue }
-            scored.append((movie, score(movie, now: now, rating: ratings[movie.identity]), index, key))
+            // ★个性化加权（2026-11-29 用户定稿「首页推荐按个性化配置」）：
+            //   命中偏好类型的片加 +2.5 分 —— 足以把偏好类型顶到前排，
+            //   但不足以让「三天前才更新的一部冷门片」压过「今天更新的热门片」，
+            //   所以推荐不会完全被偏好绑死。
+            var value = score(movie, now: now, rating: ratings[movie.identity])
+            if !preferredGenres.isEmpty, matchesGenre(movie, preferredGenres) { value += 2.5 }
+            scored.append((movie, value, index, key))
         }
         scored.sort {
             $0.score == $1.score ? $0.index < $1.index : $0.score > $1.score

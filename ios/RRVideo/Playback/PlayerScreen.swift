@@ -26,18 +26,6 @@ final class PlayerLayerView: UIView {
     var playerLayer: AVPlayerLayer { layer as! AVPlayerLayer }
 }
 
-private struct AirPlayButton: UIViewRepresentable {
-    func makeUIView(context: Context) -> AVRoutePickerView {
-        let view = AVRoutePickerView()
-        view.tintColor = .white
-        view.activeTintColor = UIColor(AppTheme.accent)
-        view.prioritizesVideoDevices = true
-        return view
-    }
-
-    func updateUIView(_ uiView: AVRoutePickerView, context: Context) {}
-}
-
 // MARK: - 播放器
 
 /// 全屏播放器。
@@ -52,7 +40,6 @@ private struct AirPlayButton: UIViewRepresentable {
 struct PlayerScreen: View {
     @EnvironmentObject private var host: PlaybackHost
     @EnvironmentObject private var store: AppStore
-    @EnvironmentObject private var dialogs: DialogCenter
 
     @State private var controlsVisible = true
     @State private var hideTask: Task<Void, Never>?
@@ -64,7 +51,15 @@ struct PlayerScreen: View {
     @State private var seekHoldTask: Task<Void, Never>?
     @State private var dragSeekStart: Double?
     @State private var hintText: String?
+    @State private var hintLevel: ToastLevel = .info
     @State private var hintTask: Task<Void, Never>?
+    /// 投屏面板（AirPlay / DLNA 两种方式）。
+    @State private var showCastSheet = false
+    /// 播放失败（自动恢复用尽）的系统弹窗。
+    @State private var showFailureAlert = false
+    /// 投屏遥控页的进度条：拖动中不回写 host.position，松手才 seek。
+    @State private var castScrubbing = false
+    @State private var castScrubValue: Double = 0
     @State private var previewImage: UIImage?
     @State private var previewTask: Task<Void, Never>?
     @State private var previewCache: [Int: UIImage] = [:]
@@ -74,6 +69,9 @@ struct PlayerScreen: View {
     /// 转场结束才更新；body 不会因此重算，于是横屏一直沿用竖屏的 l/r=0 →
     /// 左上返回键压在刘海下面（2026-11-26 截图实测：padSide 实际只有 16pt，应为 70pt）。
     @State private var safeInsets = UIEdgeInsets.zero
+
+    /// 顶部状态行的占位高度（时间/电量/网速一行的高度，控件区据此让位）。
+    private static let statusRowHeight: CGFloat = 24
 
     var body: some View {
         GeometryReader { geo in
@@ -93,45 +91,61 @@ struct PlayerScreen: View {
             ZStack {
                 Color.black.ignoresSafeArea()
 
-                videoSurface(in: screen)
+                if host.isCasting {
+                    // ★投屏专属控件（2026-11-29 定稿，2026-12-01 起 AirPlay / DLNA 共用）：
+                    //   投屏的使用场景是「手机当遥控器」，与本机播放完全不同。
+                    castScreen(padTop: padTop, padBottom: padBottom, padSide: padSide)
+                } else {
+                    videoSurface(in: screen)
 
-                // ★手势层：**最底下**那层透明视图，只它吃点按/双击/横滑。
-                //   控件层在它上面，按钮因此不会被容器手势抢走。
-                interactionLayer(in: screen)
-                    .ignoresSafeArea()
+                    // ★手势层：**最底下**那层透明视图，只它吃点按/双击/横滑。
+                    //   控件层在它上面，按钮因此不会被容器手势抢走。
+                    interactionLayer(in: screen)
+                        .ignoresSafeArea()
 
-                if host.isLoading {
-                    ProgressView()
-                        .controlSize(.large)
-                        .tint(.white)
-                }
+                    // ★中央播放键三态（2026-11-29 用户定稿）：加载中 = 转圈，播放/暂停 = 图标。
+                    //   起播/卡缓冲不再叠加一个独立的居中转圈，避免与播放键重叠。
+                    //   网速移到最上方常驻状态行（见下方 PlayerStatusRow）。
 
-                if let error = host.errorText {
-                    errorOverlay(error)
-                }
-
-                if let hint = hintText {
-                    Text(hint)
-                        .font(.system(size: AppTheme.fsSubtitle, weight: .semibold))
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 9)
-                        .background(Capsule().fill(Color.black.opacity(0.6)))
-                        .transition(.opacity)
-                }
-
-                if controlsVisible {
-                    controls(padTop: padTop, padBottom: padBottom, padSide: padSide)
-                        .transition(.opacity)
-                }
-
-                // 广告跳过胶囊：与控件显隐无关，跳过就必须让人看得见（且能撤销）。
-                // 只占顶部一条，不整屏吃点击。
-                AdSkipTipPill(engine: host.adSkip)
-                    .padding(.top, padTop + 46)
+                    // ★顶部提示堆叠（2026-11-29 提示规范化）：toast 一律在**顶栏下方**一条线，
+                    //   不再放屏幕正中 —— 正中会被播放/暂停按钮挡住（用户反馈）。
+                    //   用全局统一的 ToastView；需要决策的弹窗走系统 alert（挂在外层）。
+                    VStack(spacing: 8) {
+                        if let hint = hintText {
+                            ToastView(text: hint, level: hintLevel)
+                                .transition(.opacity)
+                                .allowsHitTesting(false)
+                        }
+                        // 广告跳过胶囊：与控件显隐无关，跳过就必须让人看得见（且能撤销）。
+                        AdSkipTipPill(engine: host.adSkip)
+                    }
+                    .padding(.top, padTop + 44)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                    .animation(.easeInOut(duration: 0.2), value: hintText)
+
+                    if controlsVisible {
+                        controls(padTop: padTop, padBottom: padBottom, padSide: padSide)
+                            .transition(.opacity)
+                    }
+
+                    // ★状态行只保留**一个实例**（2026-11-30）：控件显隐时如果一边淡出、
+                    //   另一边新建一个 PlayerStatusRow，会看到电量/网速闪一下（新实例的
+                    //   @State 电量先回到 -1）。这里常驻同一实例，控件区用等高占位让位。
+                    //   放在 controls 之后，避免被控件层的渐变背景压暗。
+                    if controlsVisible || store.settings.playerStatusPersistent {
+                        PlayerStatusRow(speed: host.speedText)
+                            .frame(height: Self.statusRowHeight)
+                            .padding(.top, padTop)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                            .allowsHitTesting(false)
+                            .transition(.opacity)
+                    }
+
+                }
 
                 // 设置：固定横屏右侧侧边栏（2026-11-26 用户定稿）。
+                // ★2026-12-01：投屏遥控页也要能开设置（复用同一个面板），所以从
+                //   「本机播放」分支里提出来，两种模式共用一层。
                 if showPanel {
                     PlayerSettingsLayer(insets: safeInsets,
                                         onClose: {
@@ -142,10 +156,10 @@ struct PlayerScreen: View {
                         .zIndex(40)
                 }
             }
-            // ★2026-11-26 用户定稿：**系统栏跟播放器控件同步显隐**。
-            //   控件出现 → 状态栏 + Home 指示条一起出现；控件隐藏 → 一起隐藏。
-            //   这样横屏也能看到时间/电量，不会在暂停时只剩一块黑。
-            .statusBarHidden(!controlsVisible)
+            // ★2026-11-29：系统状态栏在播放器里**始终隐藏** —— 时间/电量改由我们的
+            //   PlayerStatusRow 显示（位置固定在顶部中央，横竖屏一致，且支持常驻开关）。
+            //   Home 指示条仍跟播放器控件同步显隐。
+            .statusBarHidden(true)
             .persistentSystemOverlays(controlsVisible ? .visible : .hidden)
             .onChange(of: controlsVisible) { _, _ in
                 // 状态栏出现/消失会改变 top inset；等系统栏落地后重读一次。
@@ -158,6 +172,10 @@ struct PlayerScreen: View {
             guard let notice else { return }
             showHint(notice)
             host.consumeRecoveryNotice()
+        }
+        .onChange(of: showCastSheet) { _, open in
+            // 菜单关上后恢复正常的自动隐藏节奏。
+            if !open { scheduleHide() }
         }
         .onChange(of: geo.size) { _, newValue in
                 // 尺寸变化 = 转了屏（或分屏尺寸变了）。安全区此刻可能还没跟上，
@@ -177,6 +195,21 @@ struct PlayerScreen: View {
         .ignoresSafeArea()
         .animation(.easeInOut(duration: 0.2), value: controlsVisible)
         .animation(.easeInOut(duration: 0.22), value: showPanel)
+        // ★播放失败（自动恢复用尽）→ 系统 alert，带 重试/切换线路/返回 三个出口。
+        //   挂在外层节点：与 ZStack 链上的「无法直接投屏」alert 分开，
+        //   同一个 view 节点挂两个 .alert 会互相顶掉。
+        .onChange(of: host.errorText) { _, value in
+            showFailureAlert = value != nil
+        }
+        .alert("播放失败", isPresented: $showFailureAlert) {
+            Button("重试") { host.retryAfterFailure() }
+            if host.canSwitchLineManually {
+                Button("切换线路") { host.switchLineAfterFailure() }
+            }
+            Button("返回", role: .cancel) { exitPlayback() }
+        } message: {
+            Text(host.errorText ?? "无法播放当前视频")
+        }
         .onAppear {
             scheduleHide()
             host.saveProgress(force: true)
@@ -228,6 +261,7 @@ struct PlayerScreen: View {
             .gesture(
                 TapGesture(count: 2)
                     .onEnded {
+                        guard !host.isPreparingPlayback else { return }
                         host.togglePlay()
                         scheduleHide()
                     }
@@ -271,9 +305,12 @@ struct PlayerScreen: View {
 
     private func controls(padTop: CGFloat, padBottom: CGFloat, padSide: CGFloat) -> some View {
         VStack(spacing: 0) {
+            // 状态行是 ZStack 里唯一常驻的实例；这里只留等高占位，避免控件显隐时重建导致闪烁。
+            Color.clear
+                .frame(height: Self.statusRowHeight)
+
             topBar
                 .padding(.horizontal, padSide)
-                .padding(.top, padTop)
 
             Spacer(minLength: 0)
 
@@ -286,6 +323,7 @@ struct PlayerScreen: View {
                 .padding(.horizontal, padSide)
                 .padding(.bottom, padBottom)
         }
+        .padding(.top, padTop)
         .background(
             LinearGradient(stops: [
                 .init(color: .black.opacity(0.62), location: 0),
@@ -317,11 +355,22 @@ struct PlayerScreen: View {
                     .font(.system(size: AppTheme.fsSubtitle, weight: .semibold))
                     .foregroundStyle(.white)
                     .lineLimit(1)
-                if !host.episodeTitle.isEmpty {
-                    Text(host.episodeTitle)
-                        .font(.system(size: AppTheme.fsCaption))
-                        .foregroundStyle(.white.opacity(0.62))
-                        .lineLimit(1)
+                HStack(spacing: 6) {
+                    if !host.episodeTitle.isEmpty {
+                        Text(host.episodeTitle)
+                            .font(.system(size: AppTheme.fsCaption))
+                            .foregroundStyle(.white.opacity(0.62))
+                            .lineLimit(1)
+                    }
+                    // 当前片源分辨率（解析出片源并出画后回填），一眼知道清晰度。
+                    if !host.resolution.isEmpty {
+                        Text(host.resolution)
+                            .font(.system(size: AppTheme.fsBadge, weight: .semibold))
+                            .foregroundStyle(.white.opacity(0.8))
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 1.5)
+                            .background(Capsule().fill(Color.white.opacity(0.14)))
+                    }
                 }
             }
             .allowsHitTesting(false)
@@ -341,10 +390,22 @@ struct PlayerScreen: View {
             .accessibilityIdentifier("player-pip")
             .accessibilityLabel(host.isPiPActive ? "退出画中画" : "画中画")
 
-            if host.engineKind == .av {
-                AirPlayButton()
-                    .frame(width: 44, height: 44)
-                    .modifier(PlayerGlassCircle())
+            // 投屏入口（2026-12-01）：一个按钮，打开原生投屏菜单（AirPlay / DLNA 两种方式）。
+            // 用 **popover** 而不是 sheet：只遮按钮旁一小块，不挡画面。
+            // DLNA 与内核无关，VLC 也能用；AirPlay 需要原生内核，菜单里会说明。
+            Button {
+                showCastSheet = true
+                hideTask?.cancel()
+            } label: {
+                iconCircle("airplayvideo", size: 15,
+                           dimmed: host.engineKind != .av && !host.isDLNACasting)
+            }
+            .pressable(0.9)
+            .accessibilityIdentifier("player-airplay")
+            .accessibilityLabel("投屏")
+            .popover(isPresented: $showCastSheet, arrowEdge: .top) {
+                CastMenu()
+                    .presentationCompactAdaptation(.popover)
             }
 
             Button {
@@ -413,19 +474,30 @@ struct PlayerScreen: View {
 
     private var playPauseButton: some View {
         Button {
+            guard !host.isPreparingPlayback else { return }
             host.togglePlay()
             scheduleHide()
         } label: {
-            Image(systemName: host.isPlaying ? "pause.fill" : "play.fill")
-                .font(.system(size: 27, weight: .medium))
-                .foregroundStyle(.white)
-                .frame(width: 66, height: 66)
-                .modifier(PlayerGlassCircle())
-                .contentShape(Circle())
+            // 三态：解析/换源/换集/缓冲中显示系统转圈；就绪后按播放/暂停切换图标。
+            if host.isPreparingPlayback {
+                ProgressView()
+                    .controlSize(.large)
+                    .tint(.white)
+                    .frame(width: 66, height: 66)
+                    .modifier(PlayerGlassCircle())
+                    .contentShape(Circle())
+            } else {
+                Image(systemName: host.isPlaying ? "pause.fill" : "play.fill")
+                    .font(.system(size: 27, weight: .medium))
+                    .foregroundStyle(.white)
+                    .frame(width: 66, height: 66)
+                    .modifier(PlayerGlassCircle())
+                    .contentShape(Circle())
+            }
         }
         .pressable(0.9)
         .accessibilityIdentifier("player-playpause")
-        .accessibilityLabel(host.isPlaying ? "暂停" : "播放")
+        .accessibilityLabel(host.isPreparingPlayback ? "加载中" : (host.isPlaying ? "暂停" : "播放"))
     }
 
     /// 底部只剩进度条。用系统 `Slider`（iOS 原生控件）而不是自绘轨道，
@@ -557,42 +629,182 @@ struct PlayerScreen: View {
         scheduleHide()
     }
 
-    private func errorOverlay(_ message: String) -> some View {
-        VStack(spacing: 12) {
-            Image(systemName: "exclamationmark.triangle")
-                .font(.system(size: 30, weight: .light))
-                .foregroundStyle(.white.opacity(0.7))
-            Text("播放失败")
-                .font(.system(size: AppTheme.fsSubtitle, weight: .semibold))
-                .foregroundStyle(.white)
-            Text(message)
-                .font(.system(size: AppTheme.fsLabel))
-                .foregroundStyle(.white.opacity(0.65))
-                .multilineTextAlignment(.center)
-                .padding(.horizontal, 30)
-            HStack(spacing: 10) {
-                Button("重试") {
-                    if let req = host.request { host.start(request: req) }
-                }
-                .foregroundStyle(.white)
-                .padding(.horizontal, 18)
-                .padding(.vertical, 8)
-                .background(Capsule().fill(AppTheme.accent))
-                Button("返回") { exitPlayback() }
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, 18)
-                    .padding(.vertical, 8)
-                    .background(Capsule().fill(Color.white.opacity(0.16)))
-            }
-            .pressable(0.94)
-        }
-        .padding(24)
-    }
-
     // MARK: 交互
 
     /// 左上「返回」= **直接退出播放**（2026-11-26 用户定稿）：
     /// 停止内核、清空 request、收起全屏，不再回到 MiniPlayer/后台继续播。
+    /// 投屏遥控页（2026-12-01 定稿）：手机只当遥控器 ——
+    ///   · 顶栏：返回 / 标题 / 路由选择器 / **设置**（与正常播放同一个入口、同一个面板）；
+    ///   · 中央：播放暂停键（三态），**下方**一句话说明「正在通过 AirPlay 播放」（不再要图标）；
+    ///   · 底部：进度条回到本机播放的位置（时间标签随进度条），其上为广告跳过胶囊；
+    ///   · 不再有「断开投屏」按钮 —— 断开/换设备统一走顶栏系统路由选择器。
+    /// 投屏时可显示：时间、电量、实时网速、标题/剧集/分辨率、进度与总时长、广告跳过提示；
+    /// 可设置（复用播放设置面板）：选集/线路、定时关闭、连播/续播/跳过广告/过滤代理、
+    ///   保持屏幕常亮、常驻时间与电量。「画幅」在面板里对投屏隐藏（画面由电视端决定）。
+    private func castScreen(padTop: CGFloat, padBottom: CGFloat, padSide: CGFloat) -> some View {
+        VStack(spacing: 0) {
+            // 投屏遥控页也常驻时间 + 电量 + 网速（投屏时最关心接收端拉流是否顺畅）。
+            PlayerStatusRow(speed: host.speedText)
+                .padding(.top, padTop)
+                .padding(.bottom, 4)
+
+            HStack(spacing: 8) {
+                Button {
+                    exitPlayback()
+                } label: {
+                    iconCircle("chevron.left", size: 16)
+                }
+                .pressable(0.9)
+                .accessibilityIdentifier("player-back")
+                .accessibilityLabel("结束播放")
+
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(host.title)
+                        .font(.system(size: AppTheme.fsSubtitle, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .lineLimit(1)
+                    HStack(spacing: 6) {
+                        if !host.episodeTitle.isEmpty {
+                            Text(host.episodeTitle)
+                                .font(.system(size: AppTheme.fsCaption))
+                                .foregroundStyle(.white.opacity(0.62))
+                                .lineLimit(1)
+                        }
+                        if !host.resolution.isEmpty {
+                            Text(host.resolution)
+                                .font(.system(size: AppTheme.fsBadge, weight: .semibold))
+                                .foregroundStyle(.white.opacity(0.8))
+                                .padding(.horizontal, 5)
+                                .padding(.vertical, 1.5)
+                                .background(Capsule().fill(Color.white.opacity(0.14)))
+                        }
+                    }
+                }
+                .allowsHitTesting(false)
+                .layoutPriority(1)
+
+                Spacer(minLength: 8)
+
+                // 投屏菜单入口：换设备 / 断开 AirPlay / 停止 DLNA 都从这里走。
+                Button {
+                    showCastSheet = true
+                } label: {
+                    iconCircle("airplayvideo", size: 15)
+                }
+                .pressable(0.9)
+                .accessibilityIdentifier("cast-route")
+                .accessibilityLabel("投屏设备")
+                .popover(isPresented: $showCastSheet, arrowEdge: .top) {
+                    CastMenu()
+                        .presentationCompactAdaptation(.popover)
+                }
+
+                // 设置：与正常播放同一个按钮、同一个面板（2026-12-01 用户要求复用入口）。
+                Button {
+                    showPanel = true
+                } label: {
+                    iconCircle("slider.horizontal.3", size: 15)
+                }
+                .pressable(0.9)
+                .accessibilityIdentifier("player-settings")
+                .accessibilityLabel("播放设置")
+            }
+            .padding(.horizontal, padSide)
+
+            Spacer(minLength: 0)
+
+            VStack(spacing: 10) {
+                Button {
+                    guard !host.isPreparingPlayback else { return }
+                    host.togglePlay()
+                } label: {
+                    if host.isPreparingPlayback {
+                        ProgressView()
+                            .controlSize(.large)
+                            .tint(.white)
+                            .frame(width: 76, height: 76)
+                            .modifier(PlayerGlassCircle())
+                    } else {
+                        Image(systemName: host.isPlaying ? "pause.fill" : "play.fill")
+                            .font(.system(size: 30, weight: .bold))
+                            .foregroundStyle(.white)
+                            .frame(width: 76, height: 76)
+                            .modifier(PlayerGlassCircle())
+                    }
+                }
+                .pressable(0.92)
+                .accessibilityIdentifier("cast-playpause")
+                .accessibilityLabel(host.isPreparingPlayback ? "加载中" : (host.isPlaying ? "暂停" : "播放"))
+
+                // 仅一句文字，放在播放键正下方（2026-12-01 用户定稿；去掉原来的大图标）。
+                Text(host.isDLNACasting
+                     ? "正在通过 DLNA 播放到「\(host.dlnaDeviceName)」"
+                     : "正在通过 AirPlay 播放")
+                    .font(.system(size: AppTheme.fsCaption))
+                    .foregroundStyle(.white.opacity(0.55))
+                    .allowsHitTesting(false)
+            }
+
+            Spacer(minLength: 0)
+
+            // 进度条回到本机播放的位置：贴底、时间标签随它（用户 2026-12-01 定稿）。
+            if host.duration > 0 {
+                castSlider
+                    .padding(.horizontal, padSide)
+                    .padding(.bottom, padBottom)
+            } else {
+                Color.clear.frame(height: padBottom)
+            }
+        }
+        // 顶部提示与广告胶囊：与本机播放同一条线（浮层，不参与布局，
+        // 否则出现/消失会把播放键顶来顶去）。
+        .overlay(alignment: .top) {
+            VStack(spacing: 8) {
+                if let hint = hintText {
+                    ToastView(text: hint, level: hintLevel)
+                        .transition(.opacity)
+                        .allowsHitTesting(false)
+                }
+                AdSkipTipPill(engine: host.adSkip)
+            }
+            .padding(.top, padTop + 44)
+        }
+        .animation(.easeInOut(duration: 0.2), value: hintText)
+        .onAppear {
+            castScrubValue = host.position
+        }
+    }
+
+    /// 遥控页进度条：原生 Slider，拖动中只更新本地值，松手才 seek（接收端跟随）。
+    private var castSlider: some View {
+        VStack(spacing: 6) {
+            Slider(
+                value: $castScrubValue,
+                in: 0...max(0.1, host.duration)
+            ) { editing in
+                castScrubbing = editing
+                if !editing {
+                    host.seek(to: castScrubValue)
+                }
+            }
+            .tint(.white)
+            .accessibilityLabel("播放进度")
+            .onChange(of: host.position) { _, value in
+                if !castScrubbing {
+                    castScrubValue = value
+                }
+            }
+
+            HStack {
+                Text(TitleMeta.durationText(castScrubValue))
+                Spacer()
+                Text(TitleMeta.durationText(host.duration))
+            }
+            .font(.system(size: AppTheme.fsCaption).monospacedDigit())
+            .foregroundStyle(.white.opacity(0.6))
+        }
+    }
+
     private func exitPlayback() {
         host.stop()
     }
@@ -608,18 +820,18 @@ struct PlayerScreen: View {
             return
         }
         guard host.engineKind == .av else {
-            dialogs.showToast("当前为 VLC 内核，系统画中画只支持 AVPlayer")
+            showHint("当前为 VLC 内核，系统画中画只支持 AVPlayer", level: .warning)
             return
         }
         guard PiPPresenter.isSupported else {
-            dialogs.showToast("此设备不支持系统画中画")
+            showHint("此设备不支持系统画中画", level: .warning)
             return
         }
-        PiPPresenter.shared.start()
+        Task { await PiPPresenter.shared.start() }
         // 失败原因是异步回调，等一拍再读
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.9) {
             if let error = PiPPresenter.shared.lastError, !PiPPresenter.shared.isActive {
-                dialogs.showToast(error)
+                showHint(error, level: .warning)
             }
         }
     }
@@ -631,7 +843,8 @@ struct PlayerScreen: View {
 
     private func scheduleHide() {
         hideTask?.cancel()
-        guard host.isPlaying, !showPanel, !scrubbing else { return }
+        // 投屏菜单开着时不能自动收控件 —— 按钮消失会把 popover 一起带没。
+        guard host.isPlaying, !showPanel, !showCastSheet, !scrubbing else { return }
         hideTask = Task {
             try? await Task.sleep(nanoseconds: 4_500_000_000)
             guard !Task.isCancelled else { return }
@@ -678,11 +891,13 @@ struct PlayerScreen: View {
         }
     }
 
-    private func showHint(_ text: String) {
+    private func showHint(_ text: String, level: ToastLevel = .info) {
         hintTask?.cancel()
+        hintLevel = level
         withAnimation(.easeOut(duration: 0.15)) { hintText = text }
         hintTask = Task {
-            try? await Task.sleep(nanoseconds: 650_000_000)
+            // 2s：toast 里常有「已切换到「线路2」」这类要看清的信息，0.65s 读不完。
+            try? await Task.sleep(nanoseconds: 2_000_000_000)
             guard !Task.isCancelled else { return }
             await MainActor.run {
                 withAnimation(.easeIn(duration: 0.15)) { hintText = nil }
@@ -811,19 +1026,22 @@ private struct PlayerSettingsPanel: View {
                     Text("选集")
                 }
 
-                Section {
-                    Picker("画幅", selection: $host.aspectMode) {
-                        ForEach(PlaybackHost.AspectMode.allCases, id: \.self) { mode in
-                            Text(mode.rawValue).tag(mode)
+                // 投屏时画面由电视端决定，画幅选择没有任何意义 —— 直接不显示（2026-12-01）。
+                if !host.isCasting {
+                    Section {
+                        Picker("画幅", selection: $host.aspectMode) {
+                            ForEach(PlaybackHost.AspectMode.allCases, id: \.self) { mode in
+                                Text(mode.rawValue).tag(mode)
+                            }
                         }
-                    }
-                    .pickerStyle(.menu)
-                    .disabled(host.engineKind == .vlc)
-                } header: {
-                    Text("画面")
-                } footer: {
-                    if host.engineKind == .vlc {
-                        Text("VLC 内核按完整画面显示")
+                        .pickerStyle(.menu)
+                        .disabled(host.engineKind == .vlc)
+                    } header: {
+                        Text("画面")
+                    } footer: {
+                        if host.engineKind == .vlc {
+                            Text("VLC 内核按完整画面显示")
+                        }
                     }
                 }
 
@@ -887,9 +1105,30 @@ private struct PlayerSettingsPanel: View {
                 Section {
                     Toggle("自动连播", isOn: $store.settings.autoNext)
                     Toggle("自动续播", isOn: $store.settings.autoResume)
-                    Toggle("保持屏幕常亮", isOn: $store.settings.keepAwake)
+                    Toggle("自动跳过广告", isOn: $store.settings.skipAd)
+                    if store.settings.skipAd {
+                        Toggle("本机过滤代理", isOn: $store.settings.adFilterProxy)
+                    }
                 } header: {
-                    Text("播放")
+                    Text("播放行为")
+                } footer: {
+                    Text("连播、续播与跳过广告立即生效；广告过滤代理的改动从下一次起播开始生效。")
+                }
+
+                Section {
+                    Toggle("保持屏幕常亮", isOn: $store.settings.keepAwake)
+                    // 投屏遥控页的状态行本来就常驻，这个开关在投屏下没有作用对象 —— 隐藏。
+                    if !host.isCasting {
+                        Toggle("常驻时间与电量", isOn: $store.settings.playerStatusPersistent)
+                    }
+                } header: {
+                    Text("显示")
+                } footer: {
+                    if host.isCasting {
+                        Text("投屏时状态行常驻显示。")
+                    } else {
+                        Text("常驻时间与电量：控件隐藏后，顶部仍显示时间、电量与网速。")
+                    }
                 }
             }
             .listStyle(.insetGrouped)
@@ -905,6 +1144,11 @@ private struct PlayerSettingsPanel: View {
         }
         .onChange(of: host.sleepDeadline) { _, deadline in
             if deadline == nil { sleepMinutes = 0 }
+        }
+        .onChange(of: store.settings.keepAwake) { _, enabled in
+            // 播放中切换要立刻生效，不能等下一次播放。
+            guard host.isPlaying else { return }
+            UIApplication.shared.isIdleTimerDisabled = enabled
         }
         .onChange(of: store.settings) { _, _ in store.saveSettings() }
     }
@@ -944,5 +1188,79 @@ private struct AdSkipTipPill: View {
             .transition(.opacity.combined(with: .move(edge: .top)))
             .animation(.easeOut(duration: 0.2), value: tip.id)
         }
+    }
+}
+
+// MARK: - 播放器常驻状态行（时间 + 电量 + 网速）
+
+/// 播放器最上方的状态行（2026-11-29 用户要求）：
+/// - 时间 + 电量**始终**在顶部中央显示（播放器里系统状态栏已隐藏，这里是唯一的状态来源）；
+/// - **网速只在传入 `speed` 时显示** —— 由调用方决定时机（控件激活 / 加载卡缓冲），
+///   正常播放且控件隐藏时不传，就不会打扰。
+/// 用 `TimelineView` 每 30 秒刷新一次时间；电量变化走系统通知，不需要常驻计时器。
+struct PlayerStatusRow: View {
+    /// 网速文案（"1.2 MB/s"）。空串 = 不显示。
+    var speed: String = ""
+
+    @State private var batteryLevel: Float = -1
+    @State private var batteryState: UIDevice.BatteryState = .unknown
+
+    private static let timeFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "HH:mm"
+        return formatter
+    }()
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 30)) { context in
+            HStack(spacing: 10) {
+                Text(Self.timeFormatter.string(from: context.date))
+                    .monospacedDigit()
+                if batteryLevel >= 0 {
+                    HStack(spacing: 3) {
+                        Image(systemName: batterySymbol)
+                            .font(.system(size: 14, weight: .medium))
+                        Text("\(Int((batteryLevel * 100).rounded()))%")
+                            .monospacedDigit()
+                    }
+                }
+                if !speed.isEmpty {
+                    Text(speed)
+                        .monospacedDigit()
+                        .foregroundStyle(.white.opacity(0.55))
+                }
+            }
+            .font(.system(size: AppTheme.fsBadge, weight: .medium))
+            .foregroundStyle(.white.opacity(0.78))
+            .padding(.horizontal, 10)
+            .padding(.vertical, 4)
+            .background(Capsule().fill(Color.black.opacity(0.38)))
+        }
+        .onAppear {
+            UIDevice.current.isBatteryMonitoringEnabled = true
+            refreshBattery()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIDevice.batteryLevelDidChangeNotification)) { _ in
+            refreshBattery()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIDevice.batteryStateDidChangeNotification)) { _ in
+            refreshBattery()
+        }
+    }
+
+    private var batterySymbol: String {
+        if batteryState == .charging || batteryState == .full { return "battery.100.bolt" }
+        switch batteryLevel {
+        case ..<0.13: return "battery.0"
+        case ..<0.38: return "battery.25"
+        case ..<0.63: return "battery.50"
+        case ..<0.88: return "battery.75"
+        default: return "battery.100"
+        }
+    }
+
+    private func refreshBattery() {
+        batteryLevel = UIDevice.current.batteryLevel
+        batteryState = UIDevice.current.batteryState
     }
 }

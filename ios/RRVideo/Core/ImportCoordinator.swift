@@ -70,9 +70,8 @@ final class ImportCoordinator: @unchecked Sendable {
                 return results
             }
             for report in batchReports {
-                var mutable = report
-                onProgress?(mutable)
-                reports.append(mutable)
+                onProgress?(report)
+                reports.append(report)
             }
         }
 
