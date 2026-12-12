@@ -157,6 +157,8 @@ struct RootView: View {
             PreferenceView()
         case .tasteProfile:
             TasteProfileView()
+        case .dataSources:
+            DataSourceSettingsView()
         case .credentialEditor(let service):
             credentialDestination(service)
         case .playlist(let playlist):

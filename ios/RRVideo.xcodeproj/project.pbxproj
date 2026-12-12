@@ -113,6 +113,7 @@
 		D5CD306B9EC2370560C34846 /* CatalogMerger.swift in Sources */ = {isa = PBXBuildFile; fileRef = 42440329380DCEE6DA8424F1 /* CatalogMerger.swift */; };
 		D7B2134290FF9F58C7A22215 /* AutoSource.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1E1E0EFC2705D363E6EF64A8 /* AutoSource.swift */; };
 		E60C352142FB8E61AEEC86BF /* CatalogResolver.swift in Sources */ = {isa = PBXBuildFile; fileRef = B6D2E87FD472DD39B659C9E2 /* CatalogResolver.swift */; };
+		EAAFEAE7CE21B2DCD85EA94A /* DataSourceSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 70F6A6D0E397E990CDB65F99 /* DataSourceSettingsView.swift */; };
 		EE2B1667DC8EEBE402E184FE /* AniListProvider.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9FC31300E27EEADAB251A57B /* AniListProvider.swift */; };
 		F07C06621B0774F8065D7A20 /* Persistence.swift in Sources */ = {isa = PBXBuildFile; fileRef = C1BE4147A929CF13AEF6C8FF /* Persistence.swift */; };
 		F351E299EBA42B0F932B182A /* quickjs.c in Sources */ = {isa = PBXBuildFile; fileRef = AC2253481EB2582D65EB53B2 /* quickjs.c */; };
@@ -209,6 +210,7 @@
 		70A4ECA046B7982ED5ACEA4A /* WatchlistView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchlistView.swift; sourceTree = "<group>"; };
 		70B4C8BB6388788309694FF4 /* PosterGridView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PosterGridView.swift; sourceTree = "<group>"; };
 		70E93B9B754255D38FB9B626 /* CatalogProvider.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CatalogProvider.swift; sourceTree = "<group>"; };
+		70F6A6D0E397E990CDB65F99 /* DataSourceSettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DataSourceSettingsView.swift; sourceTree = "<group>"; };
 		74D0D642D163EC6988DE0E9E /* libbf.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = libbf.c; sourceTree = "<group>"; };
 		7B03BC5796C2F95B93E4120B /* MediaTypeCatalog.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MediaTypeCatalog.swift; sourceTree = "<group>"; };
 		7BB93BC78B08F75A051DDD13 /* libregexp.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = libregexp.h; sourceTree = "<group>"; };
@@ -437,6 +439,7 @@
 			children = (
 				7D12E89CEFC5B64426049DFF /* CatalogTranslationHost.swift */,
 				2641C585DFE412EFB996C919 /* CredentialEditorView.swift */,
+				70F6A6D0E397E990CDB65F99 /* DataSourceSettingsView.swift */,
 				3583F5BB6DD044DF5B48C052 /* PlaylistDetailView.swift */,
 				70B4C8BB6388788309694FF4 /* PosterGridView.swift */,
 				4D8A40FBF4F58F8DA96DA381 /* PosterWallComponents.swift */,
@@ -706,6 +709,7 @@
 				5D3F73BE202F34DD98441755 /* CredentialEditorView.swift in Sources */,
 				7381EBC23139329920534A3B /* CredentialValidator.swift in Sources */,
 				CF1BCBBAC9A87625D835185F /* DLNACaster.swift in Sources */,
+				EAAFEAE7CE21B2DCD85EA94A /* DataSourceSettingsView.swift in Sources */,
 				1F6F8B2775E2D3F44A36C5E3 /* DetailView.swift in Sources */,
 				24ADEA3FB5874C3D0177E23C /* DialogCenter.swift in Sources */,
 				492B4FCFE9BAA3357E8FFDB4 /* DoubanProvider.swift in Sources */,

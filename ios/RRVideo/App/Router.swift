@@ -14,7 +14,9 @@ enum Route: Hashable {
     case preferences
     /// 海报墙口味：按媒体站分类选择（海报墙）
     case tasteProfile
-    /// 凭据录入：TMDB / Trakt
+    /// 数据源与凭据：TMDB / Trakt / IMDb / AniList 的集中配置页
+    case dataSources
+    /// 凭据录入：从「数据源与凭据」页进入
     case credentialEditor(CredentialService)
     /// 海报墙片单详情
     case playlist(CatalogPlaylist)

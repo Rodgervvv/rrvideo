@@ -51,6 +51,13 @@
   已有凭据打开页面会自动验证一次；输入改动会作废上一次校验结果。
 - 设置页两个入口都改为推入凭据录入页，不再用 `dialogs.showPrompt` 弹窗。
 
+**数据源与凭据页（2026-12-12）**：
+- 设置 → 内容与推荐 → 「数据源与凭据」：集中承载 TMDB / Trakt 凭据、豆瓣/IMDb/AniList 开关、
+  翻译缓存清理；样式照 `ConfigListView`（说明卡 → 分组 → 说明）。
+- 进入页面时对已保存的 TMDB / Trakt 各在线验证一次，状态分「已验证 / 无效 / 未验证（网络不可达）」。
+- 点 TMDB / Trakt 行进入 `CredentialEditorView`（输入 → 验证 → 保存）。
+- 设置页原本散落的 TMDB / Trakt / IMDb / AniList / 翻译缓存五行合并为一行入口。
+
 **卡片布局纪律（2026-12-12 修「一周口碑榜海报重叠」）**：
 - 海报必须有确定尺寸：固定宽度用 `frame(width:height:)`，网格用 `aspectRatio`（列宽已定）；
   两条路径都 `.clipped()`，卡片自身再 `.clipped()` 一次。

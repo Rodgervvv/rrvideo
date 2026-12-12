@@ -481,38 +481,13 @@ struct SettingsView: View {
                     // ★2026-11-29 用户定稿（三十八改）：按用途与使用路径重新归类 ——
                     //   内容与推荐 / 播放偏好 / 片源 / 数据与其它；播放中的实时开关统一在播放器面板。
                     SettingsGroup(title: "内容与推荐",
-                                  footer: "海报墙：豆瓣 + TMDB 双主源，IMDb 补榜单、AniList 补动画；偏好类型在「我的 → 偏好与推荐」里设置。") {
+                                  footer: "数据源与凭据（TMDB / Trakt）在下一行统一配置；偏好类型在「我的 → 偏好与推荐」里设置。") {
                         SettingRow(icon: "square.stack.3d.up", title: "新版首页",
                                    accessory: .toggle($store.settings.posterWallEnabled))
                         RowDivider()
-                        SettingRow(icon: "key.fill", title: "TMDB 凭据",
-                                   subtitle: TMDBProvider.Credentials.isConfigured
-                                    ? "已配置（API Key 或读访问令牌），用于类型 / 年代 / 地区与中文元数据"
-                                    : "未配置，新版首页将没有 TMDB 数据",
-                                   accessory: .value(TMDBProvider.Credentials.isConfigured ? "已配置" : "未配置")) {
-                            router.push(.credentialEditor(.tmdb))
-                        }
-                        RowDivider()
-                        SettingRow(icon: "globe", title: "IMDb 榜单",
-                                   subtitle: "Top 250 / 热门电影 / 高分剧集",
-                                   accessory: .toggle($store.settings.imdbChartsEnabled))
-                        RowDivider()
-                        SettingRow(icon: "sparkles.tv", title: "AniList 动画",
-                                   subtitle: "当季新番与动画目录（只进动画区）",
-                                   accessory: .toggle($store.settings.aniListEnabled))
-                        RowDivider()
-                        SettingRow(icon: "character.bubble", title: "翻译缓存",
-                                   subtitle: "标题与简介的端侧译文，可随时清理",
-                                   accessory: .value("\(translationCacheCount) 条")) {
-                            clearTranslationCache()
-                        }
-                        RowDivider()
-                        SettingRow(icon: "chart.bar.fill", title: "Trakt Client ID",
-                                   subtitle: store.settings.traktClientId.isEmpty
-                                    ? "未设置，详情页不显示 Trakt 评分"
-                                    : "已设置，仅用于读取公开评分",
-                                   accessory: .value(store.settings.traktClientId.isEmpty ? "未设置" : "已启用")) {
-                            router.push(.credentialEditor(.trakt))
+                        SettingRow(icon: "network", title: "数据源与凭据",
+                                   subtitle: dataSourceSummary) {
+                            router.push(.dataSources)
                         }
                     }
 
@@ -565,27 +540,19 @@ struct SettingsView: View {
         .toolbarBackground(.hidden, for: .navigationBar)
         .immersiveScrollEdge()
         .onChange(of: store.settings) { _, _ in store.saveSettings() }
-        .onAppear { refreshTranslationCacheCount() }
     }
 
-    @State private var translationCacheCount = 0
-
-    private func refreshTranslationCacheCount() {
-        Task {
-            let count = await TranslationService.shared.cachedCount()
-            translationCacheCount = count
-        }
+    /// 「数据源与凭据」入口的摘要：已配置的服务数与数据源开关。
+    private var dataSourceSummary: String {
+        var parts: [String] = []
+        if TMDBProvider.Credentials.isConfigured { parts.append("TMDB 已配置") } else { parts.append("TMDB 未配置") }
+        if !store.settings.traktClientId.isEmpty { parts.append("Trakt 已配置") } else { parts.append("Trakt 未配置") }
+        var enabled: [String] = ["豆瓣"]
+        if store.settings.imdbChartsEnabled { enabled.append("IMDb") }
+        if store.settings.aniListEnabled { enabled.append("AniList") }
+        return parts.joined(separator: " · ") + " · 启用：" + enabled.joined(separator: " / ")
     }
 
-    private func clearTranslationCache() {
-        Task {
-            await TranslationService.shared.clear()
-            await MainActor.run {
-                translationCacheCount = 0
-                dialogs.showToast("已清除翻译缓存", icon: "checkmark")
-            }
-        }
-    }
 
     private func editSearchSiteLimit() {
         dialogs.showPrompt(
