@@ -51,7 +51,15 @@
   已有凭据打开页面会自动验证一次；输入改动会作废上一次校验结果。
 - 设置页两个入口都改为推入凭据录入页，不再用 `dialogs.showPrompt` 弹窗。
 
-**设计文档**
+**卡片布局纪律（2026-12-12 修「一周口碑榜海报重叠」）**：
+- 海报必须有确定尺寸：固定宽度用 `frame(width:height:)`，网格用 `aspectRatio`（列宽已定）；
+  两条路径都 `.clipped()`，卡片自身再 `.clipped()` 一次。
+- `SharedAsyncImage` 的图片 `.clipped()`：`scaledToFill` 会画到 frame 之外，不裁就会盖到相邻卡片。
+- 标题 `lineLimit(2, reservesSpace: true)`、副标题为空也占一行 → 同行卡片等高。
+- 行容器统一 `HStack(alignment: .top, spacing: 10)`；「为你推荐」已并入 `CatalogRow`，不再手写第二套行。
+- 回归：`PosterWallUITests.testPosterRowLayoutIsDeterministic` 断言同行卡片**不重叠 / 顶边对齐 / 等宽**。
+
+**设计文档**：`../docs/design/home-v2/DESIGN.md`、`wireframes.html`（已定方向版 + TMDB 实测）。
 
 **第二轮收尾（2026-12-12）**：
 - 下拉刷新走 `forceRefresh`（绕过 30 分钟列表缓存）；首屏用 `.task(id:)` 跟随数据源开关 / 口味变化。
