@@ -100,6 +100,26 @@ ios/RRVideo/Resources/RRVideoMac.entitlements
 | 打包 | ✅ `scripts/build-mac.sh`：Release 归档 → 签名 → 校验 → zip；Release 产物已实测启动 |
 | 公证 | ⚠️ 脚本已就绪（`--notarize`），但本机只有 Apple Development 证书、没有 Developer ID，无法实际跑公证 |
 
+### 「解锁后打开像崩了」的完整成因（2026-12-13 第三轮）
+
+用户报告的现象由两件事叠加而成，都已在实机复现并修复：
+
+1. **启动即崩（真实崩溃）**：首版 `RRVideoMacApp.init()` 直接写 `NSApp.appearance`。
+   `NSApp` 在 App.init 阶段还是 nil 的隐式解包可选值 → `EXC_BREAKPOINT` /
+   `_assertionFailure`，崩溃栈落在 `RRVideoMacApp.init()`。04:15 已整体改到
+   `applicationDidFinishLaunching`；之后再无新崩溃报告。
+2. **窗口跑到屏幕外（看起来像崩溃）**：系统会恢复上次窗口坐标
+   （`NSWindow Frame SwiftUI.WindowGroup…`）。合盖唤醒 / 显示器配置变化后，
+   旧坐标可能落在所有屏幕之外 —— 进程活着、窗口存在（`CGWindowList` 能查到），
+   但屏幕上什么都没有。已复现：注入 `8000 8000` 坐标后启动，窗口不可见。
+   修法：`MacAppDelegate.clampWindowsOnscreen()` 在启动后把不相交于任何屏幕可视区的
+   窗口移回主屏中央。**实测有效**（注入屏幕外坐标 → 启动后回到 138,108 且 onscreen=1）。
+
+另外两个实机问题同轮修复：
+- 首页片源胶囊顶在窗口红绿灯按钮上（macOS 无导航栏，工具栏左侧项就在按钮区）→
+  改为浮在 Hero 左上角。
+- 播放自检写进了真实观看历史 → `siteKey == "debug"` 的请求不再 `recordOpen`。
+
 ### 剩余未做（都有明确的阻塞原因）
 
 - **公证**：需要 Developer ID Application 证书 + notarytool 凭据（属账户/证书，不是代码）。

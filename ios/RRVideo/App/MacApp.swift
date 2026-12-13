@@ -130,6 +130,13 @@ final class MacAppDelegate: NSObject, NSApplicationDelegate {
         DispatchQueue.main.async {
             Self.closeOrphanPlayerWindows()
         }
+        // ★★「解锁后打开就像崩了」的另一半成因（实测复现）：
+        //   系统会恢复上次的窗口坐标（`NSWindow Frame ...`）。合盖/唤醒或多显示器变化后，
+        //   那个坐标可能落在屏幕外 —— App 在跑、进程活着，但用户什么都看不到。
+        //   启动后把跑出可视区的窗口拉回主屏（不覆盖正常位置的主窗口）。
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
+            Self.clampWindowsOnscreen()
+        }
     }
 
     /// 关掉没有播放请求的播放器窗口（窗口恢复 / 上次异常退出留下的残影）。
@@ -137,6 +144,26 @@ final class MacAppDelegate: NSObject, NSApplicationDelegate {
         guard !PlaybackSessionFlag.hasActiveSession else { return }
         for window in NSApp.windows where window.identifier?.rawValue.contains(MacWindowID.player) == true {
             window.close()
+        }
+    }
+
+    /// 把落在所有屏幕之外的窗口拉回主屏可视区。
+    static func clampWindowsOnscreen() {
+        let screens = NSScreen.screens
+        guard let main = screens.first else { return }
+        let visible = main.visibleFrame
+        for window in NSApp.windows where window.isVisible || window.isMiniaturized == false {
+            guard !window.title.isEmpty else { continue }
+            let frame = window.frame
+            let intersectsAny = screens.contains { screen in
+                screen.visibleFrame.intersects(frame.insetBy(dx: -8, dy: -8))
+            }
+            guard !intersectsAny else { continue }
+            var target = frame
+            target.origin.x = visible.midX - frame.width / 2
+            target.origin.y = visible.midY - frame.height / 2
+            window.setFrame(target, display: true)
+            RLog.playback.info("clamped offscreen window: \(window.title, privacy: .public)")
         }
     }
 
