@@ -210,81 +210,89 @@ struct MacRootView: View {
     // MARK: 侧栏
 
     private var sidebar: some View {
-        // ★不用 `List(.sidebar)`：NavigationSplitView 会给该列强制套一层系统侧栏材质，
-        //   `.scrollContentBackground(.hidden)` 也压不住，深色模式下会变成「白底 + 白字」。
-        //   这里自绘行 + 显式深色背景，与方案示稿的观感一致，也完全可控。
+        // 自绘是刻意的：`NavigationSplitView` 的侧栏列是系统 NSVisualEffectView（.sidebar 材质），
+        // 深色模式下会跟随窗口外观变成不可控的白底。这里改用**苹果 Finder/音乐侧栏的度量**：
+        // 行高 28pt、图标 16pt、行圆角 6pt、左右内边距 8pt、组标题系统 caption，
+        // 选中态用系统强调色（浅灰蓝），而不是品牌橙 —— 更接近苹果官方 App 的观感。
         VStack(alignment: .leading, spacing: 0) {
             ScrollView {
-                VStack(alignment: .leading, spacing: 2) {
+                VStack(alignment: .leading, spacing: 1) {
                     Text("媒体库")
-                        .font(.system(size: 10.5, weight: .semibold))
+                        .font(.caption.weight(.semibold))
                         .foregroundStyle(AppTheme.tertiary)
-                        .padding(.horizontal, 14)
-                        .padding(.top, 14)
-                        .padding(.bottom, 6)
+                        .padding(.horizontal, 10)
+                        .padding(.top, 12)
+                        .padding(.bottom, 5)
                     ForEach(MacSidebarItem.allCases) { item in
                         sidebarRow(item)
                     }
                 }
-                .padding(.horizontal, 8)
+                .padding(.horizontal, 6)
             }
             .scrollIndicators(.never)
 
-            VStack(alignment: .leading, spacing: 10) {
-                Rectangle().fill(AppTheme.divider).frame(height: 0.5)
+            VStack(alignment: .leading, spacing: 8) {
+                Divider()
                 Button {
                     showSettingsWindow()
                 } label: {
-                    HStack(spacing: 8) {
+                    HStack(spacing: 7) {
                         Image(systemName: "gearshape")
+                            .font(.system(size: 14))
+                            .frame(width: 18)
                         Text("设置…")
+                            .font(.system(size: 13))
                         Spacer()
                         Text("⌘,")
-                            .font(.system(size: 11))
+                            .font(.caption)
                             .foregroundStyle(AppTheme.tertiary)
                     }
                     .foregroundStyle(AppTheme.text)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 6)
+                    .padding(.horizontal, 8)
+                    .frame(height: 28)
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
 
-                VStack(alignment: .leading, spacing: 2) {
+                VStack(alignment: .leading, spacing: 1) {
                     Text(store.activeConfig?.name ?? "尚未选择片源")
                     Text("\(store.playableSites.count) 个可用源")
                 }
-                .font(.system(size: 10.5))
+                .font(.caption2)
                 .foregroundStyle(AppTheme.tertiary)
-                .padding(.horizontal, 10)
-                .padding(.bottom, 10)
+                .padding(.horizontal, 8)
+                .padding(.bottom, 8)
             }
-            .padding(.horizontal, 8)
+            .padding(.horizontal, 6)
         }
-        .background(AppTheme.background)
+        // 侧栏比内容区亮一档（Finder 的观感：sidebar 是系统材质，不是和内容同色）
+        .background(AppTheme.surface)
     }
 
     private func sidebarRow(_ item: MacSidebarItem) -> some View {
-        Button {
+        let selected = shell.selection == item
+        return Button {
             select(item)
         } label: {
-            HStack(spacing: 9) {
+            HStack(spacing: 7) {
                 Image(systemName: item.symbol)
-                    .font(.system(size: 13))
+                    .font(.system(size: 14))
                     .frame(width: 18)
+                    .foregroundStyle(selected ? Color.accentColor : Color.secondary)
                 Text(item.title)
                     .font(.system(size: 13))
+                    .foregroundStyle(selected ? AppTheme.text : AppTheme.text.opacity(0.8))
                 Spacer()
                 Text("⌘\(item.shortcutIndex)")
-                    .font(.system(size: 10.5))
+                    .font(.caption2)
                     .foregroundStyle(AppTheme.tertiary)
             }
-            .foregroundStyle(shell.selection == item ? AppTheme.text : AppTheme.secondary)
-            .padding(.horizontal, 10)
-            .padding(.vertical, 6)
+            .padding(.horizontal, 8)
+            .frame(height: 28)
             .background(
                 RoundedRectangle(cornerRadius: 6, style: .continuous)
-                    .fill(shell.selection == item ? AppTheme.accentSoft : Color.clear)
+                    // 苹果侧栏选中态：系统强调色的低饱和底，而不是品牌色。
+                    .fill(selected ? Color.accentColor.opacity(0.22) : Color.clear)
             )
             .contentShape(Rectangle())
         }
@@ -413,7 +421,7 @@ struct MacSettingsView: View {
             .navigationDestination(for: Route.self) { RouteDestination(route: $0) }
             .onChange(of: store.settings) { _, _ in store.saveSettings() }
         }
-        .frame(minWidth: 720, minHeight: 480)
+        .frame(minWidth: 720, minHeight: 520)
         #if DEBUG
         .task {
             // 开发期自检：`--args -settingsSubpage configs` 直接推入设置子页。

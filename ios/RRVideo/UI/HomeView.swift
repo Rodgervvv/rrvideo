@@ -154,10 +154,13 @@ struct ClassicHomeView: View {
         }
         #else
         .overlay(alignment: .topLeading) {
+            // ★不要在这里用玻璃：Liquid Glass 在近乎纯黑的 Hero 上取样接近黑，
+            //   文字用 `.foregroundStyle(.white)` 会被材质反成白底白字（实机确认）。
+            //   改用系统语义色胶囊 —— 它会随外观自动取「控件底 + 高对比文字」。
             sourceToolbarButton
                 .padding(.horizontal, 14)
-                .padding(.vertical, 7)
-                .background(Capsule().fill(AppTheme.glassBackground))
+                .padding(.vertical, 6)
+                .background(.regularMaterial, in: Capsule())
                 .overlay(Capsule().strokeBorder(AppTheme.glassLine, lineWidth: 0.5))
                 .padding(.leading, 20)
                 .padding(.top, 16)

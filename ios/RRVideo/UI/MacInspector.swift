@@ -31,7 +31,7 @@ struct MacInspector: View {
             content
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        .background(AppTheme.surfaceRaised)
+        .background(AppTheme.surface)
         .task(id: movie.id) {
             guard movie.id != loadedID else { return }
             loadedID = movie.id
@@ -48,11 +48,11 @@ struct MacInspector: View {
                 .frame(width: 96, height: 136)
             VStack(alignment: .leading, spacing: 6) {
                 Text(model.movie.name)
-                    .font(.system(size: 17, weight: .bold))
+                    .font(.system(size: 16, weight: .semibold))
                     .foregroundStyle(AppTheme.text)
                     .lineLimit(2)
                 Text(model.movie.metaLine)
-                    .font(.system(size: 11))
+                    .font(.system(size: 11.5))
                     .foregroundStyle(AppTheme.secondary)
                     .lineLimit(1)
                 // ★空站（如自检占位）没有站点也没有片单：不显示加载态，直接说明无来源。
@@ -73,7 +73,7 @@ struct MacInspector: View {
             }
             Spacer(minLength: 0)
         }
-        .padding(14)
+        .padding(16)
         .overlay(alignment: .topTrailing) {
             Button {
                 router.push(.detail(model.movie))
@@ -105,7 +105,11 @@ struct MacInspector: View {
             .padding(.vertical, 7)
             .background(Capsule().fill(AppTheme.accent))
         }
-        .buttonStyle(PressScaleButtonStyle(scale: 0.95))
+        // macOS 用系统按钮样式（按下有原生高亮），而不是自定义缩放。
+        .buttonStyle(.borderedProminent)
+        .tint(AppTheme.accent)
+        .buttonBorderShape(.capsule)
+        .controlSize(.regular)
         .disabled(model.groups.isEmpty)
         .opacity(model.groups.isEmpty ? 0.5 : 1)
     }
@@ -148,7 +152,8 @@ struct MacInspector: View {
                         .lineLimit(6)
                 }
             }
-            .padding(14)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 14)
         }
     }
 

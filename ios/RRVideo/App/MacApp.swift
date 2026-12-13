@@ -38,10 +38,13 @@ struct RRVideoMacApp: App {
                 .onAppear {
                     playback.attach(store: store)
                     if let window = NSApp.windows.first {
+                        // 苹果桌面 App 的常见形态：标题隐藏、内容延伸到标题栏，
+                        // 只保留红绿灯。与「侧栏顶到窗口上沿」的观感配套。
+                        window.titleVisibility = .hidden
                         window.titlebarAppearsTransparent = true
                         window.styleMask.insert(.fullSizeContentView)
-                        window.backgroundColor = .black
-                        // 窗口级别再兜一次：侧栏材质读的是窗口外观。
+                        // 用系统窗口底色（darkAqua #1E1E1E），不再写死纯黑。
+                        window.backgroundColor = NSColor(white: 30/255, alpha: 1)
                         window.appearance = NSAppearance(named: .darkAqua)
                     }
                     #if DEBUG

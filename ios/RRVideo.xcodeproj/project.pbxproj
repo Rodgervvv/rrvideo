@@ -47,6 +47,7 @@
 		1DD6CCB7AC30AC64B6ADEF72 /* SourcePickerSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = B66220BE16B20D4FF0B3DE74 /* SourcePickerSheet.swift */; };
 		1F6F8B2775E2D3F44A36C5E3 /* DetailView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 59A898E56ADD2F19A26CFCA0 /* DetailView.swift */; };
 		1FF9D377ED28A7764E6FE360 /* TMDBProvider.swift in Sources */ = {isa = PBXBuildFile; fileRef = 18A7741A2B2D5E86887D05ED /* TMDBProvider.swift */; };
+		2035381E4A2FE18F6E9014B7 /* MacGlass.swift in Sources */ = {isa = PBXBuildFile; fileRef = 10AAE9AF4AB4E66C124BC4C0 /* MacGlass.swift */; };
 		24ADEA3FB5874C3D0177E23C /* DialogCenter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0CADEFDDBA857F3859570905 /* DialogCenter.swift */; };
 		26E94083ED54D84AA89001A2 /* ScrollEdgeBlur.swift in Sources */ = {isa = PBXBuildFile; fileRef = AC88A5F78CA21EFB8964F62C /* ScrollEdgeBlur.swift */; };
 		272D144503CFB96A25C3AF23 /* HLSAdProxy.swift in Sources */ = {isa = PBXBuildFile; fileRef = CAE5F826D75D3EE8DB8691BC /* HLSAdProxy.swift */; };
@@ -207,6 +208,7 @@
 		C23CDB8AF632DC77A284365B /* ImportCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA42DF0ED936637070662B43 /* ImportCoordinator.swift */; };
 		C23DFC7F84E546F8C5F289CF /* AudioSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = 968FA70A350B81575EB9F5B0 /* AudioSession.swift */; };
 		C2495C51C282BC401E579D05 /* DialogCenter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0CADEFDDBA857F3859570905 /* DialogCenter.swift */; };
+		C3CA19C29515F8A13539CF17 /* MacGlass.swift in Sources */ = {isa = PBXBuildFile; fileRef = 10AAE9AF4AB4E66C124BC4C0 /* MacGlass.swift */; };
 		C4208BC8E3A43AC128CC139C /* PosterStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 94BE47DC1473C39E53AEE2F4 /* PosterStore.swift */; };
 		C5FFCC67C796997B40F6EB5A /* TextCJK.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4AF3BA498249411945144383 /* TextCJK.swift */; };
 		C741309D58653112953664D1 /* rr_qjs.c in Sources */ = {isa = PBXBuildFile; fileRef = 2AA923BE88C42BB52429421C /* rr_qjs.c */; };
@@ -322,6 +324,7 @@
 		0ED55CF8D098EB10FD8C6258 /* TvmazeApi.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TvmazeApi.swift; sourceTree = "<group>"; };
 		0F9B790FF2B95D2B24A9B4AE /* TranslationService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TranslationService.swift; sourceTree = "<group>"; };
 		1059462F07EFD66E9B5907FE /* PosterWallHomeView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PosterWallHomeView.swift; sourceTree = "<group>"; };
+		10AAE9AF4AB4E66C124BC4C0 /* MacGlass.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacGlass.swift; sourceTree = "<group>"; };
 		12F681AB24DA87BBCBE2C471 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		135D7B41B3C51A0EF71031F4 /* quickjs.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = quickjs.h; sourceTree = "<group>"; };
 		189F1B6EA07D7B496B423F3A /* QRScannerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QRScannerView.swift; sourceTree = "<group>"; };
@@ -720,6 +723,7 @@
 				968FA70A350B81575EB9F5B0 /* AudioSession.swift */,
 				77FC78F2DDEF50F506225629 /* DeviceBattery.swift */,
 				1D9A8190A68790E38676C307 /* LANAddress.swift */,
+				10AAE9AF4AB4E66C124BC4C0 /* MacGlass.swift */,
 				5BC53525CEFC874EA0248ABA /* MacSwiftUIShim.swift */,
 				522AC1E3C61578AD4F184C59 /* PlatformFont.swift */,
 				4AF868378D12014A83C59D63 /* PlatformImage.swift */,
@@ -986,6 +990,7 @@
 				C1EA09DE3703B6BFBA0B781A /* JSSpider.swift in Sources */,
 				7E1FDB486692BB091B3E4894 /* LANAddress.swift in Sources */,
 				D1FBD06F4154E2BA9E9BC030 /* MacApp.swift in Sources */,
+				C3CA19C29515F8A13539CF17 /* MacGlass.swift in Sources */,
 				1B7B0E014138C786FD8EB015 /* MacInspector.swift in Sources */,
 				5C99FC2AA7695FA8F13230DB /* MacShell.swift in Sources */,
 				2954756B7A1945A017880413 /* MacSwiftUIShim.swift in Sources */,
@@ -1123,6 +1128,7 @@
 				464FE9091609C262BFEF4CFF /* JSSpider.swift in Sources */,
 				F628D94BF4781DDC7E8360D1 /* LANAddress.swift in Sources */,
 				15FBFC249DB80C86F7F7CBB6 /* MacApp.swift in Sources */,
+				2035381E4A2FE18F6E9014B7 /* MacGlass.swift in Sources */,
 				E3AFF3D5C1CDAD2237F81284 /* MacInspector.swift in Sources */,
 				769E56C5767E1F1D2AD307B1 /* MacShell.swift in Sources */,
 				D43CD06692F7E6A113607137 /* MacSwiftUIShim.swift in Sources */,
@@ -1268,7 +1274,7 @@
 		3004064801AFEB49683101E3 /* Release */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
-				ASSETCATALOG_COMPILER_APPICON_NAME = AppIconMac;
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_ENTITLEMENTS = RRVideo/Resources/RRVideoMac.entitlements;
 				COMBINE_HIDPI_IMAGES = YES;
 				ENABLE_HARDENED_RUNTIME = YES;
@@ -1363,7 +1369,7 @@
 		9F0FDA7017D2656C308D460E /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
-				ASSETCATALOG_COMPILER_APPICON_NAME = AppIconMac;
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_ENTITLEMENTS = RRVideo/Resources/RRVideoMac.entitlements;
 				COMBINE_HIDPI_IMAGES = YES;
 				ENABLE_HARDENED_RUNTIME = YES;

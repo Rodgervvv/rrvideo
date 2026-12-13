@@ -9,12 +9,26 @@ import UIKit
 //   色值直接写死夜间值，App 级 `.preferredColorScheme(.dark)` + Info.plist
 //   `UIUserInterfaceStyle = Dark` 双保险（后者管系统 sheet / 键盘 / 分享面板）。
 //
-// ★macOS 移植：iOS 的系统色（`Color(uiColor:)`）在 Mac 上不存在，
-//   改为**写死 iOS 深色模式下的同一组色值** —— 两边观感逐像素一致，
-//   也不会因为 Mac 的浅色外观而变白。
+// ★macOS 移植（2026-12-13 用户反馈「纯黑太不协调」）：
+//   iOS 沿用自带深色值；macOS 改用**苹果官方深色界面灰阶**
+//   （取值自 `NSColor.windowBackgroundColor` / `underPageBackgroundColor` 等，
+//   在 darkAqua 下实测：#1E1E1E / #282828 / 白 12% 分隔线），
+//   不再用纯黑 —— 桌面端窗口贴着系统灰底才协调。
 
 /// iOS 深色模式系统色的等价常量（注释里是对应的 UIKit 名字）。
 enum SystemColor {
+    #if os(macOS)
+    /// macOS `windowBackgroundColor`（darkAqua 实测 #1E1E1E）—— 窗口 / 内容区底色
+    static let groupedBackground = Color(red: 30/255, green: 30/255, blue: 30/255)
+    /// 卡片比窗口亮一档：`underPageBackgroundColor` 系（#282828）
+    static let groupedCard = Color(red: 40/255, green: 40/255, blue: 40/255)
+    /// 控件 / 胶囊底，再亮一档（#3A3A3C，对应 iOS tertiarySystemGroupedBackground 亮度）
+    static let raised = Color(red: 58/255, green: 58/255, blue: 60/255)
+    /// `separatorColor` 在 darkAqua 是白色 12%
+    static let separator = Color.white.opacity(0.12)
+    /// `tertiaryLabelColor` 填充（白 10%）
+    static let tertiaryFill = Color.white.opacity(0.10)
+    #else
     /// systemGroupedBackground（深色 = 纯黑）
     static let groupedBackground = Color(red: 0, green: 0, blue: 0)
     /// secondarySystemGroupedBackground（深色 = #1C1C1E）
@@ -25,6 +39,7 @@ enum SystemColor {
     static let separator = Color(red: 56/255, green: 56/255, blue: 58/255)
     /// tertiarySystemFill（深色 = rgba(118,118,128,0.24)）
     static let tertiaryFill = Color(red: 118/255, green: 118/255, blue: 128/255).opacity(0.24)
+    #endif
 }
 
 enum AppTheme {
@@ -53,9 +68,16 @@ enum AppTheme {
     static let raisedBackground = surfaceRaised
 
     // 文字
+    #if os(macOS)
+    // 苹果官方深色：label #FFFFFF 85% / secondaryLabel 55% / tertiaryLabel 25%
+    static let text = Color.white.opacity(0.85)
+    static let secondary = Color.white.opacity(0.55)
+    static let tertiary = Color.white.opacity(0.25)
+    #else
     static let text = hex(0xEDEDF2)
     static let secondary = hex(0x9A9AA5)
     static let tertiary = hex(0x63636E)
+    #endif
 
     // 品牌
     static let accent = hex(0xFF6A00)
