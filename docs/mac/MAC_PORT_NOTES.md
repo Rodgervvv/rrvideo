@@ -120,6 +120,20 @@ ios/RRVideo/Resources/RRVideoMac.entitlements
   改为浮在 Hero 左上角。
 - 播放自检写进了真实观看历史 → `siteKey == "debug"` 的请求不再 `recordOpen`。
 
+### 视觉：向苹果官方观感对齐（3.0.2）
+
+用户反馈「纯黑太不协调」「尽量所有组件用原生方案、多利用流体玻璃」。落地：
+
+| 项 | 改法 |
+| --- | --- |
+| App 图标 | **直接复用移动端图标**：mac 的 10 个尺寸并入同一个 `AppIcon.appiconset`，不再单独维护 `AppIconMac` |
+| 配色 | macOS 取苹果 darkAqua 实测值：窗口 `#1E1E1E`、卡片 `#282828`、控件 `#3A3A3C`、分隔线白 12%；文字用系统 label 阶梯（白 85/55/25%）。iOS 保持原色板不变 |
+| 侧栏 | Finder / 音乐式度量：行高 28、图标 16、圆角 6、左内距 8、组标题 `.caption`；选中态用**系统强调色**（不抢品牌橙）；侧栏底比内容亮一档 |
+| 窗口 | 隐藏标题、`fullSizeContentView`、底色用系统窗口色 —— 只留红绿灯，内容顶到上沿 |
+| 玻璃 | `Platform/MacGlass.swift`：macOS 26+ 用系统 `glassEffect` / `GlassEffectContainer`（与 iOS 26 同一套 Liquid Glass），14–25 退回 `.ultraThinMaterial` |
+| 检查器 | 16pt 外边距、系统字号、播放按钮 `.borderedProminent` 原生样式 |
+| 片源胶囊 | **不用玻璃**：Liquid Glass 在近乎纯黑的 Hero 上取样接近黑，白字被反成白底白字（实机确认）。改用 `.regularMaterial`，可读性优先 |
+
 ### 剩余未做（都有明确的阻塞原因）
 
 - **公证**：需要 Developer ID Application 证书 + notarytool 凭据（属账户/证书，不是代码）。
