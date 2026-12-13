@@ -1,15 +1,9 @@
 # RR影视
 
-一个 **iOS 17+ 的 TVBox 原生客户端**，用 SwiftUI 从零实现，不依赖任何 Android 代码。
-把一份 TVBox 订阅配置（CMS JSON/XML、type3 JS 源、Emby 媒体服务器）导入 App，
-就能浏览分类、全源搜索、聚合详情、起播、投屏。
+一个 **iOS 17+ / macOS 14+ 的跨平台 TVBox 播放器**，SwiftUI 原生实现。
+导入你自己的 TVBox 订阅（JSON/XML、JS 源或 Emby），即可浏览、搜索、播放与投屏。
 
-> 当前版本 **3.0.1**。仓库**不内置任何片源** —— 导入你自己的订阅地址后才有内容，
-> 详见 [新手引导](#新手引导从零到能播) 与 [常见问题](#常见问题)。
->
-> 本仓库同时维护 **iOS** 与 **macOS** 两端（同一份 SwiftUI 源码，平台差异收在
-> `ios/RRVideo/Platform/`）。早期并行开发的鸿蒙 ArkTS 版已整体归档到
-> [`harmony-archive/`](harmony-archive/HANDOFF-总览.md)，只读保留、不参与构建。
+> 当前版本 **3.0.2**。**不内置片源**，需自备订阅；鸿蒙旧版已归档到 [`harmony-archive/`](harmony-archive/HANDOFF-总览.md)，不再维护。
 
 ---
 
@@ -50,8 +44,8 @@
 
 ### 第 1 步：安装 App
 
-App 需要你自己编译安装（App Store 上没有）。见 [从源码构建](#从源码构建)。
-手表/模拟器都可以，真机需要 Apple ID 签名。
+App 需自行编译安装（App Store 上没有）。按 [从源码构建](#从源码构建)，
+用自己的 Apple ID 签名后安装到 **iPhone / iPad 真机**；macOS 版本机直接运行。
 
 ### 第 2 步：准备一份片源配置
 
@@ -228,13 +222,15 @@ xcodegen generate                # 生成 RRVideo.xcodeproj（生成物，不要
 两个 VLC 二进制**不能互相替代**；任一没下载时工程仍能编译，只是对应平台的
 VLC 内核退化为空实现（`canImport` 为假，AVPlayer 内核正常工作）。
 
-编译 iOS 并安装到真机：
+编译 iOS 并安装到你的 iPhone / iPad：
 
 ```bash
 xcodebuild -project RRVideo.xcodeproj -scheme RRVideo \
   -configuration Debug -sdk iphoneos -destination 'generic/platform=iOS' \
   -derivedDataPath ./build/dev -allowProvisioningUpdates build
 ```
+
+运行前在 Xcode 的 Signing 中选你自己的 Team（见下文），把 App 装到真机。
 
 编译 macOS（本机直接运行）：
 
@@ -259,11 +255,9 @@ bash scripts/build-mac.sh --notarize   # 分发用（需要 Developer ID Applica
 > 或改 `project.yml` 里的 `DEVELOPMENT_TEAM`。仓库里的 Team ID 不是你的，签名会失败。
 > 不签名本地自测可以加 `CODE_SIGNING_ALLOWED=NO`。
 
-模拟器只需要把 `-sdk iphoneos` 换成 `iphonesimulator`。
-
 ### 离线回归脚本
 
-这些脚本直接在 macOS 上编译同一份源码跑断言，不需要模拟器或真机：
+这些脚本在 Mac 上直接编译源码跑断言，无需真机：
 
 ```bash
 for p in adfilter jse jspider series classtree ratings playback-recovery homehero; do
