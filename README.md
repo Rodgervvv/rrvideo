@@ -3,7 +3,7 @@
 一个 **iOS 17+ / macOS 14+ 的跨平台 TVBox 播放器**，SwiftUI 原生实现。
 导入你自己的 TVBox 订阅（JSON/XML、JS 源或 Emby），即可浏览、搜索、播放与投屏。
 
-> 当前版本 **3.0.4**。**不内置片源**，需自备订阅；鸿蒙旧版已归档到 [`harmony-archive/`](harmony-archive/HANDOFF-总览.md)，不再维护。
+> 当前版本 **3.0.5**。**不内置片源**，需自备订阅；鸿蒙旧版已归档到 [`harmony-archive/`](harmony-archive/HANDOFF-总览.md)，不再维护。
 
 ---
 

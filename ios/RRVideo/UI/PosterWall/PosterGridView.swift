@@ -11,8 +11,6 @@ struct PosterGridView: View {
     @State private var isLoading = false
     @State private var loadMore = false
     @State private var hasMore = true
-    @State private var resolveSheet: CatalogWork?
-
     private let pageSize = 20
 
     var body: some View {
@@ -52,9 +50,6 @@ struct PosterGridView: View {
         .onChange(of: store.watchHistory) { _, _ in
             works = stampWatched(works)
         }
-        .sheet(item: $resolveSheet) { work in
-            ResolveSheet(work: work)
-        }
     }
 
     private func toggleWatched(_ work: CatalogWork) {
@@ -72,14 +67,7 @@ struct PosterGridView: View {
     }
 
     private func open(_ work: CatalogWork) {
-        Task {
-            if let matches = await CatalogResolver.shared.cachedMatches(for: work),
-               let first = matches.first {
-                await MainActor.run { router.push(.detail(first.movie)) }
-            } else {
-                await MainActor.run { resolveSheet = work }
-            }
-        }
+        router.push(.catalogDetail(work))
     }
 
     private func firstLoad() async {

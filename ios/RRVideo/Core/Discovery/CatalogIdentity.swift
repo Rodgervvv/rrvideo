@@ -110,6 +110,13 @@ enum CatalogIdentity {
         text.unicodeScalars.contains { (0x4E00...0x9FFF).contains($0.value) }
     }
 
+    /// 是否已经有中文标题（含原名 / 别名 / 翻译结果）。
+    /// 推荐池用它挡住「只有英文名、又没桥接到中文条目」的作品，
+    /// 避免 `The Last of Us` 与 `最后生还者` 并排出现。
+    static func hasChineseTitle(_ work: CatalogWork) -> Bool {
+        titleStrings(work).contains(where: hasCJK)
+    }
+
     // MARK: - 身份判断
 
     /// 两条作品记录是不是同一部。

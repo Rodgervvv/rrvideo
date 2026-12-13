@@ -12,6 +12,8 @@ import SwiftUI
 ///   4. 多轮：第一批没凑够 2 个来源就继续下一批，直到找够或源用完。
 struct ResolveSheet: View {
     var work: CatalogWork
+    /// 从详情页手动选源时，选完直接把结果交给当前详情页；为 nil 时保持原来的 push 行为。
+    var onPick: ((CatalogResolver.Match) -> Void)? = nil
     @EnvironmentObject private var store: AppStore
     @EnvironmentObject private var router: AppRouter
     @EnvironmentObject private var dialogs: DialogCenter
@@ -278,7 +280,11 @@ struct ResolveSheet: View {
 
     private func play(_ match: CatalogResolver.Match) {
         dismiss()
-        router.push(.detail(match.movie))
+        if let onPick {
+            onPick(match)
+        } else {
+            router.push(.detail(match.movie))
+        }
     }
 
     private func resolve() async {

@@ -72,9 +72,6 @@ struct PlaylistDetailView: View {
         .onChange(of: store.watchHistory) { _, _ in
             works = stampWatched(works)
         }
-        .sheet(item: $resolveSheet) { work in
-            ResolveSheet(work: work)
-        }
     }
 
     private var header: some View {
@@ -156,19 +153,8 @@ struct PlaylistDetailView: View {
     }
 
     private func open(_ work: CatalogWork) {
-        Task {
-            if let matches = await CatalogResolver.shared.cachedMatches(for: work),
-               let first = matches.first {
-                await MainActor.run { router.push(.detail(first.movie)) }
-            } else {
-                await MainActor.run {
-                    resolveSheet = work
-                }
-            }
-        }
+        router.push(.catalogDetail(work))
     }
-
-    @State private var resolveSheet: CatalogWork?
 
     private func firstLoad() async {
         guard works.isEmpty else { return }

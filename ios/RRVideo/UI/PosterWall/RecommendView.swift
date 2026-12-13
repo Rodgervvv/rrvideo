@@ -4,15 +4,13 @@ import SwiftUI
 ///
 /// ★与首页共用 `PosterWallModel.shared` 的推荐池与打分规则，所以**进页看到的顺序
 ///   和首页完全一致**（2026-12-12 修「首页一组、点进去另一组」）。
-/// 右上角「刷新」= 绕过列表缓存重新取一遍各榜（并重新去重、重新按口味打分），
-/// 换一批**候选**而不只是换顺序；取数失败时退化为候选池旋转，保证按钮有反馈。
+/// 右上角「刷新」= 向近期栏目取更深一页并重新去重/排序，
+/// 换一批**候选**而不只是换顺序；刷新中保留旧结果并显示进度。
 struct RecommendView: View {
     @EnvironmentObject private var store: AppStore
     @EnvironmentObject private var router: AppRouter
     @EnvironmentObject private var dialogs: DialogCenter
     @ObservedObject private var model = PosterWallModel.shared
-
-    @State private var resolveSheet: CatalogWork?
 
     private var profile: TasteProfile { store.settings.tasteProfile }
 
@@ -26,6 +24,9 @@ struct RecommendView: View {
             ScrollView(showsIndicators: false) {
                 VStack(alignment: .leading, spacing: 12) {
                     header
+                    if model.isRerolling {
+                        refreshStatusCard
+                    }
                     if works.isEmpty {
                         EmptyStateView(icon: "sparkles", title: "还没有可推荐的内容",
                                        message: "回到首页刷新一次，或到「偏好与推荐」选几项口味。")
@@ -42,22 +43,27 @@ struct RecommendView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
-                Button {
-                    Task {
-                        await model.rerollRecommendations(settings: store.settings,
-                                                          watched: store.watchHistory)
-                        dialogs.showToast("已换一批推荐", icon: "sparkles")
+                if model.isRerolling {
+                    ProgressView()
+                        .controlSize(.small)
+                        .tint(AppTheme.accent)
+                        .accessibilityLabel("正在刷新推荐")
+                        .accessibilityIdentifier("recommend-refreshing")
+                } else {
+                    Button {
+                        Task {
+                            await model.rerollRecommendations(settings: store.settings,
+                                                              watched: store.watchHistory)
+                            dialogs.showToast("已换一批推荐", icon: "sparkles")
+                        }
+                    } label: {
+                        Image(systemName: "arrow.triangle.2.circlepath")
+                            .foregroundStyle(AppTheme.accent)
                     }
-                } label: {
-                    Image(systemName: "arrow.triangle.2.circlepath")
-                        .foregroundStyle(AppTheme.accent)
+                    .accessibilityLabel("换一批推荐")
+                    .accessibilityIdentifier("recommend-refresh")
                 }
-                .accessibilityLabel("换一批推荐")
-                .accessibilityIdentifier("recommend-refresh")
             }
-        }
-        .sheet(item: $resolveSheet) { work in
-            ResolveSheet(work: work)
         }
         // 口味在别处改过、但推荐池还没重算（例如改了设置又回到这里）：补一次。
         .task {
@@ -76,16 +82,56 @@ struct RecommendView: View {
             Text(profileSummary)
                 .font(.system(size: AppTheme.fsCaption))
                 .foregroundStyle(AppTheme.tertiary)
-            Text("共 \(works.count) 部 · 点右上角重新取一轮")
+            Text(model.isRerolling
+                 ? "共 \(works.count) 部 · 正在刷新…"
+                 : "共 \(works.count) 部 · 点右上角重新取一轮")
                 .font(.system(size: AppTheme.fsBadge))
-                .foregroundStyle(AppTheme.tertiary.opacity(0.8))
+                .foregroundStyle(model.isRerolling ? AppTheme.accent : AppTheme.tertiary.opacity(0.8))
         }
+        .padding(.horizontal, 16)
+    }
+
+    /// 刷新中间态：原生 ProgressView + 已检查片单数，旧结果继续留在下方。
+    private var refreshStatusCard: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text("正在换一批推荐")
+                    .font(.system(size: AppTheme.fsBody, weight: .medium))
+                    .foregroundStyle(AppTheme.text)
+                Spacer()
+                Text(model.rerollTotal > 0
+                     ? "\(model.rerollFinished) / \(model.rerollTotal) 个片单"
+                     : "准备中…")
+                    .font(.system(size: AppTheme.fsLabel))
+                    .foregroundStyle(AppTheme.tertiary)
+                    .monospacedDigit()
+            }
+            if model.rerollTotal > 0 {
+                ProgressView(value: Double(model.rerollFinished),
+                             total: Double(max(1, model.rerollTotal)))
+                    .tint(AppTheme.accent)
+            } else {
+                ProgressView().tint(AppTheme.accent)
+            }
+            Text("当前推荐保留，完成后自动替换；取不到新内容会保留旧结果。")
+                .font(.system(size: AppTheme.fsCaption))
+                .foregroundStyle(AppTheme.tertiary)
+        }
+        .padding(14)
+        .background(
+            RoundedRectangle(cornerRadius: AppTheme.radiusPanel, style: .continuous)
+                .fill(AppTheme.surfaceRaised)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: AppTheme.radiusPanel, style: .continuous)
+                .strokeBorder(AppTheme.divider, lineWidth: 0.5)
+        )
         .padding(.horizontal, 16)
     }
 
     /// 口味摘要：让用户看到「为什么推荐这些」。
     private var profileSummary: String {
-        if profile.isEmpty { return "各榜混排 · 尚未设置口味" }
+        if profile.isEmpty { return "近期优先 · 尚未设置口味" }
         return "按口味：\(profile.summary)"
     }
 
@@ -110,13 +156,6 @@ struct RecommendView: View {
     }
 
     private func open(_ work: CatalogWork) {
-        Task {
-            if let matches = await CatalogResolver.shared.cachedMatches(for: work),
-               let first = matches.first {
-                await MainActor.run { router.push(.detail(first.movie)) }
-            } else {
-                await MainActor.run { resolveSheet = work }
-            }
-        }
+        router.push(.catalogDetail(work))
     }
 }

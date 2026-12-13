@@ -28,6 +28,10 @@ final class PosterWallModel: ObservableObject {
     private var recommendRotation = 0
     @Published private(set) var isLoading = false
     @Published private(set) var didLoadOnce = false
+    /// 「为你推荐」页刷新状态：独立的转圈/进度，不和首页初次加载混用。
+    @Published private(set) var isRerolling = false
+    @Published private(set) var rerollFinished = 0
+    @Published private(set) var rerollTotal = 0
     @Published private(set) var heroWork: CatalogWork?
     /// 已翻译文本（原文 → 译文）。标题译文回写到 `rows` / `heroWork`，卡片显示「译」。
     @Published private(set) var translations: [String: String] = [:]
@@ -63,6 +67,8 @@ final class PosterWallModel: ObservableObject {
                 if let text = batch[work.title] {
                     copy.title = text
                     copy.titleIsTranslated = true
+                    // 原文保留在别名里，翻译后的标题也能参与后续身份比对。
+                    if !copy.aliases.contains(work.title) { copy.aliases.append(work.title) }
                 }
                 if !work.intro.isEmpty, let text = batch[work.intro] {
                     copy.intro = text
@@ -306,6 +312,10 @@ final class PosterWallModel: ObservableObject {
         generation += 1
         let token = generation
         isLoading = true
+        isRerolling = true
+        rerollFinished = 0
+        rerollTotal = 0
+        defer { isRerolling = false }
         titleCache = [:]
         await CatalogService.shared.clearBridgeCache()
 
@@ -332,6 +342,8 @@ final class PosterWallModel: ObservableObject {
                                            profile: TasteProfile, token: Int) async -> Bool {
         let lists = featuredRows.filter { !HomeCatalog.poolExcludedIDs.contains($0.id) }
         guard !lists.isEmpty else { return false }
+        rerollTotal = lists.count
+        rerollFinished = 0
         let nextOffset = poolRefreshOffset + Self.poolRefreshStride
         let offset = nextOffset > 300 ? 0 : nextOffset
         let service = self.service
@@ -355,6 +367,7 @@ final class PosterWallModel: ObservableObject {
             for await (list, works) in group {
                 guard token == generation else { return }
                 arrived[list.id] = works
+                rerollFinished = min(rerollTotal, rerollFinished + 1)
             }
         }
         guard token == generation else { return false }
@@ -414,6 +427,10 @@ final class PosterWallModel: ObservableObject {
                 guard let works = poolRows[list.id] ?? rows[list.id], round < works.count else { continue }
                 let work = works[round]
                 guard !watched.contains(work) else { continue }
+                // ★中英文重复防线：只有英文/罗马音、且没有桥接到中文条目的作品
+                //   不进推荐池。它们仍保留在 IMDb / AniList 栏目里；
+                //   否则 `The Last of Us` 与 `最后生还者` 会被当成两部并排推荐。
+                guard CatalogIdentity.hasChineseTitle(work) else { continue }
                 if index.insert(work, titles: titles(for: work)) {
                     mix.append(work)
                     added = true

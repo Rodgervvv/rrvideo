@@ -7,15 +7,13 @@ import SwiftUI
 ///   行的定义见 `HomeCatalog.rows`。
 ///
 /// 数据来自豆瓣 + TMDB（IMDb 榜单、AniList 动画按设置开关）；
-/// 点海报时先走半屏找片源，解析缓存命中则直接进详情。
+/// 点海报直接进详情：详情页自己等待并展示找源进度。
 struct PosterWallHomeView: View {
     @EnvironmentObject private var store: AppStore
     @EnvironmentObject private var router: AppRouter
     @EnvironmentObject private var dialogs: DialogCenter
     // ★与「为你推荐」详情页共用同一个模型（推荐池与排序在那里定义）。
     @ObservedObject private var model = PosterWallModel.shared
-
-    @State private var resolveWork: CatalogWork?
 
     var body: some View {
         ZStack {
@@ -65,9 +63,6 @@ struct PosterWallHomeView: View {
             model.applyWatched(new, profile: store.settings.tasteProfile)
         }
         .modifier(CatalogTranslationHost(model: model))
-        .sheet(item: $resolveWork) { work in
-            ResolveSheet(work: work)
-        }
     }
 
     private var featuredTaskKey: String {
@@ -206,15 +201,8 @@ struct PosterWallHomeView: View {
         dialogs.showToast(watched ? "已标记看过" : "已取消标记", icon: icon)
     }
 
-    /// 点海报：解析缓存命中直接进详情；否则半屏找片源。
+    /// 点海报：直接进目录详情页，由详情页自己搜索可播放源。
     private func open(_ work: CatalogWork) {
-        Task {
-            if let matches = await CatalogResolver.shared.cachedMatches(for: work),
-               let first = matches.first {
-                await MainActor.run { router.push(.detail(first.movie)) }
-            } else {
-                await MainActor.run { resolveWork = work }
-            }
-        }
+        router.push(.catalogDetail(work))
     }
 }

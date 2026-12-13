@@ -71,6 +71,16 @@ let equalIMDb = work("肖申克的救赎", year: 1994, source: .imdb,
                      sourceID: "tt0111161", imdbID: "tt0111161")
 check(CatalogIdentity.same(equalIMDb, doubanWork), "IMDb ID 相同即同一部（标题语言无关）")
 
+// 推荐池的中英文防线：只有英文名、没有桥接到中文条目的作品不进池；
+// 有中文名 / 中文别名 / 翻译后的中文标题才放行。
+let englishOnly = work("The Last of Us", year: 2023, kind: .tv,
+                       source: .imdb, sourceID: "tt3581920")
+let bridgedChinese = work("最后生还者", year: 2023,
+                          aliases: ["The Last of Us"], kind: .tv,
+                          source: .douban, sourceID: "34944644")
+check(!CatalogIdentity.hasChineseTitle(englishOnly), "只有英文名的条目不进入中文推荐池")
+check(CatalogIdentity.hasChineseTitle(bridgedChinese), "中文名/别名可进入推荐池")
+
 // MARK: - 3. 不能错并的情况
 
 let sequel = work("熊家餐馆 第二季", year: 2023, kind: .tv, sourceID: "season2")

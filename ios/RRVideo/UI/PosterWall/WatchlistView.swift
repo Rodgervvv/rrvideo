@@ -9,15 +9,13 @@ struct WatchlistView: View {
     @EnvironmentObject private var router: AppRouter
     @EnvironmentObject private var dialogs: DialogCenter
 
-    @State private var resolveSheet: CatalogWork?
-
     var body: some View {
         ZStack {
             AppTheme.background.ignoresSafeArea()
             ScrollView(showsIndicators: false) {
                 if store.watchlist.isEmpty {
                     EmptyStateView(icon: "bookmark", title: "还没有想看的内容",
-                                   message: "找片源没有命中时，可以在半屏页点「收藏到想看」。")
+                                   message: "在详情页右上角「更多」里点「收藏到想看」。")
                 } else {
                     LazyVGrid(columns: [GridItem(.flexible(), spacing: 12),
                                         GridItem(.flexible(), spacing: 12),
@@ -42,19 +40,9 @@ struct WatchlistView: View {
         }
         .navigationTitle("想看")
         .navigationBarTitleDisplayMode(.inline)
-        .sheet(item: $resolveSheet) { work in
-            ResolveSheet(work: work)
-        }
     }
 
     private func open(_ work: CatalogWork) {
-        Task {
-            if let matches = await CatalogResolver.shared.cachedMatches(for: work),
-               let first = matches.first {
-                await MainActor.run { router.push(.detail(first.movie)) }
-            } else {
-                await MainActor.run { resolveSheet = work }
-            }
-        }
+        router.push(.catalogDetail(work))
     }
 }

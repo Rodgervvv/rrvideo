@@ -5,6 +5,8 @@ enum Route: Hashable {
     case category(CategoryRoute)
     /// 进入详情（同系列其它季由详情页自己的自动找季补全）
     case detail(Movie)
+    /// 目录条目进入详情：先用目录元信息上屏，详情页内找可播放源。
+    case catalogDetail(CatalogWork)
     case search
     case mine
     case favorites

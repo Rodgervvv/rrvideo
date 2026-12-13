@@ -150,6 +150,8 @@ struct RootView: View {
             CategoryView(route: info)
         case .detail(let movie):
             DetailView(movie: movie)
+        case .catalogDetail(let work):
+            DetailView(work: work)
         case .search:
             SearchView()
         case .mine:

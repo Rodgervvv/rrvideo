@@ -241,8 +241,87 @@ enum SeasonDiscoveryCache {
     }
 }
 
+/// 目录详情页内的找源状态：先展示目录元信息，再原地报告每个源的搜索结果。
+@MainActor
+final class CatalogDetailSearchModel: ObservableObject {
+    let work: CatalogWork?
+    @Published private(set) var matches: [CatalogResolver.Match] = []
+    @Published private(set) var tried = 0
+    @Published private(set) var total = 0
+    @Published private(set) var batch = 1
+    @Published private(set) var batches = 1
+    @Published private(set) var running: [String] = []
+    @Published private(set) var isSearching = false
+    @Published private(set) var didFinish = false
+    @Published private(set) var failed = 0
+
+    private var generation = 0
+
+    init(work: CatalogWork?) {
+        self.work = work
+    }
+
+    var progressValue: Double? {
+        guard total > 0 else { return nil }
+        return min(1, Double(tried) / Double(total))
+    }
+
+    func resolve(sites: [Site], batchSize: Int) async {
+        guard let work else { return }
+        generation += 1
+        let token = generation
+        matches = []
+        tried = 0
+        total = sites.count
+        batch = 1
+        batches = 1
+        running = []
+        failed = 0
+        didFinish = false
+        isSearching = true
+
+        let outcome = await CatalogResolver.shared.resolve(work, sites: sites,
+                                                           batchSize: batchSize) { progress in
+            Task { @MainActor [weak self] in
+                guard let self, token == self.generation else { return }
+                self.matches = progress.matches
+                self.tried = progress.tried
+                self.total = progress.total
+                self.batch = progress.batch
+                self.batches = progress.batches
+                self.running = progress.running
+                if progress.finished {
+                    self.didFinish = true
+                    self.isSearching = false
+                }
+            }
+        }
+        guard token == generation else { return }
+        matches = outcome.matches
+        tried = outcome.tried
+        failed = outcome.failed
+        didFinish = true
+        isSearching = false
+    }
+
+    func reset() {
+        generation += 1
+        matches = []
+        tried = 0
+        total = 0
+        batch = 1
+        batches = 1
+        running = []
+        isSearching = false
+        didFinish = false
+        failed = 0
+    }
+}
+
 struct DetailView: View {
     var movie: Movie
+    /// 非空 = 从目录页进入：先用目录元信息展示，再在页内找源。
+    var catalogWork: CatalogWork?
 
     @EnvironmentObject private var store: AppStore
     @EnvironmentObject private var router: AppRouter
@@ -250,6 +329,7 @@ struct DetailView: View {
     @EnvironmentObject private var dialogs: DialogCenter
 
     @StateObject private var model: DetailModel
+    @StateObject private var catalog: CatalogDetailSearchModel
     /// 多季列表：由页面自动跨源识别补齐。
     @State private var seasonRefs: [SeasonRef] = []
     @State private var didDiscoverSeasons = false
@@ -258,6 +338,11 @@ struct DetailView: View {
     @State private var backdropLoaded = false
     @State private var favoritePulse = false
     @State private var showSources = false
+    @State private var showManualResolve = false
+    @State private var catalogTitle: String?
+    @State private var catalogIntro: String?
+    @State private var adoptedMatchID: String?
+    @State private var catalogTask: Task<Void, Never>?
     /// 详情头部海报的高清地址（CoverApi 逐张解析）；空 = 还没升级。
     @State private var hdCoverURL = ""
     @State private var coverTask: Task<Void, Never>?
@@ -269,7 +354,28 @@ struct DetailView: View {
 
     init(movie: Movie) {
         self.movie = movie
+        self.catalogWork = nil
         _model = StateObject(wrappedValue: DetailModel(movie: movie))
+        _catalog = StateObject(wrappedValue: CatalogDetailSearchModel(work: nil))
+    }
+
+    init(work: CatalogWork) {
+        let placeholder = Self.placeholderMovie(for: work)
+        self.movie = placeholder
+        self.catalogWork = work
+        _model = StateObject(wrappedValue: DetailModel(movie: placeholder))
+        _catalog = StateObject(wrappedValue: CatalogDetailSearchModel(work: work))
+    }
+
+    private static func placeholderMovie(for work: CatalogWork) -> Movie {
+        var movie = Movie()
+        movie.name = work.title
+        movie.pic = work.poster
+        movie.year = work.year.map(String.init) ?? ""
+        movie.area = work.regions.first ?? ""
+        movie.typeName = work.kind.displayName
+        movie.content = work.intro
+        return movie
     }
 
     var body: some View {
@@ -279,7 +385,13 @@ struct DetailView: View {
             ScrollView(showsIndicators: false) {
                 VStack(alignment: .leading, spacing: 18) {
                     header
-                    if model.isLoading && model.groups.isEmpty {
+                    if catalogWork != nil && model.groups.isEmpty {
+                        catalogSearchBlock
+                        summaryBlock
+                        if catalog.isSearching || (model.site != nil && !catalog.matches.isEmpty) {
+                            catalogEpisodeSkeleton
+                        }
+                    } else if model.isLoading && model.groups.isEmpty {
                         loadingBlock
                     } else if let error = model.errorText, model.groups.isEmpty {
                         ErrorStateView(title: "详情加载失败", message: error) {
@@ -302,8 +414,8 @@ struct DetailView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItemGroup(placement: .topBarTrailing) {
-                let favorited = store.isFavorite(model.movie)
-                if seasonRefs.count > 1 { seasonMenuButton }
+                let favorited = model.site != nil && store.isFavorite(model.movie)
+                let canFavorite = model.site != nil && !model.movie.vodId.isEmpty
                 Button {
                     toggleFavorite()
                 } label: {
@@ -311,16 +423,19 @@ struct DetailView: View {
                         .scaleEffect(favoritePulse ? 1.25 : 1)
                         .foregroundStyle(favorited ? AppTheme.red : AppTheme.glassText)
                 }
+                .disabled(!canFavorite)
+                .opacity(canFavorite ? 1 : 0.35)
                 .accessibilityLabel(favorited ? "取消收藏" : "收藏")
+                .accessibilityHint(canFavorite ? "" : "找到可播放源后即可收藏")
 
-                Button {
-                    showSources = true
+                Menu {
+                    moreMenuItems
                 } label: {
-                    Image(systemName: "arrow.triangle.2.circlepath")
+                    Image(systemName: "ellipsis.circle")
                         .foregroundStyle(AppTheme.glassText)
                 }
-                .accessibilityLabel("换源")
-                .accessibilityIdentifier("detail-source")
+                .accessibilityLabel("更多")
+                .accessibilityIdentifier("detail-more")
             }
         }
         .onAppear {
@@ -336,6 +451,8 @@ struct DetailView: View {
             if !isStillInNavigationStack {
                 seasonTask?.cancel()
                 seasonTask = nil
+                catalogTask?.cancel()
+                catalogTask = nil
                 model.cancel()
             }
         }
@@ -356,7 +473,26 @@ struct DetailView: View {
                 Task { await model.load(store: store) }
             }
         }
+        .sheet(isPresented: $showManualResolve) {
+            if let work = catalogWork {
+                ResolveSheet(work: work) { match in
+                    showManualResolve = false
+                    selectMatch(match)
+                }
+            }
+        }
+        .onChange(of: catalog.matches.map(\.id)) { _, ids in
+            guard catalogWork != nil, model.site == nil,
+                  !ids.isEmpty, let first = catalog.matches.first,
+                  adoptedMatchID != first.id else { return }
+            selectMatch(first)
+        }
         .task {
+            // 目录模式：先把目录元信息铺出来，再在页内找可播放源。
+            if catalogWork != nil, model.site == nil {
+                await resolveCatalog()
+                return
+            }
             model.configure(site: store.site(for: movie.siteKey) ?? store.activeSite)
             // ★多季发现不在这里启动：等详情主体（didLoadCore）上屏后再搜，
             //   否则整源找季会先占满调度槽，详情请求反而排队。
@@ -379,10 +515,137 @@ struct DetailView: View {
         }
     }
 
+    /// 顶部「更多」菜单：把原来占位的换源、季切换、看过等动作收进二级菜单。
+    @ViewBuilder
+    private var moreMenuItems: some View {
+        Button {
+            toggleWatched()
+        } label: {
+            Label(isWatched ? "取消已看过" : "标记为已看过",
+                  systemImage: isWatched ? "checkmark.circle.fill" : "checkmark.circle")
+        }
+
+        Divider()
+
+        if model.site != nil {
+            Button {
+                showSources = true
+            } label: {
+                Label("换源", systemImage: "arrow.triangle.2.circlepath")
+            }
+        } else {
+            Button {
+                restartCatalogSearch()
+            } label: {
+                Label("重新搜索片源", systemImage: "magnifyingglass")
+            }
+            Button {
+                showManualResolve = true
+            } label: {
+                Label("手动选源", systemImage: "list.bullet")
+            }
+        }
+
+        if seasonRefs.count > 1 {
+            Menu {
+                ForEach(seasonRefs) { ref in
+                    Button {
+                        switchSeason(ref)
+                    } label: {
+                        if ref.season == currentSeason {
+                            Label(ref.label, systemImage: "checkmark")
+                        } else {
+                            Text(ref.label)
+                        }
+                    }
+                }
+            } label: {
+                Label("选择季", systemImage: "rectangle.stack")
+            }
+        }
+
+        Divider()
+
+        Button {
+            refreshDetail()
+        } label: {
+            Label("刷新详情", systemImage: "arrow.clockwise")
+        }
+
+        Button {
+            AppRuntime.copyToPasteboard(displayTitle)
+            dialogs.showToast("已复制片名", icon: "doc.on.doc")
+        } label: {
+            Label("复制片名", systemImage: "doc.on.doc")
+        }
+
+        if let work = catalogWork {
+            Button {
+                store.toggleWatchlist(work)
+                dialogs.showToast(store.isInWatchlist(work) ? "已加入想看" : "已从想看移除",
+                                  icon: "bookmark")
+            } label: {
+                Label(store.isInWatchlist(work) ? "取消想看" : "收藏到想看",
+                      systemImage: store.isInWatchlist(work) ? "bookmark.fill" : "bookmark")
+            }
+        }
+    }
+
+    private var isWatched: Bool {
+        if let catalogWork { return store.isWatched(catalogWork) }
+        return store.isWatched(model.movie)
+    }
+
+    private var displayTitle: String {
+        if let catalogTitle, !catalogTitle.isEmpty { return catalogTitle }
+        if let catalogWork, !catalogWork.title.isEmpty { return catalogWork.title }
+        return model.movie.name
+    }
+
+    private var displayMetaLine: String {
+        if let work = catalogWork {
+            var parts: [String] = []
+            if let year = work.year { parts.append(String(year)) }
+            if let region = work.regions.first, !region.isEmpty { parts.append(region) }
+            if let genre = work.genres.first, !genre.isEmpty { parts.append(genre) }
+            if !parts.isEmpty { return parts.joined(separator: " · ") }
+        }
+        return metaLine
+    }
+
+    private var heroPosterURL: String {
+        if !hdCoverURL.isEmpty { return hdCoverURL }
+        if let work = catalogWork, !work.poster.isEmpty { return work.poster }
+        return model.movie.pic
+    }
+
+    private func toggleWatched() {
+        let watched: Bool
+        if let catalogWork {
+            watched = store.toggleWatched(catalogWork)
+        } else {
+            watched = store.toggleWatched(model.movie)
+        }
+        dialogs.showToast(watched ? "已标记看过" : "已取消标记",
+                          icon: watched ? "checkmark.circle.fill" : "checkmark.circle")
+    }
+
+    private func refreshDetail() {
+        if model.site == nil {
+            restartCatalogSearch()
+        } else {
+            Task { await model.load(store: store) }
+        }
+    }
+
+
     /// 是否仍在这条导航栈里：用于区分「返回上一页」和「被播放器盖住」。
     private var isStillInNavigationStack: Bool {
         router.path.contains { route in
             if case .detail(let item) = route { return item.id == movie.id }
+            if case .catalogDetail(let item) = route, let catalogWork {
+                return item.id == catalogWork.id
+            }
             return false
         }
     }
@@ -399,10 +662,9 @@ struct DetailView: View {
     /// 参考海报式详情头：整张海报铺满顶部，标题/评分/播放按钮压在底部渐变上，
     /// 不再用「模糊背景 + 左侧小海报」的老布局。
     private var header: some View {
-        let watched = store.isWatched(model.movie)
         return ZStack(alignment: .bottom) {
-            PosterImage(urlString: hdCoverURL.isEmpty ? model.movie.pic : hdCoverURL,
-                        movie: model.movie,
+            PosterImage(urlString: heroPosterURL,
+                        movie: model.site == nil ? nil : model.movie,
                         cornerRadius: 0, hd: true, heroMode: true,
                         reportLowRes: true, onLowRes: { _ in promoteCover() })
                 .frame(height: 600)
@@ -418,7 +680,7 @@ struct DetailView: View {
             ], startPoint: .top, endPoint: .bottom)
 
             VStack(spacing: 10) {
-                Text(model.movie.name)
+                Text(displayTitle)
                     .font(.system(size: 27, weight: .heavy))
                     .foregroundStyle(.white)
                     .multilineTextAlignment(.center)
@@ -436,7 +698,7 @@ struct DetailView: View {
                             .foregroundStyle(.white)
                         Text("|").foregroundStyle(.white.opacity(0.35))
                     }
-                    Text(metaLine)
+                    Text(displayMetaLine)
                         .font(.system(size: AppTheme.fsLabel, weight: .medium))
                         .foregroundStyle(.white.opacity(0.82))
                         .lineLimit(1)
@@ -468,28 +730,7 @@ struct DetailView: View {
                     .minimumScaleFactor(0.85)
                 }
 
-                HStack(spacing: 10) {
-                    Button {
-                        toggleWatched()
-                    } label: {
-                        HStack(spacing: 6) {
-                            Image(systemName: watched
-                                  ? "checkmark.circle.fill" : "checkmark.circle")
-                                .font(.system(size: 13, weight: .semibold))
-                            Text(watched ? "已看过" : "标记看过")
-                                .font(.system(size: AppTheme.fsLabel, weight: .semibold))
-                                .lineLimit(1)
-                        }
-                        .foregroundStyle(watched ? AppTheme.accent : AppTheme.secondary)
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 11)
-                        .background(Capsule().fill(AppTheme.surface.opacity(0.9)))
-                        .contentShape(Capsule())
-                    }
-                    .pressable(0.97)
-                    .accessibilityIdentifier("detail-watched")
-                    .accessibilityLabel(watched ? "取消已看过" : "标记已看过")
-
+                if model.currentGroup != nil || catalogWork == nil {
                     Button {
                         play()
                     } label: {
@@ -508,8 +749,25 @@ struct DetailView: View {
                     }
                     .pressable(0.97)
                     .accessibilityLabel(playButtonTitle(resume: currentResume))
+                } else {
+                    HStack(spacing: 7) {
+                        if catalog.isSearching {
+                            ProgressView()
+                                .controlSize(.small)
+                                .tint(AppTheme.tertiary)
+                        } else {
+                            Image(systemName: catalog.matches.isEmpty ? "magnifyingglass" : "checkmark.circle")
+                                .font(.system(size: 13, weight: .semibold))
+                        }
+                        Text(pendingPlayText)
+                            .font(.system(size: AppTheme.fsSubtitle, weight: .semibold))
+                            .lineLimit(1)
+                    }
+                    .foregroundStyle(AppTheme.secondary)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 14)
+                    .background(Capsule().fill(AppTheme.surface.opacity(0.9)))
                 }
-                .padding(.top, 4)
             }
             .padding(.horizontal, 22)
             .padding(.bottom, 22)
@@ -521,8 +779,13 @@ struct DetailView: View {
 
     private var headerScore: String? {
         if !model.ratings.douban.isEmpty { return model.ratings.douban }
-        guard model.doubanRating > 0 else { return nil }
-        return String(format: "%.1f", model.doubanRating)
+        if model.doubanRating > 0 {
+            return String(format: "%.1f", model.doubanRating)
+        }
+        if let work = catalogWork, let rating = work.rating, rating > 0 {
+            return String(format: "%.1f", rating)
+        }
+        return nil
     }
 
     private var hasOtherRatings: Bool {
@@ -533,7 +796,11 @@ struct DetailView: View {
     private var heroFacts: String {
         var parts: [String] = []
         if seasonRefs.count > 1 { parts.append("共\(seasonRefs.count)季") }
-        if let group = model.currentGroup { parts.append("\(group.episodes.count)集") }
+        if let group = model.currentGroup {
+            parts.append("\(group.episodes.count)集")
+        } else if let episodes = catalogWork?.episodes, episodes > 0 {
+            parts.append("\(episodes)集")
+        }
         if !model.movie.remarks.isEmpty { parts.append(model.movie.remarks) }
         return parts.joined(separator: " · ")
     }
@@ -690,12 +957,6 @@ struct DetailView: View {
     }
 
     /// 手动标记「已看过」：只影响推荐池，不影响播放/续播。
-    private func toggleWatched() {
-        let watched = store.toggleWatched(model.movie)
-        dialogs.showToast(watched ? "已标记看过" : "已取消标记",
-                          icon: watched ? "checkmark.circle.fill" : "checkmark.circle")
-    }
-
     private func playButtonTitle(resume: ResumeSpot?) -> String {        if let resume, resume.positionMs > 5000 {
             return "继续播放 · 上次看到 \(TitleMeta.durationText(resume.positionMs / 1000))"
         }
@@ -858,7 +1119,7 @@ struct DetailView: View {
 
     @ViewBuilder
     private var summaryBlock: some View {
-        let text = TitleMeta.cleanedSummary(model.displaySummary)
+        let text = TitleMeta.cleanedSummary(catalogIntro ?? model.displaySummary)
         if !text.isEmpty {
             VStack(alignment: .leading, spacing: 10) {
                 SectionTitle(title: "简介")
@@ -894,6 +1155,236 @@ struct DetailView: View {
                 )
             }
             .padding(.horizontal, 16)
+        }
+    }
+
+    // MARK: 页内找源
+
+    /// 目录详情页的中间态：搜索进度、已找到的来源、无结果时的重试/手动选源。
+    private var catalogSearchBlock: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                if catalog.isSearching {
+                    ProgressView()
+                        .controlSize(.small)
+                        .tint(AppTheme.accent)
+                } else if catalog.matches.isEmpty {
+                    Image(systemName: "magnifyingglass")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(AppTheme.tertiary)
+                } else {
+                    Image(systemName: "checkmark.circle.fill")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(AppTheme.green)
+                }
+                Text(catalogStatusTitle)
+                    .font(.system(size: AppTheme.fsSubtitle, weight: .semibold))
+                    .foregroundStyle(AppTheme.text)
+                Spacer(minLength: 6)
+                if catalog.total > 0 {
+                    Text("\(catalog.tried)/\(catalog.total)")
+                        .font(.system(size: AppTheme.fsLabel))
+                        .foregroundStyle(AppTheme.tertiary)
+                        .monospacedDigit()
+                }
+            }
+
+            if let value = catalog.progressValue {
+                ProgressView(value: value)
+                    .tint(AppTheme.accent)
+                    .accessibilityLabel("片源搜索进度")
+            } else if catalog.isSearching {
+                ProgressView()
+                    .tint(AppTheme.accent)
+            }
+
+            Text(catalogDetailText)
+                .font(.system(size: AppTheme.fsCaption))
+                .foregroundStyle(AppTheme.secondary)
+                .lineLimit(2)
+
+            if !catalog.matches.isEmpty {
+                VStack(spacing: 7) {
+                    ForEach(catalog.matches) { match in
+                        Button {
+                            selectMatch(match)
+                        } label: {
+                            HStack(spacing: 9) {
+                                Image(systemName: "play.circle.fill")
+                                    .font(.system(size: 18))
+                                    .foregroundStyle(AppTheme.accent)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(catalogSiteName(match))
+                                        .font(.system(size: AppTheme.fsBody, weight: .medium))
+                                        .foregroundStyle(AppTheme.text)
+                                        .lineLimit(1)
+                                    Text(match.movie.name)
+                                        .font(.system(size: AppTheme.fsCaption))
+                                        .foregroundStyle(AppTheme.tertiary)
+                                        .lineLimit(1)
+                                }
+                                Spacer(minLength: 8)
+                                Text("\(Int(match.score * 100))%")
+                                    .font(.system(size: AppTheme.fsCaption, weight: .semibold))
+                                    .foregroundStyle(match.score >= 0.75 ? AppTheme.green : AppTheme.yellow)
+                            }
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 8)
+                            .background(
+                                RoundedRectangle(cornerRadius: AppTheme.radiusControl, style: .continuous)
+                                    .fill(AppTheme.surface)
+                            )
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+
+            if catalog.didFinish && catalog.matches.isEmpty {
+                VStack(alignment: .leading, spacing: 9) {
+                    Text("可以重新搜索，或手动选择一个片源。")
+                        .font(.system(size: AppTheme.fsCaption))
+                        .foregroundStyle(AppTheme.tertiary)
+                    HStack(spacing: 8) {
+                        Button("重新搜索") {
+                            restartCatalogSearch()
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .tint(AppTheme.accent)
+                        .controlSize(.small)
+
+                        Button("手动选源") {
+                            showManualResolve = true
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                    }
+                }
+            }
+
+            if let error = model.errorText, model.site != nil {
+                Text(error)
+                    .font(.system(size: AppTheme.fsCaption))
+                    .foregroundStyle(AppTheme.yellow)
+                    .lineLimit(2)
+            }
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: AppTheme.radiusPanel, style: .continuous)
+                .fill(AppTheme.surfaceRaised)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: AppTheme.radiusPanel, style: .continuous)
+                .strokeBorder(AppTheme.divider, lineWidth: 0.5)
+        )
+        .padding(.horizontal, 16)
+    }
+
+    private var catalogStatusTitle: String {
+        if !catalog.matches.isEmpty { return "已找到可播放源" }
+        if catalog.didFinish { return "没有找到可播放源" }
+        return "正在查找可播放源"
+    }
+
+    private var pendingPlayText: String {
+        if !catalog.matches.isEmpty { return "正在读取播放线路…" }
+        if catalog.didFinish { return "没有找到可播放源" }
+        return "正在查找可播放源…"
+    }
+
+    private var catalogDetailText: String {
+        if !catalog.matches.isEmpty {
+            if model.site != nil && model.groups.isEmpty {
+                return "正在读取播放线路，稍等片刻…"
+            }
+            return "已找到 \(catalog.matches.count) 个来源，点击可切换。"
+        }
+        if catalog.didFinish {
+            if catalog.failed > 0 {
+                return "已检查 \(catalog.tried) 个源，其中 \(catalog.failed) 个失败。"
+            }
+            return "已检查 \(catalog.tried) 个源，暂时没有匹配。"
+        }
+        if let running = catalog.running.first {
+            return "正在查 \(running) · 已检查 \(catalog.tried)/\(catalog.total)"
+        }
+        return "正在准备片源列表…"
+    }
+
+    private var catalogEpisodeSkeleton: some View {
+        VStack(alignment: .leading, spacing: 9) {
+            SectionTitle(title: "选集")
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 64), spacing: 8)], spacing: 8) {
+                ForEach(0..<8, id: \.self) { _ in
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .fill(AppTheme.skeleton)
+                        .frame(height: 34)
+                }
+            }
+        }
+        .padding(.horizontal, 16)
+    }
+
+    private func catalogSiteName(_ match: CatalogResolver.Match) -> String {
+        store.site(for: match.siteKey)?.presentableName ?? match.siteKey
+    }
+
+    private func resolveCatalog() async {
+        guard let work = catalogWork else { return }
+        await loadCatalogTranslation(work)
+        let sites = store.resolveSites
+        let batchSize = max(2, min(16, store.settings.searchConcurrency))
+        await catalog.resolve(sites: sites, batchSize: batchSize)
+    }
+
+    private func restartCatalogSearch() {
+        catalog.reset()
+        adoptedMatchID = nil
+        model.cancel()
+        catalogTask?.cancel()
+        catalogTask = Task { await resolveCatalog() }
+    }
+
+    private func selectMatch(_ match: CatalogResolver.Match) {
+        guard model.site == nil || model.movie.id != match.movie.id else { return }
+        adoptedMatchID = match.id
+        var selected = match.movie
+        if let work = catalogWork {
+            if selected.pic.isEmpty { selected.pic = work.poster }
+            if selected.content.isEmpty { selected.content = catalogIntro ?? work.intro }
+            if selected.year.isEmpty, let year = work.year { selected.year = String(year) }
+            if selected.area.isEmpty { selected.area = work.regions.first ?? "" }
+            if selected.typeName.isEmpty { selected.typeName = work.kind.displayName }
+        }
+        let site = store.site(for: match.siteKey) ?? store.activeSite
+        model.replace(movie: selected, site: site)
+        seedHDCover()
+        Task { await loadAdoptedDetail() }
+    }
+
+    private func loadAdoptedDetail() async {
+        await model.load(store: store)
+        guard !Task.isCancelled, isOnScreen else { return }
+        if store.settings.autoPlayOnDetail, !model.didAutoPlay {
+            model.didAutoPlay = true
+            play()
+        }
+        if model.didLoadCore {
+            startSeasonDiscoveryIfNeeded()
+        }
+    }
+
+    private func loadCatalogTranslation(_ work: CatalogWork) async {
+        if work.titleIsTranslated,
+           let cached = await TranslationService.shared.cached(work.title, kind: "title") {
+            catalogTitle = cached
+        }
+        if work.introIsTranslated, !work.intro.isEmpty,
+           let cached = await TranslationService.shared.cached(work.intro, kind: "intro") {
+            catalogIntro = cached
         }
     }
 
