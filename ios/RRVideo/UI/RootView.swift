@@ -72,7 +72,13 @@ struct RootView: View {
         // ★2026-11-29 二改：搜索页整体交给 **NavigationStack + 原生 .searchable** ——
         //   系统搜索栏、取消键、键盘、滚动物理全部系统管理；`.searchable` 必须依附
         //   导航栏，所以 sheet 内容包一层 NavigationStack（无标题，只有搜索栏）。
-        .sheet(isPresented: $router.showSearch) {
+        .sheet(isPresented: $router.showSearch, onDismiss: {
+            // 搜索页选中结果：等 sheet 收起后再进入详情，避免两套转场叠加。
+            if let movie = router.pendingDetailAfterSearch {
+                router.pendingDetailAfterSearch = nil
+                router.push(.detail(movie))
+            }
+        }) {
             NavigationStack {
                 SearchView()
             }

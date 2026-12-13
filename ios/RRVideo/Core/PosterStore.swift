@@ -29,8 +29,12 @@ final class PosterStore: @unchecked Sendable {
 
     private let lowDir: URL
     private let hdDir: URL
+    /// 列表小图（搜索行、历史行 48–64pt）专用池：按 320px 解码，
+    /// 避免把 640px 的图解码进内存再缩到 64pt 显示。
+    private let thumbDir: URL
     private let lowLimit = 40 * 1024 * 1024
     private let hdLimit = 80 * 1024 * 1024
+    private let thumbLimit = 24 * 1024 * 1024
 
     private lazy var session: URLSession = {
         let config = URLSessionConfiguration.default
@@ -46,8 +50,10 @@ final class PosterStore: @unchecked Sendable {
         let base = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
         lowDir = base.appendingPathComponent("Posters/low", isDirectory: true)
         hdDir = base.appendingPathComponent("Posters/hd", isDirectory: true)
+        thumbDir = base.appendingPathComponent("Posters/thumb", isDirectory: true)
         try? FileManager.default.createDirectory(at: lowDir, withIntermediateDirectories: true)
         try? FileManager.default.createDirectory(at: hdDir, withIntermediateDirectories: true)
+        try? FileManager.default.createDirectory(at: thumbDir, withIntermediateDirectories: true)
         ioQueue.async { [weak self] in
             self?.pruneIfNeeded()
         }
@@ -55,25 +61,27 @@ final class PosterStore: @unchecked Sendable {
 
     // MARK: - Public
 
-    func memoryImage(_ urlString: String, hd: Bool) -> PlatformImage? {
+    func memoryImage(_ urlString: String, hd: Bool, thumb: Bool = false) -> PlatformImage? {
         guard !urlString.isEmpty else { return nil }
-        return memory.object(forKey: cacheKey(urlString, hd: hd) as NSString)
+        return memory.object(forKey: cacheKey(urlString, hd: hd, thumb: thumb) as NSString)
     }
 
     /// 目录条目海报：媒体站图床需要显式 Referer（豆瓣无 Referer 会 418）。
     /// 复用同一个内存/磁盘池；referer 不同不改变缓存键（同一 URL 的图内容一样）。
-    func image(urlString: String, hd: Bool = false, referer: String) async -> PlatformImage? {
-        await image(urlString: urlString, hd: hd, explicitReferer: referer)
+    func image(urlString: String, hd: Bool = false, thumb: Bool = false,
+               referer: String) async -> PlatformImage? {
+        await image(urlString: urlString, hd: hd, thumb: thumb, explicitReferer: referer)
     }
 
-    func image(urlString: String, hd: Bool = false) async -> PlatformImage? {
-        await image(urlString: urlString, hd: hd, explicitReferer: nil)
+    func image(urlString: String, hd: Bool = false, thumb: Bool = false) async -> PlatformImage? {
+        await image(urlString: urlString, hd: hd, thumb: thumb, explicitReferer: nil)
     }
 
-    func image(urlString: String, hd: Bool, explicitReferer: String?) async -> PlatformImage? {
+    func image(urlString: String, hd: Bool, thumb: Bool = false,
+               explicitReferer: String?) async -> PlatformImage? {
         let raw = urlString.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !raw.isEmpty else { return nil }
-        let key = cacheKey(raw, hd: hd)
+        let key = cacheKey(raw, hd: hd, thumb: thumb)
         if let hit = memory.object(forKey: key as NSString) { return hit }
 
         switch beginLoad(key) {
@@ -94,10 +102,10 @@ final class PosterStore: @unchecked Sendable {
             endLoad(key)
         }
 
-        let fileURL = diskURL(for: raw, hd: hd)
+        let fileURL = diskURL(for: raw, hd: hd, thumb: thumb)
         if let data = try? Data(contentsOf: fileURL),
-           let decoded = downsampled(data, maxPixel: hd ? 1200 : 640) {
-            store(decoded, key: key, cost: data.count)
+           let decoded = downsampled(data, maxPixel: maxPixel(hd: hd, thumb: thumb)) {
+            store(decoded, key: key)
             return decoded
         }
 
@@ -120,12 +128,12 @@ final class PosterStore: @unchecked Sendable {
                 markNegative(key)
                 return nil
             }
-            guard let decoded = downsampled(data, maxPixel: hd ? 1200 : 640) else {
+            guard let decoded = downsampled(data, maxPixel: maxPixel(hd: hd, thumb: thumb)) else {
                 markNegative(key)
                 return nil
             }
             try? data.write(to: fileURL, options: .atomic)
-            store(decoded, key: key, cost: data.count)
+            store(decoded, key: key)
             ioQueue.async { [weak self] in self?.pruneIfNeeded() }
             return decoded
         } catch {
@@ -140,11 +148,11 @@ final class PosterStore: @unchecked Sendable {
         return await image(urlString: urlString, hd: false)
     }
 
-    func prefetch(_ urls: [String], hd: Bool = false) {
+    func prefetch(_ urls: [String], hd: Bool = false, thumb: Bool = false) {
         let unique = Array(Set(urls.filter { !$0.isEmpty })).prefix(12)
         for url in unique {
             Task.detached(priority: .utility) { [weak self] in
-                _ = await self?.image(urlString: url, hd: hd)
+                _ = await self?.image(urlString: url, hd: hd, thumb: thumb)
             }
         }
     }
@@ -154,12 +162,14 @@ final class PosterStore: @unchecked Sendable {
         lock.lock(); negative.removeAll(); lock.unlock()
         try? FileManager.default.removeItem(at: lowDir)
         try? FileManager.default.removeItem(at: hdDir)
+        try? FileManager.default.removeItem(at: thumbDir)
         try? FileManager.default.createDirectory(at: lowDir, withIntermediateDirectories: true)
         try? FileManager.default.createDirectory(at: hdDir, withIntermediateDirectories: true)
+        try? FileManager.default.createDirectory(at: thumbDir, withIntermediateDirectories: true)
     }
 
     func diskUsage() -> Int {
-        directorySize(lowDir) + directorySize(hdDir)
+        directorySize(lowDir) + directorySize(hdDir) + directorySize(thumbDir)
     }
 
     // MARK: - Internals
@@ -179,17 +189,28 @@ final class PosterStore: @unchecked Sendable {
         return "\(scheme)://\(host)\(port)/"
     }
 
-    private func cacheKey(_ url: String, hd: Bool) -> String {
-        "\(hd ? "hd" : "low")|\(url)"
+    private func cacheKey(_ url: String, hd: Bool, thumb: Bool = false) -> String {
+        let pool = thumb ? "thumb" : (hd ? "hd" : "low")
+        return "\(pool)|\(url)"
     }
 
-    private func diskURL(for url: String, hd: Bool) -> URL {
+    private func diskURL(for url: String, hd: Bool, thumb: Bool = false) -> URL {
         let digest = SHA256.hash(data: Data(url.utf8)).map { String(format: "%02x", $0) }.joined()
-        return (hd ? hdDir : lowDir).appendingPathComponent(digest + ".img")
+        let directory = thumb ? thumbDir : (hd ? hdDir : lowDir)
+        return directory.appendingPathComponent(digest + ".img")
     }
 
-    private func store(_ image: PlatformImage, key: String, cost: Int) {
-        memory.setObject(image, forKey: key as NSString, cost: min(cost, 8 * 1024 * 1024))
+    private func maxPixel(hd: Bool, thumb: Bool) -> CGFloat {
+        if thumb { return 320 }
+        return hd ? 1200 : 640
+    }
+
+    private func store(_ image: PlatformImage, key: String) {
+        // NSCache 的 cost 必须按**解码后的像素内存**算；用压缩字节数会严重低估，
+        // 让 120MB 的缓存实际占用远高于预算。
+        let pixels = platformImagePixelSize(image)
+        let cost = Int(max(0, pixels.width * pixels.height * 4))
+        memory.setObject(image, forKey: key as NSString, cost: min(cost, 16 * 1024 * 1024))
     }
 
     private enum LoadState {
@@ -237,6 +258,7 @@ final class PosterStore: @unchecked Sendable {
     private func pruneIfNeeded() {
         prune(directory: lowDir, limit: lowLimit)
         prune(directory: hdDir, limit: hdLimit)
+        prune(directory: thumbDir, limit: thumbLimit)
     }
 
     private func prune(directory: URL, limit: Int) {

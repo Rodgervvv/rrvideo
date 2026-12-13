@@ -1,6 +1,35 @@
 import Foundation
 
 enum TitleMeta {
+    private final class RegexCache: @unchecked Sendable {
+        private let lock = NSLock()
+        private var values: [String: NSRegularExpression] = [:]
+
+        func regex(_ pattern: String) -> NSRegularExpression? {
+            lock.lock()
+            if let hit = values[pattern] {
+                lock.unlock()
+                return hit
+            }
+            lock.unlock()
+            guard let compiled = try? NSRegularExpression(pattern: pattern) else { return nil }
+            lock.lock()
+            if values.count > 32 { values.removeAll(keepingCapacity: true) }
+            values[pattern] = compiled
+            lock.unlock()
+            return compiled
+        }
+    }
+
+    private static let regexCache = RegexCache()
+
+    private static func replace(_ text: String, pattern: String) -> String {
+        guard let re = regexCache.regex(pattern) else { return text }
+        return re.stringByReplacingMatches(in: text,
+                                           range: NSRange(text.startIndex..<text.endIndex, in: text),
+                                           withTemplate: "")
+    }
+
     /// 归一化片名：去空白/标点/括号补充信息/季集标记，用于跨源聚合与搜索分组。
     static func normalized(_ raw: String) -> String {
         var text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -18,7 +47,7 @@ enum TitleMeta {
             #"(?:19|20)\d{2}"#
         ]
         for pattern in patterns {
-            text = text.replacingOccurrences(of: pattern, with: "", options: .regularExpression)
+            text = replace(text, pattern: pattern)
         }
         let lowered = text.lowercased()
         let kept = lowered.unicodeScalars.filter { scalar in
@@ -30,7 +59,11 @@ enum TitleMeta {
     /// 年份提取，用于跨源选优。
     static func year(_ movie: Movie) -> Int {
         if let value = Int(movie.year.trimmingCharacters(in: .whitespaces)) { return value }
-        if let range = movie.name.range(of: #"(?:19|20)\d{2}"#, options: .regularExpression) {
+        if let re = regexCache.regex(#"(?:19|20)\d{2}"#),
+           let match = re.firstMatch(in: movie.name,
+                                     range: NSRange(movie.name.startIndex..<movie.name.endIndex,
+                                                    in: movie.name)),
+           let range = Range(match.range, in: movie.name) {
             return Int(movie.name[range]) ?? 0
         }
         if movie.pubMs > 0 {

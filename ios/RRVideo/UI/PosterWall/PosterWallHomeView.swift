@@ -29,7 +29,7 @@ struct PosterWallHomeView: View {
                 .padding(.vertical, 12)
                 .padding(.bottom, 28)
             }
-            .refreshable { await model.refreshFeatured(settings: store.settings) }
+            .refreshable { await model.refreshFeatured(settings: store.settings, key: featuredTaskKey) }
         }
         .navigationTitle("发现")
         .navigationBarTitleDisplayMode(.inline)
@@ -56,7 +56,9 @@ struct PosterWallHomeView: View {
         }
         // ★首屏也要跟着设置变：数据源开关 / 口味变化后重新取，而不是等冷启动。
         .task(id: featuredTaskKey) {
-            await model.loadFeatured(settings: store.settings, watched: store.watchHistory)
+            await model.loadFeatured(settings: store.settings,
+                                     watched: store.watchHistory,
+                                     key: featuredTaskKey)
         }
         // 「已看过」变化（手动标记 / 播放到 95%）后重贴卡片标记并重算推荐池。
         .onChange(of: store.watchHistory) { _, new in

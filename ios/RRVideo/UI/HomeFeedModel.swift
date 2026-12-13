@@ -24,6 +24,8 @@ final class HomeFeedModel: ObservableObject {
     private var heroRatings: [String: HeroRating] = [:]
     /// 横幅片单代次：异步补到评分后，只允许最新一代改写 `heroMovies`。
     private var heroRevision = 0
+    /// 首屏选片与评分补全都会重算 Hero；用 token 防止慢的那次覆盖新结果。
+    private var heroPickToken = 0
     /// 用户偏好类型（由 HomeView 从设置传进来），用于横幅个性化加权。
     private var preferredGenres: Set<String> = []
 
@@ -129,9 +131,21 @@ final class HomeFeedModel: ObservableObject {
             // 再按系列去重、按类型限量混排（与鸿蒙 `buildHeroPicks` 同一套规则）。
             // 刷新/翻页不重置 Hero（`append == true` 走上面的分支），避免划到底部时首屏大图被换掉。
             heroRevision += 1
+            heroPickToken += 1
             let revision = heroRevision
-            heroMovies = HomeHeroPicker.pick(from: list, limit: 12, ratings: heroRatings,
-                                            preferredGenres: preferredGenres)
+            let pickToken = heroPickToken
+            let ratings = heroRatings
+            let genres = preferredGenres
+            // 120 条候选的系列归一/打分放到后台，别占首屏主线程。
+            Task.detached(priority: .userInitiated) { [weak self] in
+                let picks = HomeHeroPicker.pick(from: list, limit: 12, ratings: ratings,
+                                                preferredGenres: genres)
+                await MainActor.run {
+                    guard let self, pickToken == self.heroPickToken,
+                          revision == self.heroRevision else { return }
+                    self.heroMovies = picks
+                }
+            }
             loadHeroRatings(for: list, revision: revision)
         }
         page = newPage
@@ -142,10 +156,12 @@ final class HomeFeedModel: ObservableObject {
     /// 只查缓存（`MetaService.cached`），不会在首页发起豆瓣匹配 —— 与鸿蒙分工一致，
     /// 否则十几张轮播每 5 秒一次查询会把匿名配额打满，详情页的评分跟着消失。
     private func loadHeroRatings(for list: [Movie], revision: Int) {
-        Task { [weak self] in
-            guard let self else { return }
+        let candidates = Array(list.prefix(120))
+        let snapshot = movies
+        let genres = preferredGenres
+        Task.detached(priority: .utility) { [weak self] in
             var ratings: [String: HeroRating] = [:]
-            for movie in list.prefix(120) where !movie.pic.isEmpty {
+            for movie in candidates where !movie.pic.isEmpty {
                 guard !Task.isCancelled else { return }
                 guard let bundle = await MetaService.shared.cached(movie),
                       let douban = bundle.douban,
@@ -153,12 +169,16 @@ final class HomeFeedModel: ObservableObject {
                 ratings[movie.identity] = HeroRating(rating: douban.rating,
                                                      ratingCount: douban.ratingCount)
             }
-            guard !Task.isCancelled, revision == self.heroRevision else { return }
-            self.heroRatings = ratings
-            let picks = HomeHeroPicker.pick(from: self.movies, limit: 12, ratings: ratings,
-                                            preferredGenres: self.preferredGenres)
-            if picks.map(\.id) != self.heroMovies.map(\.id) {
-                self.heroMovies = picks
+            guard !Task.isCancelled else { return }
+            let picks = HomeHeroPicker.pick(from: snapshot, limit: 12, ratings: ratings,
+                                            preferredGenres: genres)
+            await MainActor.run {
+                guard let self, revision == self.heroRevision else { return }
+                self.heroPickToken += 1
+                self.heroRatings = ratings
+                if picks.map(\.id) != self.heroMovies.map(\.id) {
+                    self.heroMovies = picks
+                }
             }
         }
     }

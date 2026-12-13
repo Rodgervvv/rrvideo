@@ -49,8 +49,9 @@ final class SourceService: @unchecked Sendable {
         }
     }
 
-    func search(site: Site, keyword: String, page: Int = 1) async throws -> VideoPage {
-        try await scheduled(site, isProbe: false) {
+    func search(site: Site, keyword: String, page: Int = 1,
+                background: Bool = false) async throws -> VideoPage {
+        try await scheduled(site, isProbe: background) {
             switch site.kind {
             case .emby: return try await self.emby.search(site: site, keyword: keyword, page: page)
             case .jsSpider: return try await self.js.search(site: site, keyword: keyword, page: page)

@@ -97,6 +97,10 @@ final class PosterWallModel: ObservableObject {
 
     private let service = CatalogService.shared
     private var generation = 0
+    /// 最近一次完成加载所用的设置/凭据 key；返回首页时据此跳过重拉。
+    private var loadedKey: String?
+    /// 刷新期间保留的旧行：某个栏目新数据还没到就先继续显示旧内容。
+    private var fallbackRows: [String: [CatalogWork]] = [:]
 
     // MARK: - 精选
 
@@ -106,18 +110,22 @@ final class PosterWallModel: ObservableObject {
     }
 
     func loadFeatured(settings: AppSettings, watched: WatchHistoryStore,
-                      forceRefresh: Bool = false) async {
+                      key: String? = nil, forceRefresh: Bool = false) async {
+        // 返回首页时 SwiftUI 会重新触发 `.task`：设置没变且已经加载过就直接复用，
+        // 不要把整页清空重拉（这是返回首页卡顿/闪白的主因）。
+        if !forceRefresh, let key, key == loadedKey, didLoadOnce { return }
+
         generation += 1
         let token = generation
         isLoading = true
+        let keyChanged = key != loadedKey
+        if keyChanged { heroWork = nil }
         titleCache = [:]
         let lists = enabledHomeRows(settings)
         featuredRows = lists
-        rows = [:]
-        recommendWorks = []
-        recommendPool = []
+        // 刷新期间保留旧行；新数据到达后逐行替换，没到达的栏目继续显示旧内容。
+        fallbackRows = rows
         recommendRotation = 0
-        heroWork = nil
         let profile = settings.tasteProfile
         currentProfile = profile
         currentWatched = watched
@@ -128,6 +136,7 @@ final class PosterWallModel: ObservableObject {
         //   所以先收集每行的原始结果，等全部到齐后按 `lists` 顺序一次性去重。
         //   每一行到达时仍先单独上屏（行内已去重），用户不用等最后一行。
         var arrived: [String: [CatalogWork]] = [:]
+        var lastPublish = Date.distantPast
         await withTaskGroup(of: (CatalogPlaylist, [CatalogWork]).self) { group in
             for list in lists {
                 group.addTask {
@@ -140,21 +149,31 @@ final class PosterWallModel: ObservableObject {
             for await (list, works) in group {
                 guard token == generation else { return }
                 arrived[list.id] = works
-                publish(arrived: arrived, lists: lists, profile: profile)
+                // 20 个栏目全部到达时逐行重建整页代价很高；按 120ms 合并，
+                // 首行仍然立即上屏，其余行随批次出现。
+                if Date().timeIntervalSince(lastPublish) > 0.12 {
+                    publish(arrived: arrived, lists: lists, profile: profile,
+                            fallback: fallbackRows)
+                    lastPublish = Date()
+                }
             }
         }
         guard token == generation else { return }
+        publish(arrived: arrived, lists: lists, profile: profile, fallback: fallbackRows)
+        fallbackRows = [:]
         isLoading = false
         didLoadOnce = true
+        loadedKey = key
     }
 
     /// 按栏目顺序重算整页：行内去重 → 跨行去重 → 落进 `rows`，再算主推卡与推荐池。
     private func publish(arrived: [String: [CatalogWork]],
-                         lists: [CatalogPlaylist], profile: TasteProfile) {
+                         lists: [CatalogPlaylist], profile: TasteProfile,
+                         fallback: [String: [CatalogWork]] = [:]) {
         var cross = CatalogIdentity.DedupeIndex()
         var published: [String: [CatalogWork]] = [:]
         for list in lists {
-            guard let works = arrived[list.id] else { continue }
+            guard let works = arrived[list.id] ?? fallback[list.id] else { continue }
             // ① 行内去重：同一行的条目可能只是重复抓取（分页叠了）或不同语言同一部。
             var rowIndex = CatalogIdentity.DedupeIndex()
             var unique: [CatalogWork] = []
@@ -266,6 +285,7 @@ final class PosterWallModel: ObservableObject {
         titleCache = [:]
         await CatalogService.shared.clearBridgeCache()
         let lists = featuredRows.isEmpty ? enabledHomeRows(settings) : featuredRows
+        let fallback = rows
         var arrived: [String: [CatalogWork]] = [:]
         await withTaskGroup(of: (CatalogPlaylist, [CatalogWork]).self) { group in
             for list in lists {
@@ -279,7 +299,7 @@ final class PosterWallModel: ObservableObject {
             for await (list, works) in group {
                 guard token == generation else { return }
                 arrived[list.id] = works
-                publish(arrived: arrived, lists: lists, profile: profile)
+                publish(arrived: arrived, lists: lists, profile: profile, fallback: fallback)
             }
         }
         guard token == generation else { return }
@@ -357,8 +377,9 @@ final class PosterWallModel: ObservableObject {
     }
 
     /// 下拉刷新：绕过列表缓存重新取。
-    func refreshFeatured(settings: AppSettings) async {
-        await loadFeatured(settings: settings, forceRefresh: true)
+    func refreshFeatured(settings: AppSettings, key: String? = nil) async {
+        await loadFeatured(settings: settings, watched: currentWatched,
+                           key: key, forceRefresh: true)
     }
 
     // MARK: - 口味排序

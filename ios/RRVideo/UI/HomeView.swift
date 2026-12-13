@@ -48,6 +48,9 @@ struct ClassicHomeView: View {
     @State private var heroCovers: [String: String] = [:]
     /// 每张图自己的在途任务；取消后允许重新发起（旧实现取消后 id 卡住，本次会话不再重试）。
     @State private var heroCoverTasks: [String: Task<Void, Never>] = [:]
+    /// 本次会话的封面链尝试时间：从详情页返回时 onAppear 会重排预取，
+    /// 失败的封面不要每次返回都重试；5 分钟内最多尝试一次。
+    @State private var heroCoverAttemptedAt: [String: Date] = [:]
     /// 主动预取预算（当前页 + 前后各一张，每次进首页/换片单 3 张）。
     @State private var heroUpgradeBudget = 3
 
@@ -488,6 +491,10 @@ struct ClassicHomeView: View {
     /// 按影片逐张跑、逐张记；取消/失败只清任务位，允许下次重新发起。
     private func promoteHero(_ movie: Movie) {
         guard heroCovers[movie.id] == nil, heroCoverTasks[movie.id] == nil else { return }
+        // 从详情页返回会重新触发 onAppear/预取；失败的封面 5 分钟内不重复打网络。
+        if let attempted = heroCoverAttemptedAt[movie.id],
+           Date().timeIntervalSince(attempted) < 300 { return }
+        heroCoverAttemptedAt[movie.id] = Date()
         heroCoverTasks[movie.id] = Task {
             defer { heroCoverTasks[movie.id] = nil }
 

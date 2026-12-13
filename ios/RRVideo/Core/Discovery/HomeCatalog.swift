@@ -23,7 +23,7 @@ enum HomeCatalog {
             // ① 榜单 · 本周口碑
             doubanCollection("douban.weekly", title: "一周口碑榜", subtitle: "豆瓣 · 本周十佳",
                              collectionID: "movie_weekly_best", count: 10),
-            // ② 内容形态：剧集 / 电影 / 综艺 / 纪录片
+            // ② 内容形态：剧集 / 电影 / 综艺
             //   ★热播行用 rexxar 主题片单（`tv_hot` / `movie_hot` / `show_hot`）：
             //     「热门」这个标签在 rexxar 推荐流里是无效组合（total=0），片单才拿得到数据。
             doubanCollection("douban.tvHot", title: "剧集推荐", subtitle: "豆瓣 · 本周热播",
@@ -32,38 +32,21 @@ enum HomeCatalog {
                              collectionID: "movie_hot", count: 30),
             doubanCollection("douban.variety", title: "综艺推荐", subtitle: "豆瓣 · 综艺热播",
                              collectionID: "show_hot", count: 59),
-            // ★豆瓣把纪录片归在 `type=movie` 下：provider 会把 `.documentary` 映射到 movie 入口，
-            //   但条目 kind 仍记作纪录片，方便「只看可播放」按正确类型打分。
-            doubanTag("douban.documentary", title: "纪录片", subtitle: "豆瓣 · 高分纪录片",
-                      tag: "纪录片", kind: .documentary),
             // ③ 榜单 · 经典
             doubanCollection("douban.top250", title: "豆瓣 Top 250", subtitle: "高分电影 · 按名次",
                              collectionID: "movie_top250", count: 250),
             // ④ 题材
             doubanTag("douban.comedy", title: "喜剧", subtitle: "豆瓣 · 高分喜剧", tag: "喜剧"),
-            doubanTag("douban.drama", title: "剧情片", subtitle: "豆瓣 · 高分剧情", tag: "剧情"),
             doubanTag("douban.mystery", title: "悬疑烧脑", subtitle: "豆瓣 · 一追到底", tag: "悬疑"),
-            doubanTag("douban.scifi", title: "科幻", subtitle: "豆瓣 · 想象力的边界", tag: "科幻"),
-            doubanTag("douban.action", title: "动作", subtitle: "豆瓣 · 肾上腺素", tag: "动作"),
             // ⑤ 主题
             doubanTag("douban.cold", title: "冷门佳片", subtitle: "豆瓣 · 被低估的好片", tag: "冷门佳片"),
             doubanTag("douban.healing", title: "治愈", subtitle: "豆瓣 · 温柔轻盈", tag: "治愈"),
-            // ⑥ 年代
-            doubanTag("douban.90s", title: "九十年代", subtitle: "豆瓣 · 90 年代经典", tag: "90年代"),
-            // ⑦ 地区
-            doubanTag("douban.koreanTV", title: "韩剧", subtitle: "豆瓣 · 高分韩剧",
-                      tag: "韩剧", kind: .tv),
-            doubanTag("douban.domesticTV", title: "国产剧", subtitle: "豆瓣 · 高分国产剧",
-                      tag: "国产剧", kind: .tv),
-            // ⑧ 动画
-            doubanTag("douban.animeMovie", title: "动画电影", subtitle: "豆瓣 · 高分动画",
-                      tag: "动画", kind: .movie),
-            // ⑨ TMDB（需要凭据；没配就整行不出现）
+            // ⑥ TMDB（需要凭据；没配就整行不出现）
             tmdbList("tmdb.topRatedMovie", title: "TMDB 高分电影", subtitle: "全球评分 · TMDB",
                      kind: .movie, sort: "S"),
             tmdbList("tmdb.topRatedTV", title: "TMDB 高分剧集", subtitle: "全球评分 · TMDB",
                      kind: .tv, sort: "S"),
-            // ⑩ IMDb / AniList（设置开关控制）
+            // ⑦ IMDb / AniList（设置开关控制）
             CatalogPlaylist(id: "imdb.top250", title: "IMDb Top 250", subtitle: "高分榜 · IMDb",
                             group: .chart, source: .imdb,
                             query: {

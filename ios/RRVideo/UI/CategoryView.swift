@@ -37,11 +37,16 @@ final class CategoryModel: ObservableObject {
     private let service = SourceService()
     private var classes: [TypeClass] = []
     private var generation = 0
+    /// 当前已加载的「源 + 类型」；返回上一页时避免 `.task` 重跑把列表清空重拉。
+    private var loadedKey: String?
 
     var hasMore: Bool { page < pageCount }
     var hasActiveFilter: Bool { selected.contains { !$0.value.isEmpty } }
 
     func start(site: Site, typeID: String) async {
+        let key = "\(site.key)|\(typeID)"
+        if loadedKey == key, !movies.isEmpty { return }
+        loadedKey = key
         generation += 1
         let token = generation
         selected = [:]

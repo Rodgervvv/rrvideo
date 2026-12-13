@@ -9,6 +9,53 @@ import Foundation
 /// 所以基名结果长度 < 2 一律视为不可聚合，调用方跳过。
 enum TitleKey {
 
+    // MARK: - 编译/结果缓存
+
+    /// `seriesKey` / `seasonOf` / `displayBase` 在搜索流式上屏、详情找季、
+    /// 「已看过」判断里会被高频调用，而每次调用都要跑多条正则。
+    /// 这里对**纯函数结果**做记忆化，并缓存正则编译结果；NSCache 本身线程安全。
+    private static let seriesCache: NSCache<NSString, NSString> = {
+        let cache = NSCache<NSString, NSString>()
+        cache.countLimit = 4096
+        return cache
+    }()
+    private static let seasonCache: NSCache<NSString, NSNumber> = {
+        let cache = NSCache<NSString, NSNumber>()
+        cache.countLimit = 4096
+        return cache
+    }()
+    private static let displayCache: NSCache<NSString, NSString> = {
+        let cache = NSCache<NSString, NSString>()
+        cache.countLimit = 2048
+        return cache
+    }()
+
+    private final class RegexCache: @unchecked Sendable {
+        private let lock = NSLock()
+        private var values: [String: NSRegularExpression] = [:]
+
+        func regex(_ pattern: String, options: NSRegularExpression.Options) -> NSRegularExpression? {
+            let key = "\(options.rawValue)|\(pattern)"
+            lock.lock()
+            if let hit = values[key] {
+                lock.unlock()
+                return hit
+            }
+            lock.unlock()
+
+            guard let compiled = try? NSRegularExpression(pattern: pattern, options: options) else {
+                return nil
+            }
+            lock.lock()
+            if values.count > 96 { values.removeAll(keepingCapacity: true) }
+            values[key] = compiled
+            lock.unlock()
+            return compiled
+        }
+    }
+
+    private static let regexCache = RegexCache()
+
     // MARK: - 词表
 
     /// 结尾噪词（按长度降序，保证「国语版」先于「国语」被剥离）
@@ -42,6 +89,14 @@ enum TitleKey {
     /// 系列基名 key：同一部剧的各季归到同一个 key。
     /// 返回空串 = 不可聚合（基名过短）。
     static func seriesKey(_ name: String) -> String {
+        let cacheKey = name as NSString
+        if let hit = seriesCache.object(forKey: cacheKey) { return hit as String }
+        let value = computeSeriesKey(name)
+        seriesCache.setObject(value as NSString, forKey: cacheKey)
+        return value
+    }
+
+    private static func computeSeriesKey(_ name: String) -> String {
         var text = base(name)
         guard !text.isEmpty else { return "" }
         text = stripSeasonTag(text)
@@ -60,9 +115,19 @@ enum TitleKey {
 
     /// 季号：无季标记返回 0（聚合时按第 1 季处理）。第2部 / 第2辑 与 第2季 同号。
     static func seasonOf(_ name: String) -> Int {
+        let cacheKey = name as NSString
+        if let hit = seasonCache.object(forKey: cacheKey) { return hit.intValue }
+        let value = computeSeasonOf(name)
+        seasonCache.setObject(NSNumber(value: value), forKey: cacheKey)
+        return value
+    }
+
+    private static func computeSeasonOf(_ name: String) -> Int {
         let text = base(name)
         guard !text.isEmpty,
-              let range = text.range(of: #"第[0-9]+季"#, options: .regularExpression) else { return 0 }
+              let re = regexCache.regex(#"第[0-9]+季"#, options: []),
+              let match = re.firstMatch(in: text, range: NSRange(text.startIndex..<text.endIndex, in: text)),
+              let range = Range(match.range, in: text) else { return 0 }
         let digits = text[range].dropFirst().dropLast()
         let value = Int(digits) ?? 0
         return value > 0 ? value : 0
@@ -82,6 +147,14 @@ enum TitleKey {
     /// （不能用 `seriesKey`：那是全小写去标点的内部 key，不适合展示。）
     /// 结果过短时回退原片名，绝不返回空串。
     static func displayBase(_ name: String) -> String {
+        let cacheKey = name as NSString
+        if let hit = displayCache.object(forKey: cacheKey) { return hit as String }
+        let value = computeDisplayBase(name)
+        displayCache.setObject(value as NSString, forKey: cacheKey)
+        return value
+    }
+
+    private static func computeDisplayBase(_ name: String) -> String {
         let raw = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !raw.isEmpty else { return "" }
         var text = raw
@@ -94,7 +167,7 @@ enum TitleKey {
         // 去尾部残留的空白与标点（不含引号：引号交给 key 阶段的 stripPunctuation 统一处理，
         // 这里写进正则只会让转义变得难读）
         text = replace(text, pattern: #"[\s\-_:：·、,，。.!！?？~～|/\\]+$"#)
-        text = text.replacingOccurrences(of: #"\s{2,}"#, with: " ", options: .regularExpression)
+        text = replace(text, pattern: #"\s{2,}"#, template: " ")
         text = text.trimmingCharacters(in: .whitespacesAndNewlines)
         return text.count >= 2 ? text : raw
     }
@@ -219,7 +292,7 @@ enum TitleKey {
     /// 这样「2012」「1921」这类片名本身就是年份的影片不会被剥成空串而消失。
     private static func stripTailYear(_ input: String) -> String {
         let ns = input as NSString
-        guard let re = try? NSRegularExpression(pattern: #"^(.*[^0-9])(19|20)[0-9]{2}$"#),
+        guard let re = regexCache.regex(#"^(.*[^0-9])(19|20)[0-9]{2}$"#, options: []),
               let match = re.firstMatch(in: input, range: NSRange(location: 0, length: ns.length)),
               match.numberOfRanges > 1 else { return input }
         let head = ns.substring(with: match.range(at: 1))
@@ -268,7 +341,7 @@ enum TitleKey {
 
     private static func replace(_ text: String, pattern: String, template: String = "",
                                 options: NSRegularExpression.Options = []) -> String {
-        guard let re = try? NSRegularExpression(pattern: pattern, options: options) else { return text }
+        guard let re = regexCache.regex(pattern, options: options) else { return text }
         let ns = text as NSString
         return re.stringByReplacingMatches(in: text, range: NSRange(location: 0, length: ns.length),
                                            withTemplate: template)
@@ -279,7 +352,7 @@ enum TitleKey {
     private static func replaceMatches(_ text: String, pattern: String,
                                        options: NSRegularExpression.Options,
                                        _ build: ([String]) -> String?) -> String {
-        guard let re = try? NSRegularExpression(pattern: pattern, options: options) else { return text }
+        guard let re = regexCache.regex(pattern, options: options) else { return text }
         let ns = text as NSString
         let matches = re.matches(in: text, range: NSRange(location: 0, length: ns.length))
         guard !matches.isEmpty else { return text }

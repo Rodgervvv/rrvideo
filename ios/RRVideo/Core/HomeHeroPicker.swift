@@ -26,6 +26,46 @@ struct HeroRating: Equatable, Sendable {
 }
 
 enum HomeHeroPicker {
+    /// 片名归一化在首屏要跑上百条；纯函数结果直接记忆化。
+    private static let seriesCache: NSCache<NSString, NSString> = {
+        let cache = NSCache<NSString, NSString>()
+        cache.countLimit = 2048
+        return cache
+    }()
+
+    private final class RegexCache: @unchecked Sendable {
+        private let lock = NSLock()
+        private var values: [String: NSRegularExpression] = [:]
+
+        func regex(_ pattern: String, options: NSRegularExpression.Options = []) -> NSRegularExpression? {
+            let key = "\(options.rawValue)|\(pattern)"
+            lock.lock()
+            if let hit = values[key] {
+                lock.unlock()
+                return hit
+            }
+            lock.unlock()
+            guard let compiled = try? NSRegularExpression(pattern: pattern, options: options) else {
+                return nil
+            }
+            lock.lock()
+            if values.count > 32 { values.removeAll(keepingCapacity: true) }
+            values[key] = compiled
+            lock.unlock()
+            return compiled
+        }
+    }
+
+    private static let regexCache = RegexCache()
+
+    private static func replace(_ text: String, pattern: String,
+                                options: NSRegularExpression.Options = []) -> String {
+        guard let re = regexCache.regex(pattern, options: options) else { return text }
+        return re.stringByReplacingMatches(in: text,
+                                           range: NSRange(text.startIndex..<text.endIndex, in: text),
+                                           withTemplate: "")
+    }
+
     /// 不进推荐位的"非正片"备注（与鸿蒙 `HERO_JUNK_RE` 一致）
     static let junkKeywords = ["预告", "花絮", "片花", "片段", "抢先", "特辑", "解读", "剪辑", "混剪"]
 
@@ -73,6 +113,14 @@ enum HomeHeroPicker {
     /// 保守闸门与鸿蒙一致：结果长度 < 2 视为不可聚合；不做模糊匹配与繁简转换；
     /// 特别篇 / 番外 / 剧场版 / OVA 不剥离（与正片保持不同 key）。
     static func seriesKey(_ raw: String) -> String {
+        let cacheKey = raw as NSString
+        if let hit = seriesCache.object(forKey: cacheKey) { return hit as String }
+        let value = computeSeriesKey(raw)
+        seriesCache.setObject(value as NSString, forKey: cacheKey)
+        return value
+    }
+
+    private static func computeSeriesKey(_ raw: String) -> String {
         var text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return "" }
         text = text
@@ -83,10 +131,9 @@ enum HomeHeroPicker {
             .lowercased()
 
         // 括号片段（别名/语言/年份）先丢掉；季标记随后单独剥。
-        text = text.replacingOccurrences(of: #"[\(\[][^\)\]]*[\)\]]"#, with: "",
-                                         options: .regularExpression)
+        text = replace(text, pattern: #"[\(\[][^\)\]]*[\)\]]"#)
         for pattern in seasonPatterns {
-            text = text.replacingOccurrences(of: pattern, with: "", options: .regularExpression)
+            text = replace(text, pattern: pattern)
         }
         // 只留字母 / 数字 / 汉字，标点与空白一律去掉。
         let kept = text.unicodeScalars.filter { scalar in
@@ -104,7 +151,9 @@ enum HomeHeroPicker {
                 changed = true
                 break
             }
-            if let range = key.range(of: #"(19|20)[0-9]{2}$"#, options: .regularExpression) {
+            if let re = regexCache.regex(#"(19|20)[0-9]{2}$"#),
+               let match = re.firstMatch(in: key, range: NSRange(key.startIndex..<key.endIndex, in: key)),
+               let range = Range(match.range, in: key) {
                 key.removeSubrange(range)
                 changed = true
             }

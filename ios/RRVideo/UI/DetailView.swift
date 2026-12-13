@@ -11,6 +11,9 @@ final class DetailModel: ObservableObject {
     @Published private(set) var groups: [PlayGroup] = []
     @Published private(set) var similar: [Movie] = []
     @Published private(set) var isLoading = false
+    /// 详情主体（播放串/线路）已经上屏；多季发现要等这个信号之后再启动，
+    /// 避免整源搜索抢在详情请求前面。
+    @Published private(set) var didLoadCore = false
     @Published private(set) var errorText: String?
     @Published var groupIndex = 0
     @Published var episodeIndex = 0
@@ -39,7 +42,14 @@ final class DetailModel: ObservableObject {
         errorText = nil
         groupIndex = 0
         episodeIndex = 0
+        didLoadCore = false
         loadToken += 1
+    }
+
+    /// 页面退场/取消：让在途 load 的结果不再回写。
+    func cancel() {
+        loadToken += 1
+        isLoading = false
     }
 
     var currentGroup: PlayGroup? {
@@ -60,14 +70,24 @@ final class DetailModel: ObservableObject {
         let token = loadToken
         isLoading = true
         errorText = nil
+        didLoadCore = false
 
-        if !fresh, !movie.playUrl.isEmpty {
-            apply(groups: PlayListParser.parseGroups(from: movie.playFrom, playURL: movie.playUrl), store: store)
+        // ★详情请求先发：async let 会立即启动子任务，后面的入口播放串解析
+        //   不会把它挤到多季搜索/后台刷新后面。
+        async let detailRequest = service.detail(site: site, id: movie.vodId, fresh: fresh)
+
+        // ★搜索页带来的 Movie 往往已经带 playUrl：先解析上屏，不等详情网络。
+        //   即使 fresh 也保留这个快速路径；详情返回后再覆盖为最新线路。
+        if !movie.playUrl.isEmpty {
+            let snapshot = movie
+            let parsed = await Self.parseGroupsOffMain(snapshot)
+            guard token == loadToken, !Task.isCancelled else { return }
+            if groups.isEmpty { apply(groups: parsed, store: store) }
         }
 
         do {
-            if let detail = try await service.detail(site: site, id: movie.vodId, fresh: fresh) {
-                guard token == loadToken else { return }
+            if let detail = try await detailRequest {
+                guard token == loadToken, !Task.isCancelled else { return }
                 var merged = detail
                 merged.siteKey = movie.siteKey
                 if merged.pic.isEmpty { merged.pic = movie.pic }
@@ -75,19 +95,21 @@ final class DetailModel: ObservableObject {
                 if merged.actor.isEmpty { merged.actor = movie.actor }
                 if merged.director.isEmpty { merged.director = movie.director }
                 movie = merged
-                apply(groups: PlayListParser.parseGroups(from: merged.playFrom, playURL: merged.playUrl), store: store)
+                let parsed = await Self.parseGroupsOffMain(merged)
+                guard token == loadToken, !Task.isCancelled else { return }
+                apply(groups: parsed, store: store)
             } else if groups.isEmpty {
                 errorText = "详情为空，可能是片源接口异常"
             }
         } catch {
-            guard token == loadToken else { return }
+            guard token == loadToken, !Task.isCancelled else { return }
             if groups.isEmpty { errorText = error.localizedDescription }
         }
 
         // 有些源的 `ids/detail` 端点会 403/超时，但 `search` 仍可用（红牛《掩耳盗邻 第二季》实测）。
         // 详情没拿到播放串时，用片名回到同源搜索里找同 vodId/同名条目，避免「能搜到却一集都没有」。
         if groups.isEmpty, let fallback = try? await service.search(site: site, keyword: movie.name, page: 1) {
-            guard token == loadToken else { return }
+            guard token == loadToken, !Task.isCancelled else { return }
             let target = fallback.list.first { $0.vodId == movie.vodId && !$0.playUrl.isEmpty }
                 ?? fallback.list.first { TitleMeta.normalized($0.name) == TitleMeta.normalized(movie.name) && !$0.playUrl.isEmpty }
                 ?? fallback.list.first { !$0.playUrl.isEmpty }
@@ -99,15 +121,20 @@ final class DetailModel: ObservableObject {
                 if merged.actor.isEmpty { merged.actor = movie.actor }
                 if merged.director.isEmpty { merged.director = movie.director }
                 movie = merged
-                apply(groups: PlayListParser.parseGroups(from: merged.playFrom, playURL: merged.playUrl), store: store)
+                let parsed = await Self.parseGroupsOffMain(merged)
+                guard token == loadToken, !Task.isCancelled else { return }
+                apply(groups: parsed, store: store)
                 if !groups.isEmpty { errorText = nil }
             }
         }
+        guard token == loadToken, !Task.isCancelled else { return }
         isLoading = false
+        didLoadCore = true
 
         await loadSimilar(site: site, token: token)
+        guard token == loadToken, !Task.isCancelled else { return }
         let bundle = await MetaService.shared.enrich(movie)
-        guard token == loadToken else { return }
+        guard token == loadToken, !Task.isCancelled else { return }
         meta = bundle
         // 豆瓣分先在头部亮出来，IMDb/烂番茄是后到的（三个渠道各自独立，失败也不影响别的）
         ratings.douban = bundle.douban.map { $0.rating > 0 ? String(format: "%.1f", $0.rating) : "" } ?? ""
@@ -127,8 +154,15 @@ final class DetailModel: ObservableObject {
         // Trakt 是可选凭据：设置页没填 client_id 就传空串，链路直接不请求、不显示该 chip。
         let resolved = await RatingsApi.lookup(movie, douban: bundle.douban,
                                                traktClientId: store.settings.traktClientId)
-        guard token == loadToken else { return }
+        guard token == loadToken, !Task.isCancelled else { return }
         ratings = resolved
+    }
+
+    /// 播放串解析可能涉及上千集：放到后台，避免在详情首屏主线程上做字符串切分。
+    nonisolated private static func parseGroupsOffMain(_ movie: Movie) async -> [PlayGroup] {
+        await Task.detached(priority: .userInitiated) {
+            PlayListParser.parseGroups(from: movie.playFrom, playURL: movie.playUrl)
+        }.value
     }
 
     var displaySummary: String {
@@ -162,7 +196,7 @@ final class DetailModel: ObservableObject {
     private func loadSimilar(site: Site, token: Int) async {
         guard !movie.typeId.isEmpty else { return }
         guard let page = try? await service.list(site: site, typeID: movie.typeId, page: 1) else { return }
-        guard token == loadToken else { return }
+        guard token == loadToken, !Task.isCancelled else { return }
         similar = page.list.filter { $0.vodId != movie.vodId && !$0.pic.isEmpty }.prefix(12).map { $0 }
     }
 
@@ -176,6 +210,34 @@ final class DetailModel: ObservableObject {
         guard let site, currentGroup != nil else { return nil }
         return PlaybackRequest(movie: movie, site: site, groups: groups,
                                groupIndex: groupIndex, episodeIndex: episodeIndex)
+    }
+}
+
+/// 多季发现结果缓存：同一系列在会话内只查一轮，空结果也缓存（避免反复整源搜索）。
+enum SeasonDiscoveryCache {
+    private static let lock = NSLock()
+    private static var entries: [String: (refs: [SeasonRef], at: Date)] = [:]
+    private static let ttl: TimeInterval = 30 * 60
+    /// 没有多季的结论只缓存 5 分钟：离线/源抖动时不要 30 分钟都不再尝试。
+    private static let emptyTTL: TimeInterval = 5 * 60
+
+    static func refs(for key: String) -> [SeasonRef]? {
+        lock.lock()
+        defer { lock.unlock() }
+        guard let entry = entries[key] else { return nil }
+        let lifetime = entry.refs.count > 1 ? ttl : emptyTTL
+        guard Date().timeIntervalSince(entry.at) < lifetime else {
+            entries.removeValue(forKey: key)
+            return nil
+        }
+        return entry.refs
+    }
+
+    static func store(_ key: String, _ refs: [SeasonRef]) {
+        lock.lock()
+        if entries.count > 200 { entries.removeAll(keepingCapacity: true) }
+        entries[key] = (refs, Date())
+        lock.unlock()
     }
 }
 
@@ -199,6 +261,8 @@ struct DetailView: View {
     /// 详情头部海报的高清地址（CoverApi 逐张解析）；空 = 还没升级。
     @State private var hdCoverURL = ""
     @State private var coverTask: Task<Void, Never>?
+    /// 多季发现任务：页面退场时取消，避免整源搜索继续跑。
+    @State private var seasonTask: Task<Void, Never>?
     /// 页面是否还在屏幕上。用于兜住「加载完元数据时用户已经左滑返回」的自动起播竞态：
     /// 详情加载包含豆瓣/IMDb/烂番茄，几秒后才结束；若此时页面已退，绝不能把播放器盖上来。
     @State private var isOnScreen = true
@@ -238,15 +302,16 @@ struct DetailView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItemGroup(placement: .topBarTrailing) {
+                let favorited = store.isFavorite(model.movie)
                 if seasonRefs.count > 1 { seasonMenuButton }
                 Button {
                     toggleFavorite()
                 } label: {
-                    Image(systemName: store.isFavorite(model.movie) ? "heart.fill" : "heart")
+                    Image(systemName: favorited ? "heart.fill" : "heart")
                         .scaleEffect(favoritePulse ? 1.25 : 1)
-                        .foregroundStyle(store.isFavorite(model.movie) ? AppTheme.red : AppTheme.glassText)
+                        .foregroundStyle(favorited ? AppTheme.red : AppTheme.glassText)
                 }
-                .accessibilityLabel(store.isFavorite(model.movie) ? "取消收藏" : "收藏")
+                .accessibilityLabel(favorited ? "取消收藏" : "收藏")
 
                 Button {
                     showSources = true
@@ -266,12 +331,22 @@ struct DetailView: View {
             isOnScreen = false
             coverTask?.cancel()
             coverTask = nil
+            // 只有真正离开导航栈（返回上一页）才取消详情加载；
+            // 被播放器 fullScreenCover 盖住时保留，回来还能继续补元数据。
+            if !isStillInNavigationStack {
+                seasonTask?.cancel()
+                seasonTask = nil
+                model.cancel()
+            }
         }
         .onChange(of: model.movie.id) { _, _ in
             coverTask?.cancel()
             coverTask = nil
             hdCoverURL = ""
             seedHDCover()
+        }
+        .onChange(of: model.didLoadCore) { _, ready in
+            if ready { startSeasonDiscoveryIfNeeded() }
         }
         .sheet(isPresented: $showSources) {
             SourceSwitchSheet(movie: model.movie) { replacement in
@@ -283,11 +358,8 @@ struct DetailView: View {
         }
         .task {
             model.configure(site: store.site(for: movie.siteKey) ?? store.activeSite)
-            // 多季识别不要等详情/元数据加载完：先用入口标题并发搜索，越快拿到 ≥2 季越早出按钮。
-            if !didDiscoverSeasons, seasonRefs.count <= 1 {
-                didDiscoverSeasons = true
-                Task { await discoverSeasons() }
-            }
+            // ★多季发现不在这里启动：等详情主体（didLoadCore）上屏后再搜，
+            //   否则整源找季会先占满调度槽，详情请求反而排队。
             if !model.didAutoPlay {
                 await model.load(store: store)
                 // ★关键：`model.load` 末尾还要拉豆瓣/IMDb/烂番茄，耗时以秒计；
@@ -301,7 +373,25 @@ struct DetailView: View {
                     play()
                 }
             }
+            if model.didLoadCore {
+                startSeasonDiscoveryIfNeeded()
+            }
         }
+    }
+
+    /// 是否仍在这条导航栈里：用于区分「返回上一页」和「被播放器盖住」。
+    private var isStillInNavigationStack: Bool {
+        router.path.contains { route in
+            if case .detail(let item) = route { return item.id == movie.id }
+            return false
+        }
+    }
+
+    private func startSeasonDiscoveryIfNeeded() {
+        guard isOnScreen, !didDiscoverSeasons, seasonRefs.count <= 1 else { return }
+        didDiscoverSeasons = true
+        seasonTask?.cancel()
+        seasonTask = Task { await discoverSeasons() }
     }
 
     // MARK: 头部
@@ -309,7 +399,8 @@ struct DetailView: View {
     /// 参考海报式详情头：整张海报铺满顶部，标题/评分/播放按钮压在底部渐变上，
     /// 不再用「模糊背景 + 左侧小海报」的老布局。
     private var header: some View {
-        ZStack(alignment: .bottom) {
+        let watched = store.isWatched(model.movie)
+        return ZStack(alignment: .bottom) {
             PosterImage(urlString: hdCoverURL.isEmpty ? model.movie.pic : hdCoverURL,
                         movie: model.movie,
                         cornerRadius: 0, hd: true, heroMode: true,
@@ -382,14 +473,14 @@ struct DetailView: View {
                         toggleWatched()
                     } label: {
                         HStack(spacing: 6) {
-                            Image(systemName: store.isWatched(model.movie)
+                            Image(systemName: watched
                                   ? "checkmark.circle.fill" : "checkmark.circle")
                                 .font(.system(size: 13, weight: .semibold))
-                            Text(store.isWatched(model.movie) ? "已看过" : "标记看过")
+                            Text(watched ? "已看过" : "标记看过")
                                 .font(.system(size: AppTheme.fsLabel, weight: .semibold))
                                 .lineLimit(1)
                         }
-                        .foregroundStyle(store.isWatched(model.movie) ? AppTheme.accent : AppTheme.secondary)
+                        .foregroundStyle(watched ? AppTheme.accent : AppTheme.secondary)
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 11)
                         .background(Capsule().fill(AppTheme.surface.opacity(0.9)))
@@ -397,7 +488,7 @@ struct DetailView: View {
                     }
                     .pressable(0.97)
                     .accessibilityIdentifier("detail-watched")
-                    .accessibilityLabel(store.isWatched(model.movie) ? "取消已看过" : "标记已看过")
+                    .accessibilityLabel(watched ? "取消已看过" : "标记已看过")
 
                     Button {
                         play()
@@ -484,16 +575,23 @@ struct DetailView: View {
     /// 2026-11-27 十一改：不再等 `model.load`（含豆瓣/IMDb/RT，可能十几秒），也不要等所有源
     /// 搜索完才更新按钮 —— 先搜当前源，拿到 ≥2 季立刻出按钮；其余源边搜边补。
     private func discoverSeasons() async {
-        guard isOnScreen, seasonRefs.count <= 1 else { return }
+        guard isOnScreen, !Task.isCancelled, seasonRefs.count <= 1 else { return }
         let current = model.movie
-        guard TitleKey.seriesKey(current.name).count >= 2, isLikelySeries(current) else { return }
-
         let key = TitleKey.seriesKey(current.name)
+        guard key.count >= 2, isLikelySeries(current) else { return }
+
+        // 同一系列在会话内只查一轮；没有多季的结论也缓存，避免每次打开详情都重搜。
+        if let cached = SeasonDiscoveryCache.refs(for: key) {
+            if cached.count > 1 { seasonRefs = cached }
+            return
+        }
+
         let query = TitleKey.displayBase(current.name)
         var found: [Movie] = [current]
+        let service = SourceService()
 
         func publish() {
-            guard isOnScreen else { return }
+            guard isOnScreen, !Task.isCancelled else { return }
             let refs = SeriesSeasons.refs(from: found,
                                           seriesKey: key,
                                           preferredSiteKey: current.siteKey)
@@ -507,27 +605,35 @@ struct DetailView: View {
         if let site = store.site(for: current.siteKey) ?? store.activeSite {
             searchedKeys.insert(site.key)
             if isOnScreen,
-               let page = try? await SourceService().search(site: site, keyword: query, page: 1) {
+               let page = try? await service.search(site: site, keyword: query, page: 1) {
+                guard !Task.isCancelled, isOnScreen else { return }
                 found.append(contentsOf: page.list)
                 publish()
             }
         }
 
-        // ② 其余源并发补：每个源返回就重算一次，按钮不再等最慢的源。
+        // ② 其余源并发补，但走**后台队列**：详情/前台搜索优先，
+        //    不再让找季把详情页刚发出去的请求挤到后面。
         var sites = store.searchableSites.filter { !searchedKeys.contains($0.key) }
-        if sites.isEmpty { return }
+        if sites.isEmpty {
+            SeasonDiscoveryCache.store(key, seasonRefs)
+            return
+        }
         await withTaskGroup(of: [Movie].self) { group in
             for site in sites {
                 group.addTask {
-                    (try? await SourceService().search(site: site, keyword: query, page: 1).list) ?? []
+                    (try? await service.search(site: site, keyword: query,
+                                               page: 1, background: true).list) ?? []
                 }
             }
             for await list in group {
-                guard isOnScreen else { return }
+                guard !Task.isCancelled, isOnScreen else { return }
                 found.append(contentsOf: list)
                 publish()
             }
         }
+        guard !Task.isCancelled, isOnScreen else { return }
+        SeasonDiscoveryCache.store(key, seasonRefs)
     }
 
     private func isLikelySeries(_ movie: Movie) -> Bool {
@@ -965,7 +1071,7 @@ struct SourceSwitchSheet: View {
             dismiss()
         } label: {
             HStack(spacing: 10) {
-                PosterImage(urlString: item.pic, movie: item)
+                PosterImage(urlString: item.pic, movie: item, thumbnail: true)
                     .frame(width: 48, height: 68)
                 VStack(alignment: .leading, spacing: 3) {
                     Text(item.name)

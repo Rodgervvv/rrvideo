@@ -1,20 +1,48 @@
 import SwiftUI
 
-struct SearchGroup: Identifiable {
+struct SearchGroup: Identifiable, Sendable {
     let key: String
     let title: String
     let movies: [Movie]
+    /// 下面四个字段在分组时一次算好，避免每行 body 重算（尤其是 TitleMeta.year）。
+    let representative: Movie
+    let siteCount: Int
+    let sourceTags: [String]
+    let maxYear: Int
 
     var id: String { key }
-    var representative: Movie {
-        movies.max { lhs, rhs in
-            let l = (lhs.pic.isEmpty ? 0 : 2) + (TitleMeta.year(lhs) > 0 ? 1 : 0)
-            let r = (rhs.pic.isEmpty ? 0 : 2) + (TitleMeta.year(rhs) > 0 ? 1 : 0)
-            if l != r { return l < r }
-            return TitleMeta.year(lhs) < TitleMeta.year(rhs)
-        } ?? movies[0]
+
+    init(key: String, title: String, movies: [Movie], siteNames: [String: String]) {
+        self.key = key
+        self.title = title
+        self.movies = movies
+
+        var best = movies.first ?? Movie()
+        var bestScore = Int.min
+        var bestYear = 0
+        var highestYear = 0
+        var seenSites = Set<String>()
+        var tags: [String] = []
+
+        for movie in movies {
+            let year = TitleMeta.year(movie)
+            if year > highestYear { highestYear = year }
+            let score = (movie.pic.isEmpty ? 0 : 2) + (year > 0 ? 1 : 0)
+            if score > bestScore || (score == bestScore && year > bestYear) {
+                best = movie
+                bestScore = score
+                bestYear = year
+            }
+            if !movie.siteKey.isEmpty, seenSites.insert(movie.siteKey).inserted, tags.count < 3 {
+                tags.append(siteNames[movie.siteKey] ?? movie.siteKey)
+            }
+        }
+
+        representative = best
+        siteCount = Set(movies.map(\.siteKey)).count
+        sourceTags = tags
+        maxYear = highestYear
     }
-    var siteCount: Int { Set(movies.map(\.siteKey)).count }
 
 }
 
@@ -33,10 +61,23 @@ final class SearchModel: ObservableObject {
     @Published private(set) var page = 1
     @Published private(set) var pageCount = 1
     @Published private(set) var didSearch = false
+    /// 本次搜索实际使用的源快照：视图不要在 body 里重复跑 SourcePlanner。
+    @Published private(set) var queriedSites: [Site] = []
+    /// 分组结果在后台构建，视图只读缓存，不在 body 里重算。
+    @Published private(set) var grouped: [SearchGroup] = []
 
     private let service = SourceService()
     private var cache: [String: [String: [Movie]]] = [:]
     private var generation = 0
+
+    /// 流式结果先写这里，再按 ~80ms 合并推给 UI，避免每个源都触发整页重建。
+    private var workingResults: [String: [Movie]] = [:]
+    private var siteNames: [String: String] = [:]
+    private var publishTask: Task<Void, Never>?
+    private var groupTask: Task<Void, Never>?
+    private var backgroundTask: Task<Void, Never>?
+    private var groupRevision = 0
+    private var sortedCache: [SearchSort: (revision: Int, groups: [SearchGroup])] = [:]
 
     var totalCount: Int { siteResults.values.reduce(0) { $0 + $1.count } }
 
@@ -49,56 +90,95 @@ final class SearchModel: ObservableObject {
         if !append {
             generation += 1
             let token = generation
+            cancelPendingWork()
+            queriedSites = sites
+            siteNames = Dictionary(sites.map { ($0.key, $0.name) },
+                                   uniquingKeysWith: { first, _ in first })
             if let cached = cache[trimmed] {
+                workingResults = cached
                 siteResults = cached
                 siteErrors = [:]
                 didSearch = true
                 isSearching = false
                 page = 1
-                // 命中缓存仍后台刷新一次，保持结果新鲜。
-                Task { await refreshInBackground(keyword: trimmed, sites: sites, token: token) }
+                scheduleGroupRebuild()
+                // 命中缓存仍后台刷新一次，保持结果新鲜；但转场/关闭时要能取消。
+                backgroundTask = Task { [weak self] in
+                    guard let self else { return }
+                    await self.refreshInBackground(keyword: trimmed, sites: sites, token: token)
+                }
                 return
             }
             isSearching = true
+            workingResults = [:]
             siteResults = [:]
             siteErrors = [:]
             page = 1
             pageCount = 1
             didSearch = true
-            await fetch(keyword: trimmed, sites: sites, pageToLoad: 1, append: false)
+            grouped = []
+            groupRevision += 1
+            sortedCache.removeAll()
+            await fetch(keyword: trimmed, sites: sites, pageToLoad: 1,
+                        append: false, token: token)
             guard token == generation else { return }
             isSearching = false
+            scheduleGroupRebuild()
         } else {
             guard !isLoadingMore, page < pageCount else { return }
             isLoadingMore = true
-            await fetch(keyword: trimmed, sites: sites, pageToLoad: page + 1, append: true)
+            await fetch(keyword: trimmed, sites: sites, pageToLoad: page + 1,
+                        append: true, token: generation)
             isLoadingMore = false
         }
     }
 
+    /// 关闭搜索页 / 进入详情前调用：让在途结果不再回写，并取消后台刷新。
+    func cancelAll() {
+        generation += 1
+        cancelPendingWork()
+        isSearching = false
+        isLoadingMore = false
+    }
+
     func reset() {
         generation += 1
+        cancelPendingWork()
+        workingResults = [:]
         siteResults = [:]
         siteErrors = [:]
         isSearching = false
+        isLoadingMore = false
         didSearch = false
         page = 1
         pageCount = 1
+        queriedSites = []
+        siteNames = [:]
+        grouped = []
+        groupRevision += 1
+        sortedCache.removeAll()
     }
 
-    private func fetch(keyword: String, sites: [Site], pageToLoad: Int, append: Bool) async {
+    private func cancelPendingWork() {
+        publishTask?.cancel()
+        publishTask = nil
+        groupTask?.cancel()
+        groupTask = nil
+        backgroundTask?.cancel()
+        backgroundTask = nil
+    }
+
+    private func fetch(keyword: String, sites: [Site], pageToLoad: Int,
+                       append: Bool, token: Int) async {
         // ★流式上屏（用户 2026-11-26：「搜多少动态显示多少」）：
-        //   旧实现把所有片源的返回都攒进局部 `merged`，等 withTaskGroup 全部结束才一次性赋值 ——
-        //   18 个源里有 1 个慢，整页就得干等它。现在每拿到一个源就直接写 `siteResults[key]`，
-        //   @Published 会把增量推给 UI。千万别改回「先攒后赋值」。
+        //   每拿到一个源就先写 workingResults，再由 scheduleResultPublish()
+        //   以 ~80ms 合并上屏；不要退回「全部攒完再赋值」。
         if !append {
+            workingResults = [:]
             siteResults = [:]
             siteErrors = [:]
         }
         var maxPage = append ? pageCount : 1
-
-        // 探活让路现在由调度器的**两个队列**保证（搜索队列清空后才放行探活），
-        // 不需要再调用计数式 API（那样还要配对，容易漏）。
 
         await withTaskGroup(of: (String, Result<VideoPage, Error>).self) { group in
             for site in sites {
@@ -112,51 +192,66 @@ final class SearchModel: ObservableObject {
                 }
             }
             for await (key, result) in group {
+                guard token == generation, !Task.isCancelled else { return }
                 switch result {
                 case .success(let pageResult):
                     let incoming = pageResult.list.filter { !$0.name.isEmpty }
                     if append {
-                        var existing = siteResults[key] ?? []
+                        var existing = workingResults[key] ?? []
                         let ids = Set(existing.map(\.id))
                         existing.append(contentsOf: incoming.filter { !ids.contains($0.id) })
-                        siteResults[key] = existing
+                        workingResults[key] = existing
                     } else {
-                        siteResults[key] = incoming
+                        workingResults[key] = incoming
                     }
                     if pageResult.pageCount > maxPage { maxPage = pageResult.pageCount }
                 case .failure(let error):
                     siteErrors[key] = error.localizedDescription
                 }
+                scheduleResultPublish()
             }
         }
 
+        guard token == generation, !Task.isCancelled else { return }
         page = pageToLoad
         pageCount = max(1, maxPage)
-        if !append { cache[keyword] = siteResults }
+        if !append { cache[keyword] = workingResults }
     }
 
-    private func refreshInBackground(keyword: String, sites: [Site], token: Int) async {
-        var merged: [String: [Movie]] = [:]
-        // 后台刷新与前台搜索同属搜索队列，天然优先于探活。
-        await withTaskGroup(of: (String, [Movie]).self) { group in
-            for site in sites {
-                group.addTask { [service] in
-                    let result = try? await service.search(site: site, keyword: keyword, page: 1)
-                    return (site.key, result?.list.filter { !$0.name.isEmpty } ?? [])
-                }
-            }
-            for await (key, movies) in group {
-                if !movies.isEmpty { merged[key] = movies }
-            }
+    private func scheduleResultPublish() {
+        guard publishTask == nil else { return }
+        publishTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 80_000_000)
+            guard let self, !Task.isCancelled else { return }
+            self.publishTask = nil
+            self.siteResults = self.workingResults
+            self.scheduleGroupRebuild()
         }
-        guard token == generation, !merged.isEmpty else { return }
-        siteResults = merged
-        cache[keyword] = merged
     }
 
-    func groups(sort: SearchSort) -> [SearchGroup] {
+    private func scheduleGroupRebuild() {
+        groupTask?.cancel()
+        let snapshot = workingResults
+        let names = siteNames
+        let token = generation
+        groupTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 40_000_000)
+            guard !Task.isCancelled else { return }
+            let groups = await Task.detached(priority: .userInitiated) {
+                Self.buildGroups(from: snapshot, siteNames: names)
+            }.value
+            guard let self, !Task.isCancelled, token == self.generation else { return }
+            self.groupTask = nil
+            self.grouped = groups
+            self.groupRevision += 1
+            self.sortedCache.removeAll()
+        }
+    }
+
+    nonisolated private static func buildGroups(from results: [String: [Movie]],
+                                                siteNames: [String: String]) -> [SearchGroup] {
         var buckets: [String: [Movie]] = [:]
-        for (_, movies) in siteResults {
+        for (_, movies) in results {
             for movie in movies {
                 // 2026-11-27 十改：搜索页**不合并多季**。
                 // 基名相同但季号不同的条目各占一行；同季跨源仍合并。
@@ -166,24 +261,52 @@ final class SearchModel: ObservableObject {
                 buckets[key, default: []].append(movie)
             }
         }
-        var list = buckets.map { key, movies in
+        return buckets.map { key, movies in
             SearchGroup(key: key,
                         title: movies.first?.name ?? key,
-                        movies: movies)
+                        movies: movies,
+                        siteNames: siteNames)
         }
+    }
+
+    func groups(for sort: SearchSort) -> [SearchGroup] {
+        if let cached = sortedCache[sort], cached.revision == groupRevision {
+            return cached.groups
+        }
+        var list = grouped
         switch sort {
         case .relevance:
             list.sort { $0.movies.count > $1.movies.count }
         case .latest:
-            list.sort { lhs, rhs in
-                let l = lhs.movies.map(TitleMeta.year).max() ?? 0
-                let r = rhs.movies.map(TitleMeta.year).max() ?? 0
-                return l > r
-            }
+            list.sort { $0.maxYear > $1.maxYear }
         case .name:
             list.sort { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
         }
+        sortedCache[sort] = (groupRevision, list)
         return list
+    }
+
+    private func refreshInBackground(keyword: String, sites: [Site], token: Int) async {
+        var merged: [String: [Movie]] = [:]
+        // 后台刷新让路：走后端（探活）队列，详情/前台搜索优先。
+        await withTaskGroup(of: (String, [Movie]).self) { group in
+            for site in sites {
+                group.addTask { [service] in
+                    let result = try? await service.search(site: site, keyword: keyword,
+                                                           page: 1, background: true)
+                    return (site.key, result?.list.filter { !$0.name.isEmpty } ?? [])
+                }
+            }
+            for await (key, movies) in group {
+                guard token == generation, !Task.isCancelled else { return }
+                if !movies.isEmpty { merged[key] = movies }
+            }
+        }
+        guard token == generation, !Task.isCancelled, !merged.isEmpty else { return }
+        workingResults = merged
+        siteResults = merged
+        cache[keyword] = merged
+        scheduleGroupRebuild()
     }
 }
 
@@ -276,6 +399,10 @@ struct SearchView: View {
             .onChange(of: focusRequest) { _, _ in
                 fieldFocused = true
             }
+            .onDisappear {
+                // sheet 关闭/被转场时，别让后台刷新和分组构建继续跑。
+                model.cancelAll()
+            }
     }
 
     private var page: some View {
@@ -348,9 +475,7 @@ struct SearchView: View {
                 ProgressView().controlSize(.small).tint(AppTheme.tertiary)
             }
             // 搜索中也要显示已经回来的条数 —— 否则「边搜边显示」看起来像没生效。
-            Text(model.isSearching
-                 ? "\(model.totalCount) 个结果 · 搜索中…"
-                 : "\(model.totalCount) 个结果 · \(model.groups(sort: sort).count) 部影片")
+            Text(resultSummary)
                 .font(.system(size: AppTheme.fsLabel))
                 .foregroundStyle(AppTheme.tertiary)
                 .lineLimit(1)
@@ -372,6 +497,16 @@ struct SearchView: View {
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 8)
+    }
+
+    private var resultSummary: String {
+        if model.isSearching {
+            return "\(model.totalCount) 个结果 · 搜索中…"
+        }
+        if mode == .grouped {
+            return "\(model.totalCount) 个结果 · \(model.groups(for: sort).count) 部影片"
+        }
+        return "\(model.totalCount) 个结果 · \(model.queriedSites.count) 个源"
     }
 
     /// 结果区右上角的筛选胶囊：点开是系统菜单，展开后是带勾选的选项列表。
@@ -423,20 +558,21 @@ struct SearchView: View {
         .scrollDismissesKeyboard(.immediately)
         .background(AppTheme.background.ignoresSafeArea())
         .refreshable {
-            await model.search(keyword: query, sites: store.searchableSites)
+            let sites = model.queriedSites.isEmpty ? store.searchableSites : model.queriedSites
+            await model.search(keyword: query, sites: sites)
         }
     }
 
     @ViewBuilder
     private var groupedList: some View {
-        ForEach(model.groups(sort: sort)) { group in
+        ForEach(model.groups(for: sort)) { group in
             Button {
                 openDetail(group.representative)
             } label: {
                 VStack(spacing: 0) {
                     SearchRow(movie: group.representative, title: group.title,
                               sourceCount: group.siteCount,
-                              sourceNames: sourceTags(for: group.movies))
+                              sourceNames: group.sourceTags)
                     RowDivider().padding(.leading, 92)
                 }
             }
@@ -450,7 +586,7 @@ struct SearchView: View {
     /// 按源分组：原生 Section 头（.plain 样式自动吸顶）。
     @ViewBuilder
     private var sourceList: some View {
-        ForEach(store.searchableSites) { site in
+        ForEach(model.queriedSites) { site in
             Section {
                 if let error = model.siteErrors[site.key] {
                     HStack(spacing: 8) {
@@ -523,7 +659,8 @@ struct SearchView: View {
                 .listRowBackground(Color.clear)
         } else if model.page < model.pageCount {
             Button {
-                Task { await model.search(keyword: query, sites: store.searchableSites, append: true) }
+                let sites = model.queriedSites.isEmpty ? store.searchableSites : model.queriedSites
+                Task { await model.search(keyword: query, sites: sites, append: true) }
             } label: {
                 Text("加载更多")
                     .font(.system(size: AppTheme.fsBody, weight: .medium))
@@ -571,31 +708,20 @@ struct SearchView: View {
         .background(AppTheme.background.ignoresSafeArea())
     }
 
-    private func sourceTags(for movies: [Movie]) -> [String] {
-        var seen = Set<String>()
-        var tags: [String] = []
-        for movie in movies {
-            guard !seen.contains(movie.siteKey) else { continue }
-            seen.insert(movie.siteKey)
-            if let name = store.site(for: movie.siteKey)?.name {
-                tags.append(name)
-            }
-            if tags.count >= 3 { break }
-        }
-        return tags
-    }
-
-    /// 选中一条结果：先收起搜索页，再把详情压到首页栈上（用户 2026-11-29：
-    /// 「搜索完直接选择」）。搜索页没有自己的导航栈，所以不能直接 push 到 sheet 里。
+    /// 选中一条结果：先收起搜索页，等 sheet 完全消失后再把详情压到首页栈上。
+    /// 同时取消在途搜索/后台刷新，避免它们和详情页请求抢调度。
     private func openDetail(_ movie: Movie) {
         fieldFocused = false
+        model.cancelAll()
+        router.pendingDetailAfterSearch = movie
         router.showSearch = false
-        router.push(.detail(movie))
     }
 
     /// 关闭搜索页。同时把「是否正在展示搜索」复位，下次点首页按钮能重新弹出。
     private func close() {
         fieldFocused = false
+        router.pendingDetailAfterSearch = nil
+        model.cancelAll()
         router.showSearch = false
         dismiss()
     }
@@ -632,7 +758,7 @@ private struct SearchRow: View {
     var body: some View {
         HStack(spacing: 12) {
             // 左侧只放节目本身：海报 / 名称 / 年份地区类型 / 备注
-            PosterImage(urlString: movie.pic, movie: movie)
+            PosterImage(urlString: movie.pic, movie: movie, thumbnail: true)
                 .frame(width: 64, height: 90)
             VStack(alignment: .leading, spacing: 5) {
                 Text(title)

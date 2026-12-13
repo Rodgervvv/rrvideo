@@ -96,7 +96,7 @@ struct MineView: View {
 
     private func historyRow(_ item: HistoryItem) -> some View {
         HStack(spacing: 12) {
-            PosterImage(urlString: item.movie.pic, movie: item.movie)
+            PosterImage(urlString: item.movie.pic, movie: item.movie, thumbnail: true)
                 .frame(width: 60, height: 84)
                 .clipShape(RoundedRectangle(cornerRadius: AppTheme.radiusBadge, style: .continuous))
             VStack(alignment: .leading, spacing: 5) {
@@ -393,7 +393,7 @@ struct MyListView: View {
                     router.push(.detail(item.movie))
                 } label: {
                     HStack(spacing: 12) {
-                        PosterImage(urlString: item.movie.pic, movie: item.movie)
+                        PosterImage(urlString: item.movie.pic, movie: item.movie, thumbnail: true)
                             .frame(width: 64, height: 90)
                         VStack(alignment: .leading, spacing: 5) {
                             Text(item.movie.name)

@@ -43,6 +43,8 @@ struct PosterImage: View {
     var cornerRadius: CGFloat = AppTheme.posterRadius
     /// 取高清池（1200px 降采样）而不是普通池（640px）
     var hd: Bool = false
+    /// 列表小图（搜索/历史 48–64pt）：走 320px 缩略图池，减少解码与内存。
+    var thumbnail: Bool = false
     var contentMode: ContentMode = .fill
     /// 全屏 / Hero 大图模式
     var heroMode: Bool = false
@@ -64,6 +66,7 @@ struct PosterImage: View {
 
     /// 调用点意图与用户开关同时为真才取高清池。
     private var useHD: Bool { hd && hdPosterEnabled }
+    private var useThumb: Bool { thumbnail && !useHD }
 
     /// 自动替换成竖屏高清后的地址；没有时仍用调用方给的 urlString。
     private var effectiveURL: String { portraitURL ?? urlString }
@@ -188,12 +191,12 @@ struct PosterImage: View {
     }
 
     private func taskID(_ size: CGSize) -> String {
-        "\(effectiveURL)|\(useHD)|\(heroMode)|\(Int(size.width))x\(Int(size.height))|\(alts.first ?? "")"
+        "\(effectiveURL)|\(useHD)|\(useThumb)|\(heroMode)|\(Int(size.width))x\(Int(size.height))|\(alts.first ?? "")"
     }
 
     private func load(drawn: CGSize) async {
         // 内存命中直接上屏，不播任何占位动画
-        if let cached = PosterStore.shared.memoryImage(effectiveURL, hd: useHD) {
+        if let cached = PosterStore.shared.memoryImage(effectiveURL, hd: useHD, thumb: useThumb) {
             image = cached
             loadedURL = effectiveURL
             failed = false
@@ -221,7 +224,8 @@ struct PosterImage: View {
         for base in candidates {
             for attempt in 0...2 {
                 let target = attempt == 0 ? base : appendRetry(base, attempt)
-                if let loaded = await PosterStore.shared.image(urlString: target, hd: useHD) {
+                if let loaded = await PosterStore.shared.image(urlString: target,
+                                                              hd: useHD, thumb: useThumb) {
                     guard !Task.isCancelled else { return }
                     sweep = false
                     image = loaded
@@ -248,7 +252,12 @@ struct PosterImage: View {
             onLowRes(url)
         }
         // 所有海报位置统一：非竖屏图自动向 CoverApi 找一张竖屏版本再替换。
-        promotePortraitIfNeeded(img)
+        // 列表小图（64pt 搜索行/历史行）不跑这条链：完整封面链要打豆瓣/百科/TVmaze，
+        // 为 64×90 的缩略图做这些请求不划算，也会拖慢搜索/滚动。
+        // 112pt 的网格卡仍保留自动换竖版封面。
+        if drawn.width >= 100 {
+            promotePortraitIfNeeded(img)
+        }
     }
 
     private func promotePortraitIfNeeded(_ img: PlatformImage) {

@@ -81,6 +81,9 @@ final class AppRouter: ObservableObject {
 
     /// 首页右上角「搜索」按钮弹出的搜索页。
     @Published var showSearch = false
+    /// 搜索页选中结果后暂存详情：等 sheet 完全收起再 push，
+    /// 避免「sheet 下滑 + 导航 push」两套转场叠在同一帧。
+    @Published var pendingDetailAfterSearch: Movie?
 
     /// macOS 侧栏当前选中项。iOS 不使用；由菜单命令写入后窗口壳层消费。
     /// macOS 侧栏当前选中项（iOS 不使用）。
