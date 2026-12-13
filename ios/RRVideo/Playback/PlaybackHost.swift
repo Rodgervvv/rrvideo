@@ -127,6 +127,10 @@ final class PlaybackHost: ObservableObject {
     private var lastSpeedSampleAt = Date.distantPast
     /// 上次采样时 AV 已下载的媒体字节数（accessLog 累计值），用于差分算真实视频速度。
     private var lastSpeedBytes: Int64 = 0
+    /// 后台读 `accessLog` 的那一拍还没回来。IPC 卡住时防止每 0.5 秒叠一个阻塞任务把线程池耗干。
+    private var speedSamplePending = false
+    /// 后台读「缓冲/时长/分辨率」的那一拍还没回来，同上。
+    private var itemStatsPending = false
     /// 远程命令回调线程不在主线程；「有没有会话」用这个主线程维护的快照判断。
     nonisolated(unsafe) private var remoteHasSession = false
 
@@ -429,6 +433,8 @@ final class PlaybackHost: ObservableObject {
         speedText = ""
         lastSpeedBytes = -1
         lastSpeedSampleAt = .distantPast
+        speedSamplePending = false
+        itemStatsPending = false
         isBuffering = false
         isLoading = false
         adSkip.reset()
@@ -514,6 +520,8 @@ final class PlaybackHost: ObservableObject {
         // 换 item（恢复/换线/换集）后累计字节从头算，避免差分沿用上一条 item 的基线。
         lastSpeedBytes = -1
         lastSpeedSampleAt = .distantPast
+        speedSamplePending = false
+        itemStatsPending = false
 
         do {
             let source = try await resolveSource(request: req, episode: episode)
@@ -605,7 +613,18 @@ final class PlaybackHost: ObservableObject {
 
             engineKind = .av
             vlc.stop()
-            let asset = AVURLAsset(url: playURL, options: assetOptions(for: source))
+            // ★★2026-12-13 主线程卡死实锤（真机崩溃日志 stack）：
+            //   `AVURLAsset(url:options:)` 的 init 里会同步建 XPC 连接到 media 守护进程
+            //   （`FigAssetRemoteCreateWithURL` → `xpc_connection_send_message_with_reply_sync`）。
+            //   源站连不上/内核抖动时这一步能阻塞超过 10 秒，而它当时跑在主线程
+            //   （`start(request:)` 的 Task 继承了 MainActor）→ 系统判 scene-update 超时
+            //   （`0x8BADF00D`）强杀。表现就是「卡在播放器加载界面、点任何按钮都没反应」。
+            //   所以资产创建放后台，主线程只接管结果并安装到 player。
+            let options = assetOptions(for: source)
+            let asset = await Task.detached(priority: .userInitiated) {
+                AVURLAsset(url: playURL, options: options)
+            }.value
+            guard token == loadToken else { return }
             let item = AVPlayerItem(asset: asset)
             item.preferredForwardBufferDuration = 8
             player.replaceCurrentItem(with: item)
@@ -679,21 +698,24 @@ final class PlaybackHost: ObservableObject {
 
     private func observeStatus(_ item: AVPlayerItem) {        statusObservation?.invalidate()
         statusObservation = item.observe(\.status, options: [.initial, .new]) { [weak self] item, _ in
+            // ★2026-12-13 主线程卡死实锤：`AVPlayerItem.duration` / `presentationSize` 与
+            //   `accessLog()` 一样，内部会同步 IPC 到 media 守护进程（栈里是
+            //   `itemasync_CopyProperty` → `_dispatch_sync_f_slow`）。播放器/片源异常时
+            //   这个同步调用可以阻塞十几秒，主线程等它 → `0x8BADF00D` scene-update 看门狗强杀。
+            //   所以所有 AVPlayerItem 的属性读取一律挪到后台，只在主线程写 UI 状态。
             Task { @MainActor in
                 guard let self else { return }
                 switch item.status {
                 case .readyToPlay:
                     self.isLoading = false
-                    if self.duration <= 0 {
-                        let seconds = item.duration.seconds
-                        if seconds.isFinite, seconds > 0 {
-                            self.duration = seconds
-                            // 时长刚拿到：全量刷一次锁屏（IsLiveStream 从 true 纠正为 false，
-                            // 进度条从此有起点），不点这一下锁屏会按“直播”显示到下一次节流。
-                            self.updateNowPlaying()
-                        }
+                    let duration = await Self.readItemDuration(item)
+                    if self.duration <= 0, duration.isFinite, duration > 0 {
+                        self.duration = duration
+                        // 时长刚拿到：全量刷一次锁屏（IsLiveStream 从 true 纠正为 false，
+                        // 进度条从此有起点），不点这一下锁屏会按“直播”显示到下一次节流。
+                        self.updateNowPlaying()
                     }
-                    self.updateResolutionIfNeeded(from: item.presentationSize)
+                    self.updateResolutionIfNeeded(from: await Self.readPresentationSize(item))
                 case .failed:
                     self.isLoading = false
                     self.isPlaying = false
@@ -716,7 +738,9 @@ final class PlaybackHost: ObservableObject {
                         Task { await self.loadCurrentEpisode(autoPlay: true,
                                                              resumeAt: self.position) }
                     } else {
-                        self.handlePlaybackFailure(item.error?.localizedDescription ?? "视频解码失败")
+                        // `item.error` 也是同步 IPC 的一类属性，同样放后台取。
+                        let reason = await Self.readItemError(item)
+                        self.handlePlaybackFailure(reason ?? "视频解码失败")
                     }
                 default:
                     break
@@ -735,20 +759,11 @@ final class PlaybackHost: ObservableObject {
                 // DLNA 投屏中：本机内核是暂停的，位置/时长/播放态一律以电视端轮询为准，
                 // 这里不能回写（否则会把轮询来的状态冲掉）。
                 guard let self, !self.isDLNACasting, let item = self.player.currentItem else { return }
-                if self.duration <= 0 {
-                    let seconds = item.duration.seconds
-                    if seconds.isFinite, seconds > 0 { self.duration = seconds }
-                }
                 let seconds = time.seconds
                 if seconds.isFinite {
                     self.position = max(0, seconds)
                     self.noteProgress(seconds)
                 }
-                if let range = item.loadedTimeRanges.first?.timeRangeValue {
-                    self.buffered = range.start.seconds + range.duration.seconds
-                }
-                // presentationSize 常要等首帧才非零（HLS 尤其），readyToPlay 那次往往拿不到，逐拍兜底。
-                self.updateResolutionIfNeeded(from: item.presentationSize)
                 self.isPlaying = self.player.timeControlStatus == .playing
                 // 卡缓冲（等数据）时 UI 要显示网速，让用户区分「网络慢」还是「卡死」。
                 self.isBuffering = self.player.timeControlStatus == .waitingToPlayAtSpecifiedRate
@@ -783,6 +798,27 @@ final class PlaybackHost: ObservableObject {
                 // 网速：1 秒一拍（AV 走 AccessLog 媒体字节差分，VLC 走 media 统计）。
                 if Date().timeIntervalSince(self.lastSpeedSampleAt) > 1 {
                     self.sampleAVSpeed()
+                }
+                // 缓冲进度 / 时长 / 分辨率：`loadedTimeRanges`、`duration`、`presentationSize`
+                // 与 `accessLog()` 同属「同步 IPC 到 media 守护进程」的一类属性，放后台读。
+                // 时长与分辨率只在还空着时读（拿到就不再读，省掉每拍一次 IPC）；
+                // 缓冲进度只在值真的变了才写 `@Published`，避免每拍触发整棵播放器视图重算。
+                // 上一拍还没回来就跳过（IPC 卡住时不叠加阻塞任务）。
+                if !self.itemStatsPending {
+                    self.itemStatsPending = true
+                    let buffered = await Self.readBufferedEnd(item)
+                    if buffered > 0, abs(buffered - self.buffered) > 0.5 {
+                        self.buffered = buffered
+                    }
+                    if self.duration <= 0 {
+                        let duration = await Self.readItemDuration(item)
+                        if duration.isFinite, duration > 0 { self.duration = duration }
+                    }
+                    // presentationSize 常要等首帧才非零（HLS 尤其），readyToPlay 那次往往拿不到，逐拍兜底。
+                    if self.resolution.isEmpty {
+                        self.updateResolutionIfNeeded(from: await Self.readPresentationSize(item))
+                    }
+                    self.itemStatsPending = false
                 }
             }
         }
@@ -1183,6 +1219,14 @@ final class PlaybackHost: ObservableObject {
     /// 取 AVPlayerItem 自己的 accessLog 统计的媒体字节数 / 时间窗，单位字节/秒。
     /// `observedBitrate` 是单个分片下载瞬间的峰值，缓冲结束/事件稀疏时会卡住旧值或归零，
     /// 所以这里按累计字节做差分，能覆盖起播、卡顿恢复、正常播放各阶段。
+    ///
+    /// ★★2026-12-13 主线程卡死实锤（真机崩溃日志）：
+    /// `item.accessLog()` 内部是 `itemasync_CopyProperty` → `_dispatch_sync_f_slow`，
+    /// 同步 IPC 到 media 守护进程。片源/内核异常时这一步能阻塞十几秒——
+    /// 主线程栈就死死卡在 `sampleAVSpeed` → `accessLog` → `itemasync_CopyProperty`，
+    /// 系统判定 scene-update 超时（`0x8BADF00D`）直接强杀，表现正是
+    /// 「播放器一直转圈、点任何按钮都没反应」。
+    /// 所以读取放到后台队列，主线程只负责拿回结果后写 `@Published`。
     private func sampleAVSpeed() {
         guard let item = player.currentItem else {
             speedText = ""
@@ -1190,22 +1234,69 @@ final class PlaybackHost: ObservableObject {
             lastSpeedSampleAt = .distantPast
             return
         }
-        let now = Date()
-        let bytes = item.accessLog()?.events.last?.numberOfBytesTransferred ?? -1
-        if lastSpeedSampleAt == .distantPast {
-            // 第一拍还没差分基准：先用媒体自身的实测吞吐（仍是该视频的下载速率）。
-            let bitrate = item.accessLog()?.events.last?.observedBitrate ?? -1
-            speedText = SpeedText.format(bytesPerSecond: bitrate > 0 ? bitrate / 8 : 0)
-        } else if bytes >= 0, lastSpeedBytes >= 0, bytes >= lastSpeedBytes {
-            // 后续按累计媒体字节差分：缓冲完成/事件稀疏时也能持续显示真实速度。
-            let interval = now.timeIntervalSince(lastSpeedSampleAt)
-            if interval > 0 {
-                let label = SpeedText.format(bytesPerSecond: Double(bytes - lastSpeedBytes) / interval)
-                if !label.isEmpty { speedText = label }
+        guard !speedSamplePending else { return }
+        speedSamplePending = true
+        let firstSample = lastSpeedSampleAt == .distantPast
+        // 先占住时间戳，保证后台读完之前下一拍不会重复排队。
+        lastSpeedSampleAt = Date()
+        Task { @MainActor [weak self] in
+            let stats = await Self.readAccessLogStats(item)
+            guard let self else { return }
+            self.speedSamplePending = false
+            guard self.player.currentItem === item else { return }
+            let bytes = stats?.bytes ?? -1
+            if firstSample {
+                // 第一拍还没差分基准：先用媒体自身的实测吞吐（仍是该视频的下载速率）。
+                let bitrate = stats?.bitrate ?? -1
+                self.speedText = SpeedText.format(bytesPerSecond: bitrate > 0 ? bitrate / 8 : 0)
+            } else if bytes >= 0, self.lastSpeedBytes >= 0, bytes >= self.lastSpeedBytes {
+                // 后续按累计媒体字节差分：缓冲完成/事件稀疏时也能持续显示真实速度。
+                let interval = Date().timeIntervalSince(self.lastSpeedSampleAt)
+                if interval > 0 {
+                    let label = SpeedText.format(bytesPerSecond: Double(bytes - self.lastSpeedBytes) / interval)
+                    if !label.isEmpty { self.speedText = label }
+                }
             }
+            self.lastSpeedBytes = bytes
         }
-        lastSpeedBytes = bytes
-        lastSpeedSampleAt = now
+    }
+
+    // MARK: - AVPlayerItem 后台读取
+
+    /// `accessLog()` 的统计值。`nonisolated` 静态方法，在后台队列上跑。
+    struct AccessLogStats: Sendable {
+        var bytes: Int64
+        var bitrate: Double
+    }
+
+    nonisolated static func readAccessLogStats(_ item: AVPlayerItem) async -> AccessLogStats? {
+        await Task.detached(priority: .utility) {
+            guard let event = item.accessLog()?.events.last else { return nil }
+            return AccessLogStats(bytes: event.numberOfBytesTransferred, bitrate: event.observedBitrate)
+        }.value
+    }
+
+    /// `AVPlayerItem.duration`（内部同样是同步 IPC）。
+    nonisolated static func readItemDuration(_ item: AVPlayerItem) async -> Double {
+        await Task.detached(priority: .utility) { item.duration.seconds }.value
+    }
+
+    /// `AVPlayerItem.presentationSize`。
+    nonisolated static func readPresentationSize(_ item: AVPlayerItem) async -> CGSize {
+        await Task.detached(priority: .utility) { item.presentationSize }.value
+    }
+
+    /// `loadedTimeRanges` 已经缓冲到的末尾时间（秒）。没有区间时返回 0。
+    nonisolated static func readBufferedEnd(_ item: AVPlayerItem) async -> Double {
+        await Task.detached(priority: .utility) {
+            guard let range = item.loadedTimeRanges.first?.timeRangeValue else { return 0 }
+            return range.start.seconds + range.duration.seconds
+        }.value
+    }
+
+    /// `AVPlayerItem.error` 的文案（失败分支用）。
+    nonisolated static func readItemError(_ item: AVPlayerItem) async -> String? {
+        await Task.detached(priority: .utility) { item.error?.localizedDescription }.value
     }
 
     /// 外放状态的主判定：`isExternalPlaybackActive` KVO。

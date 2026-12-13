@@ -2157,6 +2157,7 @@ AV 路径拖动预览、VLC 路径睡眠定时、高清海报开关。它们必�
 | `scripts/series-probe/run.sh` | 季号归一（中文数字 / 第N部·辑 / S02 / 括号季）/ 基名剥离 / 保守闸门 / 同源去重 / 代表条优先当前源 | 改 `TitleKey.swift` / `SeriesSeasons.swift` 后 |
 | `scripts/classtree-probe/run.sh` | 扁平 class 表恢复两级（无限源形态 / 不误伤真平铺 / 尊重已有 pid / 部分缺 pid）/ 推荐别名剔除 / 筛选器装配（只保留源 filters，缺失不合成）/ 键名归一 | 改 `ClassTree.swift` / `CategoryFilters.swift` / `MediaTypeCatalog.swift` 后 |
 | `scripts/playback-recovery-probe/run.sh` | 播放恢复策略：原地重试上限 / 换线路上限 / 无线路可换 / 0 与负数配置 | 改 `PlaybackRecoveryPolicy.swift` 或恢复流程后 |
+| `scripts/playback-mainthread-probe/run.sh` | 主线程同步 IPC 回归：`item.accessLog/errorLog/error/loadedTimeRanges/presentationSize` 只允许出现在 `nonisolated static func read…` 或 `Task.detached` 内；`AVURLAsset` 构造必须在 detached 任务里；网速采样与 item 统计读取有在途闸门且在换集/停止时重置 | 改 `PlaybackHost.swift` / `PlayerScreen.swift` 后**必跑**（见 10.1） |
 | `scripts/homehero-probe/run.sh` | 首页横幅：系列键归一（季/年份/语种噪声）/ 无海报与预告过滤 / 新鲜度与豆瓣缓存排序 / 同系列只留高分季 / 类型限量与轮转 / 候选不足 | 改 `HomeHeroPicker.swift` 或首页推荐后 |
 
 九个都是 **macOS 本地编译源码直跑**，不需要模拟器。加断言比加 UI 测试划算得多。
@@ -2308,6 +2309,41 @@ xcrun simctl spawn <UDID> log show --last 10m --info \
 6. **Emby 外部阻塞** —— 原 `HANDOFF.md` §3.8 记录的 `/Videos/*/stream` 超时是服务端问题，客户端绕不过。
 7. **VLCKit 体积** —— 1GB 源目录 / 109MB 产物。若要减体积只能裁切片（不可行，xcframework 是预编译的）。
 8. **`build/` 目录很大** —— 增量编译要留着，但它不占 git。
+
+### 10.1 ★ 主线程同步 IPC —— 已实际炸过一次（2026-12-13，2.2.0 真机）
+
+**现象**：iPhone 上点播放后「卡在加载界面，任何按钮都点不动」，只能强行退出。
+设备上留下 5 份崩溃报告，全部 `0x8BADF00D`：
+
+| 报告 | 触发栈 | 含义 |
+|---|---|---|
+| 13:43 | `sampleAVSpeed → AVPlayerItem.accessLog → itemasync_CopyProperty → _dispatch_sync_f_slow` | 主线程卡在同步 IPC，10 秒 scene-update 超时被强杀 |
+| 13:47×2 / 13:48 / 13:49 | `loadCurrentEpisode → AVURLAsset.init → FigAssetRemoteCreateWithURL → xpc_connection_send_message_with_reply_sync` | 主线程卡在资产创建的同步 XPC，5 秒退不掉 |
+
+**根因**：`AVPlayerItem` 的 `accessLog()` / `errorLog()` / `loadedTimeRanges` /
+`presentationSize` / `duration`，以及 `AVURLAsset(url:options:)` 的 init，**都会同步 IPC 到
+media 守护进程**。片源半死不活（连接挂着不回数据）时这些调用能阻塞十几秒。
+`PlaybackHost` 是 `@MainActor`，`start(request:)` 里的 `Task` 也继承 MainActor，
+所以这些调用当时全在主线程上。注意 `item.status` 的 KVO **不受影响**（系统推的），
+不要为它加后台读取。
+
+**修法（3.0.1）**：
+- `sampleAVSpeed()` 改为在后台读 `accessLog` 再回主线程写 `@Published`；
+  加 `speedSamplePending` 闸门，IPC 卡住时不会每 0.5 秒叠一个阻塞任务。
+- `AVURLAsset` 构造放进 `Task.detached`，主线程只接管 `AVPlayerItem` 的安装。
+- 时间观察者里的缓冲进度/时长/分辨率改走 `nonisolated static func read…` helper
+  （内部 `Task.detached`），加 `itemStatsPending` 闸门；时长与分辨率只在还空着时读。
+- 换集（`beginEpisodeLoad` / `loadCurrentEpisode`）与 `stop()` 重置两个闸门。
+
+**回归**：`scripts/playback-mainthread-probe/run.sh` 对源码做结构断言，
+把上述调用重新写回主线程路径会立刻 FAIL（已手工植入回归验证过）。
+★ 改 `PlaybackHost.swift` / `PlayerScreen.swift` 后**必跑**这个探针。
+
+**仍然存在的同类风险**（本次未改，因为需要有真机复现条件才敢动）：
+`HLSAdProxy.ensureStarted` 内部有 `DispatchSemaphore.wait(timeout: 4)`。它目前所有
+调用点都在 `Task.detached` 里（`loadCurrentEpisode` 的代理层已明确放后台，
+注释写着「不能占着主线程等」），所以是安全的 —— 但**以后谁把它挪回主线程就会重演同一次事故**。
+`prepareLANMode()` 只枚举接口、不等信号量，可以在主线程调。
 
 ---
 
