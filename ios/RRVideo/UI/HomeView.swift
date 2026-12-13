@@ -142,12 +142,28 @@ struct ClassicHomeView: View {
             }
         }
         .background(AppTheme.background)
-        // 首页片源入口交给系统导航栏（固定屏幕位置，转场时由系统刷新）。
+        // 首页片源入口：
+        //   iOS 放在系统导航栏（固定屏幕位置，转场时由系统刷新）；
+        //   macOS 没有导航栏，标题栏左上角是红绿灯按钮区 —— 放工具栏会压住窗口按钮
+        //   （实测「光速资源」胶囊顶在红绿灯上）。改为浮在 Hero 左上角（与 iOS 设计稿一致）。
+        #if os(iOS)
         .toolbar {
             ToolbarItem(placement: .topBarLeading) {
                 sourceToolbarButton
             }
         }
+        #else
+        .overlay(alignment: .topLeading) {
+            sourceToolbarButton
+                .padding(.horizontal, 14)
+                .padding(.vertical, 7)
+                .background(Capsule().fill(AppTheme.glassBackground))
+                .overlay(Capsule().strokeBorder(AppTheme.glassLine, lineWidth: 0.5))
+                .padding(.leading, 20)
+                .padding(.top, 16)
+                .help("选择片源")
+        }
+        #endif
         .sheet(isPresented: $showSourceSheet) {
             SourcePickerSheet()
         }

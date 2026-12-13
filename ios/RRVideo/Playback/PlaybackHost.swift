@@ -58,6 +58,9 @@ final class PlaybackHost: ObservableObject {
         case vlc
     }
 
+    /// 自检源标记：`debugStart` 用它区分验证起播，此类起播不写观看历史/续播。
+    private static let debugSiteKey = "debug"
+
     private weak var store: AppStore?
     private var forceVLC = false
     private var timeObserver: Any?
@@ -131,6 +134,7 @@ final class PlaybackHost: ObservableObject {
     private var speedSamplePending = false
     /// 后台读「缓冲/时长/分辨率」的那一拍还没回来，同上。
     private var itemStatsPending = false
+
     /// 远程命令回调线程不在主线程；「有没有会话」用这个主线程维护的快照判断。
     nonisolated(unsafe) private var remoteHasSession = false
 
@@ -224,11 +228,11 @@ final class PlaybackHost: ObservableObject {
         var movie = Movie()
         movie.vodId = "debug"
         movie.name = "播放器自检"
-        movie.siteKey = "debug"
+        movie.siteKey = Self.debugSiteKey
         let episode = Episode(name: "测试片段", url: url.absoluteString)
         let group = PlayGroup(from: "自检线路", episodes: [episode])
         var site = Site()
-        site.key = "debug"
+        site.key = Self.debugSiteKey
         site.name = "自检源"
         let request = PlaybackRequest(movie: movie, site: site, groups: [group],
                                       groupIndex: 0, episodeIndex: 0)
@@ -605,8 +609,11 @@ final class PlaybackHost: ObservableObject {
                 if autoPlay {
                     AppRuntime.setIdleTimerDisabled(store?.settings.keepAwake ?? true)
                 }
-                store?.recordOpen(movie: req.movie, episodeIndex: req.episodeIndex,
-                                  episodeName: episode.name)
+                // ★自检起播（siteKey == "debug"）不写观看历史与续播，避免验证污染真实数据。
+                if req.site.key != Self.debugSiteKey {
+                    store?.recordOpen(movie: req.movie, episodeIndex: req.episodeIndex,
+                                      episodeName: episode.name)
+                }
                 updateNowPlaying()
                 return
             }
@@ -644,8 +651,10 @@ final class PlaybackHost: ObservableObject {
                 isPlaying = true
                 AppRuntime.setIdleTimerDisabled(store?.settings.keepAwake ?? true)
             }
-            store?.recordOpen(movie: req.movie, episodeIndex: req.episodeIndex,
-                              episodeName: episode.name)
+            if req.site.key != Self.debugSiteKey {
+                store?.recordOpen(movie: req.movie, episodeIndex: req.episodeIndex,
+                                  episodeName: episode.name)
+            }
             updateNowPlaying()
         } catch {
             guard token == loadToken else { return }
