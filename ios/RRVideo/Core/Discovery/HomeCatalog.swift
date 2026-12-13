@@ -3,7 +3,7 @@ import Foundation
 /// 新版首页「精选」的栏目编排（2026-12-12 第二版）。
 ///
 /// ★首页只剩「精选」一页：没有类型 / 年代 / 片单切换 tab，改成一条可一直下滚的长页，
-///   每一行是一个**独立角度**（榜单 / 内容形态 / 题材 / 主题 / 地区 / 当季）。
+///   每一行是一个**独立角度**（近期热门 / 近期佳作 / 趋势 / 当季 / 经典展示）。
 ///   用户 2026-12-12 原话：「精选这一页有很多个类型……至少要有 10 种不同角度的类型」。
 ///
 /// 编排纪律：
@@ -14,46 +14,36 @@ import Foundation
 enum HomeCatalog {
 
     /// 编辑精选（首屏主推卡）的取片优先级：第一个有内容的行就是主推。
-    static let heroPriority = ["douban.weekly", "douban.tvHot", "douban.movieHot", "douban.top250"]
+    static let heroPriority = ["douban.weekly", "douban.showing", "douban.tvHot",
+                               "douban.movies2026", "douban.top250"]
+
+    /// 这些是「纵观影史」的经典榜单：继续在首页展示，但不进入「为你推荐」候选池，
+    /// 否则 Top250 / Top Rated 的榜首会把推荐池重新带回老片。
+    static let poolExcludedIDs: Set<String> = [
+        "douban.top250", "tmdb.topRatedMovie", "tmdb.topRatedTV", "imdb.top250"
+    ]
 
     // MARK: - 精选栏目（页面顺序 = 数组顺序）
 
     static var rows: [CatalogPlaylist] {
         [
-            // ① 榜单 · 本周口碑
+            // ① 本周口碑（近期）
             doubanCollection("douban.weekly", title: "一周口碑榜", subtitle: "豆瓣 · 本周十佳",
                              collectionID: "movie_weekly_best", count: 10),
-            // ② 内容形态：剧集 / 电影 / 综艺
-            //   ★热播行用 rexxar 主题片单（`tv_hot` / `movie_hot` / `show_hot`）：
-            //     「热门」这个标签在 rexxar 推荐流里是无效组合（total=0），片单才拿得到数据。
+            // ② 正在热映 / 近期佳作
+            doubanCollection("douban.showing", title: "正在热映", subtitle: "豆瓣 · 院线新片",
+                             collectionID: "movie_showing", count: 43),
+            // ③ 近期佳作：用「形态 + 年份」组合标签，避免推荐池只有影史榜单。
+            doubanTags("douban.movies2026", title: "2026 高分电影",
+                       subtitle: "豆瓣 · 年度口碑", tags: ["电影", "2026"]),
+            doubanTags("douban.movies2025", title: "2025 高分电影",
+                       subtitle: "豆瓣 · 近两年口碑", tags: ["电影", "2025"]),
+            // ④ 近期热播
             doubanCollection("douban.tvHot", title: "剧集推荐", subtitle: "豆瓣 · 本周热播",
                              collectionID: "tv_hot", count: 236),
-            doubanCollection("douban.movieHot", title: "电影推荐", subtitle: "豆瓣 · 本周热门",
-                             collectionID: "movie_hot", count: 30),
             doubanCollection("douban.variety", title: "综艺推荐", subtitle: "豆瓣 · 综艺热播",
                              collectionID: "show_hot", count: 59),
-            // ③ 榜单 · 经典
-            doubanCollection("douban.top250", title: "豆瓣 Top 250", subtitle: "高分电影 · 按名次",
-                             collectionID: "movie_top250", count: 250),
-            // ④ 题材
-            doubanTag("douban.comedy", title: "喜剧", subtitle: "豆瓣 · 高分喜剧", tag: "喜剧"),
-            doubanTag("douban.mystery", title: "悬疑烧脑", subtitle: "豆瓣 · 一追到底", tag: "悬疑"),
-            // ⑤ 主题
-            doubanTag("douban.cold", title: "冷门佳片", subtitle: "豆瓣 · 被低估的好片", tag: "冷门佳片"),
-            doubanTag("douban.healing", title: "治愈", subtitle: "豆瓣 · 温柔轻盈", tag: "治愈"),
-            // ⑥ TMDB（需要凭据；没配就整行不出现）
-            tmdbList("tmdb.topRatedMovie", title: "TMDB 高分电影", subtitle: "全球评分 · TMDB",
-                     kind: .movie, sort: "S"),
-            tmdbList("tmdb.topRatedTV", title: "TMDB 高分剧集", subtitle: "全球评分 · TMDB",
-                     kind: .tv, sort: "S"),
-            // ⑦ IMDb / AniList（设置开关控制）
-            CatalogPlaylist(id: "imdb.top250", title: "IMDb Top 250", subtitle: "高分榜 · IMDb",
-                            group: .chart, source: .imdb,
-                            query: {
-                                var query = CatalogQuery(source: .imdb)
-                                query.chartType = "TOP_RATED_MOVIES"
-                                return query
-                            }(), itemCount: 250),
+            // ⑤ 近期热门 / 趋势
             CatalogPlaylist(id: "imdb.popular", title: "IMDb 热门", subtitle: "全球热度榜 · IMDb",
                             group: .chart, source: .imdb,
                             query: {
@@ -61,6 +51,9 @@ enum HomeCatalog {
                                 query.chartType = "MOST_POPULAR_MOVIES"
                                 return query
                             }(), itemCount: 250),
+            tmdbList("tmdb.trendingMovie", title: "TMDB 本周趋势 · 电影",
+                     subtitle: "本周热度 · TMDB", kind: .movie, sort: "trending"),
+            // ⑥ 当季动画
             CatalogPlaylist(id: "anilist.season", title: "当季新番", subtitle: "本季动画 · AniList",
                             group: .season, source: .anilist,
                             query: {
@@ -70,7 +63,19 @@ enum HomeCatalog {
                                 query.kind = .anime
                                 query.sort = "U"
                                 return query
-                            }(), itemCount: 50)
+                            }(), itemCount: 50),
+            // ⑦ 经典展示（不参与「为你推荐」）
+            doubanCollection("douban.top250", title: "豆瓣 Top 250", subtitle: "高分电影 · 按名次",
+                             collectionID: "movie_top250", count: 250),
+            tmdbList("tmdb.topRatedMovie", title: "TMDB 高分电影", subtitle: "全球评分 · TMDB",
+                     kind: .movie, sort: "S"),
+            CatalogPlaylist(id: "imdb.top250", title: "IMDb Top 250", subtitle: "高分榜 · IMDb",
+                            group: .chart, source: .imdb,
+                            query: {
+                                var query = CatalogQuery(source: .imdb)
+                                query.chartType = "TOP_RATED_MOVIES"
+                                return query
+                            }(), itemCount: 250)
         ]
     }
 
@@ -84,12 +89,12 @@ enum HomeCatalog {
                                source: .douban, query: query, itemCount: count)
     }
 
-    /// 豆瓣标签行。`sort`：`rank` 高分排序 / `U` 本周热播。
-    private static func doubanTag(_ id: String, title: String, subtitle: String,
-                                  tag: String, kind: CatalogKind = .movie,
-                                  sort: String = "rank") -> CatalogPlaylist {
+    /// 豆瓣多标签行：`电影,2026` 这类组合在 rexxar 推荐流里可用。
+    private static func doubanTags(_ id: String, title: String, subtitle: String,
+                                   tags: [String], kind: CatalogKind = .movie,
+                                   sort: String = "S") -> CatalogPlaylist {
         var query = CatalogQuery(source: .douban)
-        query.tags = [tag]
+        query.tags = tags
         query.kind = kind
         query.sort = sort
         return CatalogPlaylist(id: id, title: title, subtitle: subtitle, group: .theme,

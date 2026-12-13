@@ -176,7 +176,7 @@ struct CatalogQuery: Hashable, Codable, Sendable {
     var regions: [String] = []
     var yearFrom: Int?
     var yearTo: Int?
-    /// `S` 口碑 / `U` 热门 / `rank` 榜单顺序 / `latest` 最新。
+    /// `S` 口碑 / `U` 热门 / `rank` 榜单顺序 / `latest` 最新 / `trending` 本周趋势。
     var sort: String = "S"
     /// IMDb `chartTitles` 的 chartType。
     var chartType: String?

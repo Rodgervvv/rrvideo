@@ -87,7 +87,7 @@ struct PosterWallHomeView: View {
                 let tuned = !store.settings.tasteProfile.isEmpty
                 CatalogRow(playlist: CatalogPlaylist.makeCustom(
                     id: "taste.recommend", title: "为你推荐",
-                    subtitle: tuned ? "按你的口味排序" : "各榜混排 · 可到「口味设置」调整",
+                    subtitle: tuned ? "按你的口味排序" : "近期优先 · 可到「口味设置」调整",
                     source: .douban, items: recommend.count),
                            works: recommend,
                            onSeeAll: { router.push(.recommend) },

@@ -143,7 +143,9 @@ struct TMDBProvider: CatalogProvider {
 
     private func kindList(_ kind: CatalogKind, page: Int, sort: String) async throws -> CatalogPage {
         let path: String
-        if Self.tmdbPath(kind) == "tv" {
+        if sort == "trending" {
+            path = "/trending/\(Self.tmdbPath(kind))/week"
+        } else if Self.tmdbPath(kind) == "tv" {
             path = sort == "U" ? "/tv/popular" : "/tv/top_rated"
         } else {
             path = sort == "U" ? "/movie/popular" : "/movie/top_rated"

@@ -35,9 +35,8 @@ final class PosterWallModel: ObservableObject {
     /// 归一化标题的缓存（原文 → `Title`）：首页一次加载要重建十几遍推荐池，
     /// 不复用的话每遍都会跑一遍正则归一化（几百条 × 十几个标题）。
     private var titleCache: [String: CatalogIdentity.Title] = [:]
-    /// 每行为去重预留的条数：去重会砍掉一部分，20 条行可能只剩 15 条。
-    /// 多取 10 条，让行内保持原有密度。
-    private static let rowFetchLimit = 30
+    /// 每行抓取上限。首页仍只展示前 20 条，候选池使用全部 50 条。
+    private static let rowFetchLimit = 50
     /// 行内展示上限。
     private static let rowDisplayLimit = 20
 
@@ -73,6 +72,7 @@ final class PosterWallModel: ObservableObject {
             }
         }
         rows = rows.mapValues(rewrite)
+        poolRows = poolRows.mapValues(rewrite)
         recommendWorks = rewrite(recommendWorks)
         recommendPool = rewrite(recommendPool)
         if let hero = heroWork {
@@ -101,6 +101,11 @@ final class PosterWallModel: ObservableObject {
     private var loadedKey: String?
     /// 刷新期间保留的旧行：某个栏目新数据还没到就先继续显示旧内容。
     private var fallbackRows: [String: [CatalogWork]] = [:]
+    /// 候选池专用的深行数据（每行最多 50 条）；首页展示仍只用 `rows` 的前 20 条。
+    private var poolRows: [String: [CatalogWork]] = [:]
+    private var fallbackPoolRows: [String: [CatalogWork]] = [:]
+    /// 推荐池刷新偏移：每次「换一批」向下取更深一页，避免只在同一批里旋转。
+    private var poolRefreshOffset = 0
 
     // MARK: - 精选
 
@@ -125,6 +130,9 @@ final class PosterWallModel: ObservableObject {
         featuredRows = lists
         // 刷新期间保留旧行；新数据到达后逐行替换，没到达的栏目继续显示旧内容。
         fallbackRows = rows
+        fallbackPoolRows = poolRows
+        poolRows = [:]
+        poolRefreshOffset = 0
         recommendRotation = 0
         let profile = settings.tasteProfile
         currentProfile = profile
@@ -153,27 +161,31 @@ final class PosterWallModel: ObservableObject {
                 // 首行仍然立即上屏，其余行随批次出现。
                 if Date().timeIntervalSince(lastPublish) > 0.12 {
                     publish(arrived: arrived, lists: lists, profile: profile,
-                            fallback: fallbackRows)
+                            fallback: fallbackRows, fallbackPool: fallbackPoolRows)
                     lastPublish = Date()
                 }
             }
         }
         guard token == generation else { return }
-        publish(arrived: arrived, lists: lists, profile: profile, fallback: fallbackRows)
+        publish(arrived: arrived, lists: lists, profile: profile,
+                fallback: fallbackRows, fallbackPool: fallbackPoolRows)
         fallbackRows = [:]
+        fallbackPoolRows = [:]
         isLoading = false
         didLoadOnce = true
         loadedKey = key
     }
 
-    /// 按栏目顺序重算整页：行内去重 → 跨行去重 → 落进 `rows`，再算主推卡与推荐池。
+    /// 按栏目顺序重算整页：行内去重 → 跨行去重 → 落进 `rows` / `poolRows`，再算主推卡与推荐池。
     private func publish(arrived: [String: [CatalogWork]],
                          lists: [CatalogPlaylist], profile: TasteProfile,
-                         fallback: [String: [CatalogWork]] = [:]) {
+                         fallback: [String: [CatalogWork]] = [:],
+                         fallbackPool: [String: [CatalogWork]] = [:]) {
         var cross = CatalogIdentity.DedupeIndex()
         var published: [String: [CatalogWork]] = [:]
+        var publishedPool: [String: [CatalogWork]] = [:]
         for list in lists {
-            guard let works = arrived[list.id] ?? fallback[list.id] else { continue }
+            guard let works = arrived[list.id] ?? fallback[list.id] ?? fallbackPool[list.id] else { continue }
             // ① 行内去重：同一行的条目可能只是重复抓取（分页叠了）或不同语言同一部。
             var rowIndex = CatalogIdentity.DedupeIndex()
             var unique: [CatalogWork] = []
@@ -186,13 +198,17 @@ final class PosterWallModel: ObservableObject {
             }
             let tuned = applyTaste(unique, profile: profile)
             // ③ 回填「已看过」标记（`watched` 不参与目录缓存，只在展示层贴标签）。
-            published[list.id] = Array(tuned.prefix(Self.rowDisplayLimit)).map { work in
+            let stamped = tuned.map { work -> CatalogWork in
                 var copy = work
                 copy.watched = watchIndex.contains(work)
                 return copy
             }
+            published[list.id] = Array(stamped.prefix(Self.rowDisplayLimit))
+            // 候选池使用同一行的更深处（最多 50 条），首页展示仍是前 20 条。
+            publishedPool[list.id] = Array(stamped.prefix(Self.rowFetchLimit))
         }
         rows = published
+        poolRows = publishedPool
         refreshDerived(profile: profile)
     }
 
@@ -204,6 +220,13 @@ final class PosterWallModel: ObservableObject {
         currentProfile = profile
         watchIndex = WatchIndex(watched)
         rows = rows.mapValues { list in
+            list.map { work in
+                var copy = work
+                copy.watched = watched.contains(work)
+                return copy
+            }
+        }
+        poolRows = poolRows.mapValues { list in
             list.map { work in
                 var copy = work
                 copy.watched = watched.contains(work)
@@ -240,11 +263,13 @@ final class PosterWallModel: ObservableObject {
 
     /// 主推卡 + 为你推荐：都从当前已到的行里算。
     ///
-    /// 「为你推荐」的候选池上限。首页与「全部」页**共用同一份池与同一套排序**，
-    /// 所以两边一定看到同一组节目、同一顺序（用户 2026-12-12 报过两边不一致）。
-    private static let recommendPoolSize = 80
+    /// 「为你推荐」的候选池上限。首页与「全部」页共用同一份池与同一套排序。
+    private static let recommendPoolSize = 160
     /// 「为你推荐」首页展示条数。
     static let recommendHomeLimit = 20
+    /// 每次「换一批」向下翻的条数。取 50 与每页抓取上限一致，
+    /// 保证 Douban（offset 分页）与 IMDb/TMDB（页码分页）都能真正翻到下一页。
+    private static let poolRefreshStride = 50
 
     /// 主推卡 + 为你推荐：都从当前已到的行里算。
     ///
@@ -270,11 +295,10 @@ final class PosterWallModel: ObservableObject {
         recommendWorks = Array(recommendPool.prefix(Self.recommendHomeLimit))
     }
 
-    /// 「为你推荐」刷新：先尝试**重新取一遍各榜**（绕过列表缓存），再按同一套打分重排。
+    /// 「为你推荐」刷新：向每个近期栏目取**更深一页**，再从新候选里重排。
     ///
-    /// 为什么不是「把候选池旋转一段」：用户点刷新想要的是「换一批我没看过的」，
-    /// 旋转只会把同一批片子的顺序打乱。重新取榜 + 跨行去重后，候选池本身就变了；
-    /// 万一取数失败（离线 / 豆瓣限流），回退到旋转，保证按钮永远有可见反馈。
+    /// 不再重取首页展示行（那会把整页换掉），也不只在原来 20 条里旋转 ——
+    /// 用户点「换一批」时应该看到真正的新候选；深页取不到时才回退到旋转。
     func rerollRecommendations(settings: AppSettings, watched: WatchHistoryStore) async {
         let profile = settings.tasteProfile
         currentProfile = profile
@@ -284,33 +308,80 @@ final class PosterWallModel: ObservableObject {
         isLoading = true
         titleCache = [:]
         await CatalogService.shared.clearBridgeCache()
-        let lists = featuredRows.isEmpty ? enabledHomeRows(settings) : featuredRows
-        let fallback = rows
+
+        if featuredRows.isEmpty {
+            await loadFeatured(settings: settings, watched: watched, forceRefresh: true)
+            return
+        }
+
+        let refreshed = await refreshRecommendationPool(settings: settings,
+                                                        watched: watched,
+                                                        profile: profile,
+                                                        token: token)
+        guard token == generation else { return }
+        isLoading = false
+        didLoadOnce = true
+        if !refreshed {
+            // 深页取不到新内容（离线 / 源已到底）：退化为旋转，保证按钮有反馈。
+            rotateRecommendations(profile: profile)
+        }
+    }
+
+    /// 只刷新候选池：按 `poolRefreshStride` 向下取更深一页，首页 `rows` 不动。
+    private func refreshRecommendationPool(settings: AppSettings, watched: WatchHistoryStore,
+                                           profile: TasteProfile, token: Int) async -> Bool {
+        let lists = featuredRows.filter { !HomeCatalog.poolExcludedIDs.contains($0.id) }
+        guard !lists.isEmpty else { return false }
+        let nextOffset = poolRefreshOffset + Self.poolRefreshStride
+        let offset = nextOffset > 300 ? 0 : nextOffset
+        let service = self.service
+
         var arrived: [String: [CatalogWork]] = [:]
         await withTaskGroup(of: (CatalogPlaylist, [CatalogWork]).self) { group in
             for list in lists {
-                group.addTask { [service] in
-                    let page = await service.playlist(list, offset: 0,
+                group.addTask {
+                    var page = await service.playlist(list, offset: offset,
                                                       limit: Self.rowFetchLimit,
                                                       forceRefresh: true)
+                    // 深页为空（榜单只有一页）时回到第一页，至少能换一批。
+                    if page.works.isEmpty, offset > 0 {
+                        page = await service.playlist(list, offset: 0,
+                                                      limit: Self.rowFetchLimit,
+                                                      forceRefresh: true)
+                    }
                     return (list, page.works)
                 }
             }
             for await (list, works) in group {
                 guard token == generation else { return }
                 arrived[list.id] = works
-                publish(arrived: arrived, lists: lists, profile: profile, fallback: fallback)
             }
         }
-        guard token == generation else { return }
-        isLoading = false
-        didLoadOnce = true
-        let pool = recommendedPool(profile: profile, excludingWatched: currentWatched)
-        if pool.count <= Self.recommendHomeLimit {
-            // 重新取数没有拿到更多候选（离线 / 全部命中旧缓存）：退化为旋转，
-            // 至少让用户看到「换了一批」。
-            rotateRecommendations(profile: profile)
+        guard token == generation else { return false }
+        guard arrived.values.contains(where: { !$0.isEmpty }) else { return false }
+        poolRefreshOffset = offset
+
+        var nextPool: [String: [CatalogWork]] = [:]
+        for list in lists {
+            guard let works = arrived[list.id], !works.isEmpty else { continue }
+            var rowIndex = CatalogIdentity.DedupeIndex()
+            var unique: [CatalogWork] = []
+            for work in works {
+                let titles = titles(for: work)
+                guard rowIndex.insert(work, titles: titles) else { continue }
+                unique.append(work)
+            }
+            let tuned = applyTaste(unique, profile: profile)
+            nextPool[list.id] = Array(tuned.prefix(Self.rowFetchLimit)).map { work in
+                var copy = work
+                copy.watched = watchIndex.contains(work)
+                return copy
+            }
         }
+        guard token == generation else { return false }
+        poolRows = nextPool
+        rebuildRecommendations(profile: profile, watched: watched)
+        return true
     }
 
     /// 「为你推荐」刷新：候选池整体旋转一段再取前 N 条，首页同步换。
@@ -334,10 +405,13 @@ final class PosterWallModel: ObservableObject {
         var index = CatalogIdentity.DedupeIndex()
         var mix: [CatalogWork] = []
         var round = 0
+        // 经典影史榜只留在首页展示，不参与「为你推荐」；
+        // 候选池优先使用每行的深数据（最多 50 条），避免只看榜首。
+        let eligible = featuredRows.filter { !HomeCatalog.poolExcludedIDs.contains($0.id) }
         while mix.count < Self.recommendPoolSize {
             var added = false
-            for list in featuredRows {
-                guard let works = rows[list.id], round < works.count else { continue }
+            for list in eligible {
+                guard let works = poolRows[list.id] ?? rows[list.id], round < works.count else { continue }
                 let work = works[round]
                 guard !watched.contains(work) else { continue }
                 if index.insert(work, titles: titles(for: work)) {
@@ -349,7 +423,44 @@ final class PosterWallModel: ObservableObject {
             guard added else { break }
             round += 1
         }
-        return applyTaste(mix, profile: profile)
+        return rankRecommendations(mix, profile: profile)
+    }
+
+    /// 推荐池排序：**即使口味为空也按近期优先**，再叠加口味、评分与评价人数。
+    /// 旧的 `applyTaste` 在空口味下会原样返回，导致「为你推荐」= 各榜榜首轮播。
+    private func rankRecommendations(_ works: [CatalogWork], profile: TasteProfile) -> [CatalogWork] {
+        let blocked = Set(profile.blockedGenres)
+        let filtered = works.filter { work in
+            !work.genres.contains(where: { blocked.contains($0) })
+        }
+        let scorer = TasteScorer(profile: profile)
+        let currentYear = Calendar(identifier: .gregorian).component(.year, from: Date())
+        return filtered.sorted { lhs, rhs in
+            let l = recommendationScore(lhs, scorer: scorer, currentYear: currentYear)
+            let r = recommendationScore(rhs, scorer: scorer, currentYear: currentYear)
+            if l != r { return l > r }
+            if (lhs.rating ?? 0) != (rhs.rating ?? 0) { return (lhs.rating ?? 0) > (rhs.rating ?? 0) }
+            if (lhs.ratingCount ?? 0) != (rhs.ratingCount ?? 0) {
+                return (lhs.ratingCount ?? 0) > (rhs.ratingCount ?? 0)
+            }
+            return lhs.id < rhs.id
+        }
+    }
+
+    private func recommendationScore(_ work: CatalogWork, scorer: TasteScorer,
+                                     currentYear: Int) -> Double {
+        var score = scorer.score(work)
+        guard let year = work.year else { return score }
+        if year >= currentYear {
+            score += 3
+        } else if year >= currentYear - 1 {
+            score += 2
+        } else if year >= currentYear - 2 {
+            score += 1
+        } else if year >= currentYear - 5 {
+            score += 0.4
+        }
+        return score
     }
 
     /// 主推卡：按 `HomeCatalog.heroPriority` 取第一个有内容的行。

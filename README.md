@@ -3,7 +3,7 @@
 一个 **iOS 17+ / macOS 14+ 的跨平台 TVBox 播放器**，SwiftUI 原生实现。
 导入你自己的 TVBox 订阅（JSON/XML、JS 源或 Emby），即可浏览、搜索、播放与投屏。
 
-> 当前版本 **3.0.3**。**不内置片源**，需自备订阅；鸿蒙旧版已归档到 [`harmony-archive/`](harmony-archive/HANDOFF-总览.md)，不再维护。
+> 当前版本 **3.0.4**。**不内置片源**，需自备订阅；鸿蒙旧版已归档到 [`harmony-archive/`](harmony-archive/HANDOFF-总览.md)，不再维护。
 
 ---
 
@@ -44,8 +44,14 @@
 
 ### 第 1 步：安装 App
 
-App 需自行编译安装（App Store 上没有）。按 [从源码构建](#从源码构建)，
-用自己的 Apple ID 签名后安装到 **iPhone / iPad 真机**；macOS 版本机直接运行。
+App 不上架 App Store，需要用 **Xcode 编译并安装到你的 iPhone / iPad 真机**：
+
+1. 打开 `ios/RRVideo.xcodeproj`（首次先按 [从源码构建](#从源码构建) 跑一次 `xcodegen generate`）；
+2. Scheme 选 `RRVideo`，运行目标选你自己的 iPhone / iPad；
+3. 在 Signing 里选择自己的 Apple ID / Team，点 **Run**；
+4. 首次安装后若提示「未受信任的开发者」，到手机 **设置 → 通用 → VPN 与设备管理** 里信任即可。
+
+macOS 版在 Xcode 里选 `RRVideoMac` 直接运行即可。
 
 ### 第 2 步：准备一份片源配置
 
@@ -221,6 +227,15 @@ xcodegen generate                # 生成 RRVideo.xcodeproj（生成物，不要
 
 两个 VLC 二进制**不能互相替代**；任一没下载时工程仍能编译，只是对应平台的
 VLC 内核退化为空实现（`canImport` 为假，AVPlayer 内核正常工作）。
+
+### 用 Xcode 安装到手机
+
+1. 用 Xcode 打开 `ios/RRVideo.xcodeproj`；
+2. Target 选 `RRVideo` → Signing & Capabilities，选择你自己的 Team；
+3. 顶部运行目标选择已连接的 iPhone / iPad，点 **Run**；
+4. 首次安装后按手机提示信任开发者证书。
+
+下面的命令行方式适合自动化；手动安装直接用 Xcode 更简单。
 
 编译 iOS 并安装到你的 iPhone / iPad：
 

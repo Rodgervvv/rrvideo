@@ -146,14 +146,15 @@ struct DoubanProvider: CatalogProvider {
         return CatalogPage(works: works, hasMore: next < (total ?? next + 1), total: total)
     }
 
-    /// 标签取值：地区 → 内容形态标签 → `query.tags`。剧集优先 `doubanTVTag`（韩剧 / 美剧 / 国产剧）。
+    /// 标签取值：地区 → 内容形态标签 → `query.tags`（支持 `电影,2026` 这种组合）。
     private func tagValue(_ query: CatalogQuery, isTV: Bool) -> String {
         if let region = query.regions.first, let option = CatalogTaxonomy.region(named: region) {
             let tag = isTV ? (option.doubanTVTag ?? option.doubanTag ?? region)
                            : (option.doubanTag ?? region)
             if !tag.isEmpty { return tag }
         }
-        if let first = query.tags.first, !first.isEmpty { return first }
+        let tags = query.tags.filter { !$0.isEmpty }
+        if !tags.isEmpty { return tags.joined(separator: ",") }
         return ""
     }
 
