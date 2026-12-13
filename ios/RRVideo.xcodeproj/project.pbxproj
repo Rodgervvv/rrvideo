@@ -40,6 +40,7 @@
 		191DDED169FE6BA52106BE1A /* TabBarAnimator.swift in Sources */ = {isa = PBXBuildFile; fileRef = EA258E3A74EDDCD251261E16 /* TabBarAnimator.swift */; };
 		1AF6F8E6F78C6A22956B51E4 /* DeviceBattery.swift in Sources */ = {isa = PBXBuildFile; fileRef = 77FC78F2DDEF50F506225629 /* DeviceBattery.swift */; };
 		1B499C7744CB5669D8EBC38C /* SourceCatalog.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3CA9B20A9869F051B622A664 /* SourceCatalog.swift */; };
+		1B7B0E014138C786FD8EB015 /* MacInspector.swift in Sources */ = {isa = PBXBuildFile; fileRef = BD093F85F96ABB14F146D7D7 /* MacInspector.swift */; };
 		1BE9E3AD90C205DAC95B911F /* CatalogModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = A94AF1284EF65F4D7B4AF485 /* CatalogModels.swift */; };
 		1C80AF919F9341520E25B1DD /* cutils.c in Sources */ = {isa = PBXBuildFile; fileRef = 410090082EDFDE4F80823050 /* cutils.c */; };
 		1D16531948BB006EEDFDC744 /* TextCJK.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4AF3BA498249411945144383 /* TextCJK.swift */; };
@@ -237,6 +238,7 @@
 		E035268BA4A0FA0970AC227B /* AppRuntime.swift in Sources */ = {isa = PBXBuildFile; fileRef = B787CD5C35163B5912B5118F /* AppRuntime.swift */; };
 		E2BA1B2463226EC8C026FD6F /* VLCKit-COPYING.txt in Resources */ = {isa = PBXBuildFile; fileRef = DC070DA61BD92C04535D1A95 /* VLCKit-COPYING.txt */; };
 		E30263CFFEAF7425A98E9A26 /* CategoryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4F4454C14626D4E1AF91D31E /* CategoryView.swift */; };
+		E3AFF3D5C1CDAD2237F81284 /* MacInspector.swift in Sources */ = {isa = PBXBuildFile; fileRef = BD093F85F96ABB14F146D7D7 /* MacInspector.swift */; };
 		E554CB47997863C359DD108F /* NetworkClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8C7C9E5D16CDCD9EA80F279E /* NetworkClient.swift */; };
 		E60C352142FB8E61AEEC86BF /* CatalogResolver.swift in Sources */ = {isa = PBXBuildFile; fileRef = B6D2E87FD472DD39B659C9E2 /* CatalogResolver.swift */; };
 		E6D8E8BA39377F373B11C198 /* PosterImage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 60AAB6C6AC4C42A6391A9272 /* PosterImage.swift */; };
@@ -427,6 +429,7 @@
 		B787CD5C35163B5912B5118F /* AppRuntime.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppRuntime.swift; sourceTree = "<group>"; };
 		BB00747289C8D89759BC0E29 /* JSHostHTTP.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = JSHostHTTP.swift; sourceTree = "<group>"; };
 		BB6E5DAE728F284F97BE95BA /* SourcePlanner.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SourcePlanner.swift; sourceTree = "<group>"; };
+		BD093F85F96ABB14F146D7D7 /* MacInspector.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacInspector.swift; sourceTree = "<group>"; };
 		C1BE4147A929CF13AEF6C8FF /* Persistence.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Persistence.swift; sourceTree = "<group>"; };
 		C4E646FE783418C964F6152A /* cutils.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = cutils.h; sourceTree = "<group>"; };
 		C57BD4D84164AC8DD50D86B4 /* quickjs-atom.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = "quickjs-atom.h"; sourceTree = "<group>"; };
@@ -501,6 +504,7 @@
 				59A898E56ADD2F19A26CFCA0 /* DetailView.swift */,
 				81CC1A5C2D8CA1C272D569DF /* HomeFeedModel.swift */,
 				F60A165E5C4FFCE1B415807F /* HomeView.swift */,
+				BD093F85F96ABB14F146D7D7 /* MacInspector.swift */,
 				90042BE03407418F9449D28A /* MacShell.swift */,
 				7B03BC5796C2F95B93E4120B /* MediaTypeCatalog.swift */,
 				E9B9FA36092CEED579630652 /* MineView.swift */,
@@ -982,6 +986,7 @@
 				C1EA09DE3703B6BFBA0B781A /* JSSpider.swift in Sources */,
 				7E1FDB486692BB091B3E4894 /* LANAddress.swift in Sources */,
 				D1FBD06F4154E2BA9E9BC030 /* MacApp.swift in Sources */,
+				1B7B0E014138C786FD8EB015 /* MacInspector.swift in Sources */,
 				5C99FC2AA7695FA8F13230DB /* MacShell.swift in Sources */,
 				2954756B7A1945A017880413 /* MacSwiftUIShim.swift in Sources */,
 				160B2DA30346CD6D91B50F6E /* MediaTypeCatalog.swift in Sources */,
@@ -1118,6 +1123,7 @@
 				464FE9091609C262BFEF4CFF /* JSSpider.swift in Sources */,
 				F628D94BF4781DDC7E8360D1 /* LANAddress.swift in Sources */,
 				15FBFC249DB80C86F7F7CBB6 /* MacApp.swift in Sources */,
+				E3AFF3D5C1CDAD2237F81284 /* MacInspector.swift in Sources */,
 				769E56C5767E1F1D2AD307B1 /* MacShell.swift in Sources */,
 				D43CD06692F7E6A113607137 /* MacSwiftUIShim.swift in Sources */,
 				53F1B3E50826F62D9C6E39FE /* MediaTypeCatalog.swift in Sources */,
@@ -1262,7 +1268,7 @@
 		3004064801AFEB49683101E3 /* Release */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
-				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIconMac;
 				CODE_SIGN_ENTITLEMENTS = RRVideo/Resources/RRVideoMac.entitlements;
 				COMBINE_HIDPI_IMAGES = YES;
 				ENABLE_HARDENED_RUNTIME = YES;
@@ -1357,7 +1363,7 @@
 		9F0FDA7017D2656C308D460E /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
-				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIconMac;
 				CODE_SIGN_ENTITLEMENTS = RRVideo/Resources/RRVideoMac.entitlements;
 				COMBINE_HIDPI_IMAGES = YES;
 				ENABLE_HARDENED_RUNTIME = YES;

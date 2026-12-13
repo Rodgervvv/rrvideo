@@ -86,6 +86,12 @@ final class AppRouter: ObservableObject {
     /// macOS 侧栏当前选中项（iOS 不使用）。
     @Published var macSelection: String?
 
+    #if os(macOS)
+    /// macOS 壳层接管导航：返回 true 表示壳层已处理（不再走共享的 `path`）。
+    /// 壳层据此实现「按侧栏条目分栈」与「≥1280pt 时点海报回填检查器」。
+    var macNavigationHandler: ((MacNavigationAction) -> Bool)?
+    #endif
+
     /// 当前选中 Tab 的栈，`push` / `pop` 都作用在它上面。
     var path: [Route] {
         get { path(for: tab) }
@@ -114,19 +120,60 @@ final class AppRouter: ObservableObject {
     }
 
     func push(_ route: Route) {
+        #if os(macOS)
+        // macOS：导航由壳层接管（侧栏分栈 + 三栏检查器回填）。
+        if let macNavigationHandler, macNavigationHandler(.push(route)) { return }
+        #endif
         path.append(route)
     }
 
     func pop() {
+        #if os(macOS)
+        if let macNavigationHandler, macNavigationHandler(.pop) { return }
+        #endif
         guard !path.isEmpty else { return }
         path.removeLast()
     }
 
     func popToRoot() {
+        #if os(macOS)
+        if let macNavigationHandler, macNavigationHandler(.popToRoot) { return }
+        #endif
         path.removeAll()
     }
 
     func replaceTop(_ route: Route) {
+        #if os(macOS)
+        if let macNavigationHandler, macNavigationHandler(.replaceTop(route)) { return }
+        #endif
         if path.isEmpty { path = [route] } else { path[path.count - 1] = route }
     }
 }
+
+#if os(macOS)
+extension AppRouter {
+    /// DEBUG 自检：直接驱动一次「点海报回填检查器」，用于渲染截图。
+    /// `-snapshotInspector` 后面可跟 `-inspectorTitle <片名>`；不跟就用当前首页第一张。
+    func debugPresentInspector(action args: [String]) {
+        var movie = Movie()
+        movie.vodId = "inspector"
+        movie.name = "检查器自检"
+        movie.year = "2026"
+        movie.area = "大陆"
+        movie.typeName = "剧情"
+        movie.siteKey = ""
+        if let index = args.firstIndex(of: "-inspectorTitle"), args.indices.contains(index + 1) {
+            movie.name = args[index + 1]
+        }
+        push(.detail(movie))
+    }
+}
+
+/// macOS 壳层接管的导航动作。
+enum MacNavigationAction {
+    case push(Route)
+    case pop
+    case popToRoot
+    case replaceTop(Route)
+}
+#endif

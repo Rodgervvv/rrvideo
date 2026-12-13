@@ -97,6 +97,11 @@ struct MacRootView: View {
     @State private var showSplash = true
     @State private var sidebarWidth: CGFloat = 200
     @State private var dragStartWidth: CGFloat = 200
+    /// 检查器：三栏形态（≥1280pt）回填的影片。
+    @State private var inspectorMovie: Movie?
+    @State private var windowWidth: CGFloat = 1280
+    @State private var inspectorWidth: CGFloat = 360
+    @State private var dragStartInspectorWidth: CGFloat = 360
 
     var body: some View {
         // ★不用 `NavigationSplitView`：它的侧栏列是系统 NSVisualEffectView（.sidebar 材质），
@@ -125,6 +130,34 @@ struct MacRootView: View {
                 }
             detail
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+            if let movie = inspectorMovie, windowWidth >= 1280 {
+                Rectangle()
+                    .fill(AppTheme.divider)
+                    .frame(width: 1)
+                    .overlay {
+                        Rectangle().fill(Color.clear).frame(width: 9)
+                            .contentShape(Rectangle())
+                            .onHover { inside in
+                                if inside { NSCursor.resizeLeftRight.push() } else { NSCursor.pop() }
+                            }
+                            .gesture(
+                                DragGesture()
+                                    .onChanged { value in
+                                        inspectorWidth = min(520, max(320, dragStartInspectorWidth - value.translation.width))
+                                    }
+                                    .onEnded { _ in dragStartInspectorWidth = inspectorWidth }
+                            )
+                    }
+                MacInspector(movie: movie)
+                    .frame(width: inspectorWidth)
+                    .transition(.move(edge: .trailing).combined(with: .opacity))
+            }
+        }
+        .onGeometryChange(for: CGFloat.self) { proxy in
+            proxy.size.width
+        } action: { width in
+            windowWidth = width
+            if width < 1280 { inspectorMovie = nil }
         }
         .background(AppTheme.background)
         .overlay(DialogOverlay())
@@ -147,17 +180,30 @@ struct MacRootView: View {
         }
         .onChange(of: router.macSelection) { _, newValue in
             if let newValue, let item = MacSidebarItem(rawValue: newValue) {
-                shell.selection = item
+                select(item)
             }
+        }
+        .onAppear {
+            // 壳层接管路由：按侧栏条目分栈；三栏可用时点海报回填检查器。
+            router.macNavigationHandler = { action in
+                handleNavigation(action)
+            }
+        }
+        .onDisappear {
+            router.macNavigationHandler = nil
         }
         // 播放器窗口：`isFullPlayerPresented` 是唯一开关。
         // 打开 → openWindow；停止（host.stop() 会把它置 false）→ dismissWindow。
         .onChange(of: playback.isFullPlayerPresented) { _, presented in
+            PlaybackSessionFlag.hasActiveSession = presented
             if presented {
                 openWindow(id: MacWindowID.player)
             } else {
                 dismissWindow(id: MacWindowID.player)
             }
+        }
+        .onAppear {
+            PlaybackSessionFlag.hasActiveSession = playback.isFullPlayerPresented
         }
     }
 
@@ -220,8 +266,7 @@ struct MacRootView: View {
 
     private func sidebarRow(_ item: MacSidebarItem) -> some View {
         Button {
-            shell.selection = item
-            if item == .search { shell.searchFocusToken += 1 }
+            select(item)
         } label: {
             HStack(spacing: 9) {
                 Image(systemName: item.symbol)
@@ -258,7 +303,7 @@ struct MacRootView: View {
             }
         case .search:
             NavigationStack(path: shell.path(for: .search)) {
-                SearchView()
+                SearchView(focusRequest: shell.searchFocusToken)
                     .navigationDestination(for: Route.self) { RouteDestination(route: $0) }
             }
         case .watchlist:
@@ -277,6 +322,44 @@ struct MacRootView: View {
                     .navigationDestination(for: Route.self) { RouteDestination(route: $0) }
             }
         }
+    }
+
+    /// 路由分发：push(.detail) 在三栏形态下改为回填检查器，其余进当前条目的栈。
+    private func handleNavigation(_ action: MacNavigationAction) -> Bool {
+        switch action {
+        case .push(let route):
+            // 详情类入口（`router.push(.detail)`）是三栏检查器的唯一天然落点。
+            if case .detail(let movie) = route, windowWidth >= 1280 {
+                withAnimation(.easeOut(duration: 0.18)) { inspectorMovie = movie }
+                return true
+            }
+            // 有些页面（搜索/片单）本身不在侧栏里：就近推到「发现」栈，保持可返回。
+            shell.path(for: shell.selection).wrappedValue.append(route)
+            return true
+        case .pop:
+            let binding = shell.path(for: shell.selection)
+            if !binding.wrappedValue.isEmpty {
+                binding.wrappedValue.removeLast()
+            }
+            return true
+        case .popToRoot:
+            shell.path(for: shell.selection).wrappedValue.removeAll()
+            return true
+        case .replaceTop(let route):
+            let binding = shell.path(for: shell.selection)
+            if binding.wrappedValue.isEmpty {
+                binding.wrappedValue = [route]
+            } else {
+                binding.wrappedValue[binding.wrappedValue.count - 1] = route
+            }
+            return true
+        }
+    }
+
+    private func select(_ item: MacSidebarItem) {
+        shell.selection = item
+        // 搜索是「聚焦」语义：每次选中都把光标送回输入框（即使已经停在这一页）。
+        if item == .search { shell.searchFocusToken += 1 }
     }
 
     private func showSettingsWindow() {

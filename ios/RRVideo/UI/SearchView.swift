@@ -241,6 +241,8 @@ struct SearchView: View {
     @State private var sort: SearchSort = .relevance
     /// 搜索框焦点（原生 FocusState）：键盘弹出/收起、自动聚焦都由它驱动。
     @FocusState private var fieldFocused: Bool
+    /// macOS：侧栏点「搜索」或按 ⌘2 时递增，用来把焦点抢到搜索框。
+    var focusRequest: Int = 0
 
     private enum Mode: String, CaseIterable {
         case grouped = "按片"
@@ -269,6 +271,10 @@ struct SearchView: View {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
                     fieldFocused = true
                 }
+            }
+            // macOS：侧栏「搜索」/ ⌘2 每次都重新抢焦点（页面已经停在搜索时也要生效）。
+            .onChange(of: focusRequest) { _, _ in
+                fieldFocused = true
             }
     }
 

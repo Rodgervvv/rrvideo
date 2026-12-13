@@ -4,10 +4,11 @@
 把一份 TVBox 订阅配置（CMS JSON/XML、type3 JS 源、Emby 媒体服务器）导入 App，
 就能浏览分类、全源搜索、聚合详情、起播、投屏。
 
-> 当前版本 **2.3.0**。仓库**不内置任何片源** —— 导入你自己的订阅地址后才有内容，
+> 当前版本 **3.0.1**。仓库**不内置任何片源** —— 导入你自己的订阅地址后才有内容，
 > 详见 [新手引导](#新手引导从零到能播) 与 [常见问题](#常见问题)。
 >
-> 本仓库现在只维护 **iOS** 一端。早期并行开发的鸿蒙 ArkTS 版已整体归档到
+> 本仓库同时维护 **iOS** 与 **macOS** 两端（同一份 SwiftUI 源码，平台差异收在
+> `ios/RRVideo/Platform/`）。早期并行开发的鸿蒙 ArkTS 版已整体归档到
 > [`harmony-archive/`](harmony-archive/HANDOFF-总览.md)，只读保留、不参与构建。
 
 ---
@@ -242,6 +243,17 @@ xcodebuild -project RRVideo.xcodeproj -scheme RRVideoMac \
   -configuration Debug -destination 'platform=macOS' \
   -derivedDataPath ./build/mac build
 ```
+
+打包 macOS 版（Release → 签名 → 可选公证 → zip）：
+
+```bash
+bash scripts/build-mac.sh              # 本机自用（开发证书）
+bash scripts/build-mac.sh --notarize   # 分发用（需要 Developer ID Application 证书）
+```
+
+`--notarize` 需要先存一次 notarytool 凭据：
+`xcrun notarytool store-credentials rrvideo-notary --apple-id <ID> --team-id <TEAM> --password <专用密码>`。
+仓库不保存任何凭据；没有 Developer ID 证书时脚本会明确报错并提示当前可用身份。
 
 > 首次需要在 Xcode 里打开工程 → Target `RRVideo` / `RRVideoMac` → Signing → 选你自己的 Team，
 > 或改 `project.yml` 里的 `DEVELOPMENT_TEAM`。仓库里的 Team ID 不是你的，签名会失败。

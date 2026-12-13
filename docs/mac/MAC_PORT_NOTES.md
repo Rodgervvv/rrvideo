@@ -86,10 +86,22 @@ ios/RRVideo/Resources/RRVideoMac.entitlements
 
 两端统一 **3.0.0**（平台扩展属 major）。`Info.plist` build 6，`Info-mac.plist` build 1。
 
-## 未完成 / 下一步
+## 补齐与实测（2026-12-13 第二轮）
 
-- 广告代理（`HLSAdProxy`）在 Mac 上的入站监听尚未实测（entitlements 已开 network.server）。
-- DLNA 发现与投屏在 Mac 上尚未实测（逻辑复用，地址来源已修）。
-- 菜单栏「播放」菜单的 Space 快捷键在非播放器窗口是否正确不劫持，尚未逐项验证。
-- 三栏检查器（≥1280pt）首期未做，详情仍走推送页（方案 §4.1 的后续项）。
-- 打包分发（Developer ID + notarytool）未做。
+| 项 | 结果 |
+| --- | --- |
+| 启动崩溃 | 唯一报告是首版 `RRVideoMacApp.init()` 里写 `NSApp.appearance`（NSApp 尚为 nil 的隐式解包）→ `EXC_BREAKPOINT`。04:15 已修；本轮再把外观锁到 `applicationDidFinishLaunching`，并加启动残留播放器窗口收敛（`PlaybackSessionFlag`） |
+| 广告代理 | ✅ 实测：起播带 6 段 `/adjump/` 广告的清单，上游只收到 `seg*.ts` 请求，**从未请求任何广告分片** |
+| DLNA 发现 | ✅ 实测：`-dlnaSelfTest` 发现局域网真实设备「Rodger的大屏」 |
+| ⌘F / ⌘2 / 聚焦 | ✅ 实测：⌘2 切到搜索并自动把光标放进输入框；直接敲键盘即写入搜索框并发起检索 |
+| Space 不劫持 | ✅ 实测：主窗口里 Space 正常作为文字输入 |
+| 三栏检查器 | ✅ 实现 + 截图：≥1280pt 点海报回填右侧检查器（海报/标题/评分/播放/来源/相似/简介），「打开完整详情」进整页 |
+| App 图标 | ✅ `AppIconMac.appiconset`（16–512 @1x/2x），由现有 1024 图标生成 |
+| 打包 | ✅ `scripts/build-mac.sh`：Release 归档 → 签名 → 校验 → zip；Release 产物已实测启动 |
+| 公证 | ⚠️ 脚本已就绪（`--notarize`），但本机只有 Apple Development 证书、没有 Developer ID，无法实际跑公证 |
+
+### 剩余未做（都有明确的阻塞原因）
+
+- **公证**：需要 Developer ID Application 证书 + notarytool 凭据（属账户/证书，不是代码）。
+- 三栏检查器只在「点海报」路径生效；搜索结果的「直接起播」路径仍走播放器窗口 —— 与 iOS 一致。
+

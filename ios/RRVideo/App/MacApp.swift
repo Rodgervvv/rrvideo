@@ -53,6 +53,19 @@ struct RRVideoMacApp: App {
                             playback.debugStart(urlString: args[index + 1])
                         }
                     }
+                    // `--args -dlnaSelfTest`：跑一次 DLNA 发现，把结果打到 stderr。
+                    if args.contains("-dlnaSelfTest") {
+                        DLNACaster.shared.discover { devices in
+                            let summary = devices.map { "\($0.name) [\($0.id)]" }.joined(separator: " | ")
+                            print("[dlna] found \(devices.count): \(summary)")
+                        }
+                    }
+                    // `--args -snapshotInspector`：三栏检查器渲染自检。
+                    if args.contains("-snapshotInspector") {
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+                            router.debugPresentInspector(action: args)
+                        }
+                    }
                     #endif
                 }
         }
@@ -99,18 +112,50 @@ enum MacWindowID {
 }
 
 /// 应用级外观：整个进程固定深色（与 iOS 的「统一夜间模式」一致）。
+///
+/// ★★不要把 `NSApp.appearance = ...` 写回 `RRVideoMacApp.init()`：
+///   第一版就是那样写，`NSApp` 在 App init 阶段还是 nil 的隐式解包可选值，
+///   进程启动即 `_assertionFailure`（EXC_BREAKPOINT）——「解锁后打开就崩」的根因。
+///   `applicationDidFinishLaunching` 是唯一保证 NSApp 已就绪的时机。
 final class MacAppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
+        RLog.playback.info("mac launch: didFinishLaunching")
         NSApp.appearance = NSAppearance(named: .darkAqua)
         for window in NSApp.windows {
             window.appearance = NSAppearance(named: .darkAqua)
             window.backgroundColor = .black
+        }
+        // 启动期兜底：窗口恢复（WindowRestoration）可能重建出「没有播放请求的播放器窗口」。
+        // 那种窗口一旦上屏，PlayerScreen 会读空 request —— 这里在启动后一拍统一收敛。
+        DispatchQueue.main.async {
+            Self.closeOrphanPlayerWindows()
+        }
+    }
+
+    /// 关掉没有播放请求的播放器窗口（窗口恢复 / 上次异常退出留下的残影）。
+    static func closeOrphanPlayerWindows() {
+        guard !PlaybackSessionFlag.hasActiveSession else { return }
+        for window in NSApp.windows where window.identifier?.rawValue.contains(MacWindowID.player) == true {
+            window.close()
         }
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
         true
     }
+
+    /// ★本条让「窗口全关后 App 退出」，但播放器窗口与主窗口互不依赖：
+    ///   关主窗口时若播放器还开着，进程继续跑；关最后一个窗口才退出。
+    func applicationWillTerminate(_ notification: Notification) {
+        RLog.playback.info("mac terminate")
+        PlaybackSessionFlag.hasActiveSession = false
+    }
+}
+
+/// 轻量会话标记：让 AppDelegate 不需要强持有 PlaybackHost（避免启动顺序环）。
+/// 真实值由 `MacRootView` 在 `isFullPlayerPresented` 变化时同步。
+enum PlaybackSessionFlag {
+    nonisolated(unsafe) static var hasActiveSession = false
 }
 
 #if DEBUG
@@ -185,7 +230,16 @@ struct MacCommands: Commands {
                 .disabled(!playback.isFullPlayerPresented)
         }
 
+        // 搜索（⌘F）与侧栏五项（⌘1–⌘5）。
+        // ⌘F 与 ⌘2 都指向搜索页；前者是「搜索」这个动作的通用快捷键，
+        // 后者是侧栏位置。两者都通过 `macSelection` 路由，壳层负责抢焦点。
+        CommandGroup(replacing: .textEditing) {}
         CommandGroup(after: .sidebar) {
+            Divider()
+            Button("聚焦搜索") {
+                router.macSelection = MacSidebarItem.search.rawValue
+            }
+            .keyboardShortcut("f", modifiers: .command)
             Divider()
             ForEach(MacSidebarItem.allCases) { item in
                 Button(item.title) {
