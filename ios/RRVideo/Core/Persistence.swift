@@ -4,19 +4,20 @@ import Security
 enum KeychainStore {
     private static let service = "com.rodger.rrvideo.ios"
 
-    static func save(_ value: String, key: String) {
-        guard let data = value.data(using: .utf8) else { return }
+    @discardableResult
+    static func save(_ value: String, key: String) -> Bool {
+        guard let data = value.data(using: .utf8) else { return false }
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
             kSecAttrAccount as String: key
         ]
-        SecItemDelete(query as CFDictionary)
-        guard !value.isEmpty else { return }
+        let deleted = SecItemDelete(query as CFDictionary)
+        guard !value.isEmpty else { return deleted == errSecSuccess || deleted == errSecItemNotFound }
         var item = query
         item[kSecValueData as String] = data
         item[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
-        SecItemAdd(item as CFDictionary, nil)
+        return SecItemAdd(item as CFDictionary, nil) == errSecSuccess
     }
 
     static func load(key: String) -> String {

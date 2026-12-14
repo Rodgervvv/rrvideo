@@ -396,8 +396,9 @@ final class HLSAdProxy: @unchecked Sendable {
     ///   其余（`EXT-X-KEY` 的密钥、`EXT-X-MAP` 的 init 段）走 `/s/`。
     private static func rewrite(text: String, base: String, isMaster: Bool) -> String {
         var out: [String] = []
-        out.reserveCapacity(text.components(separatedBy: "\n").count + 8)
-        for rawLine in text.components(separatedBy: "\n") {
+        let lines = text.components(separatedBy: "\n")
+        out.reserveCapacity(lines.count + 8)
+        for rawLine in lines {
             var ln = rawLine
             if ln.hasSuffix("\r") { ln.removeLast() }
             let t = ln.trimmingCharacters(in: .whitespaces)

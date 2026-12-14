@@ -296,9 +296,18 @@ enum CatalogIdentity {
 
     private enum BracketDecision { case drop, keep }
 
+    // iOS 只共享已编译的表达式，不共用片源去噪和目录身份规则。
+    private static func expression(_ pattern: String, options: NSRegularExpression.Options = []) -> NSRegularExpression? {
+        #if os(iOS)
+        return TitleKey.compiledRegex(pattern, options: options)
+        #else
+        return try? NSRegularExpression(pattern: pattern, options: options)
+        #endif
+    }
+
     private static func stripBrackets(_ text: String,
                                       decide: (String) -> BracketDecision) -> String {
-        guard let regex = try? NSRegularExpression(pattern: bracketPattern) else { return text }
+        guard let regex = expression(bracketPattern) else { return text }
         var output = ""
         var cursor = text.startIndex
         let ns = text as NSString
@@ -340,7 +349,7 @@ enum CatalogIdentity {
         // 独立的 S N → 第N季（前后不能贴着字母数字）
         text = replace(text, pattern: #"(^|[^0-9a-zA-Z])s\s*([0-9]{1,2})($|[^0-9a-zA-Z])"#,
                        options: .caseInsensitive, template: "$1第$2季$3")
-        guard let regex = try? NSRegularExpression(pattern: #"第([0-9]+|[一二三四五六七八九十两]+)[季部辑期]"#),
+        guard let regex = expression(#"第([0-9]+|[一二三四五六七八九十两]+)[季部辑期]"#),
               let match = regex.firstMatch(in: text,
                                            range: NSRange(location: 0, length: (text as NSString).length)),
               match.numberOfRanges > 1 else { return nil }
@@ -402,7 +411,7 @@ enum CatalogIdentity {
     private static func replace(_ text: String, pattern: String,
                                 options: NSRegularExpression.Options = [],
                                 template: String = "") -> String {
-        guard let regex = try? NSRegularExpression(pattern: pattern, options: options) else { return text }
+        guard let regex = expression(pattern, options: options) else { return text }
         let range = NSRange(location: 0, length: (text as NSString).length)
         return regex.stringByReplacingMatches(in: text, range: range, withTemplate: template)
     }

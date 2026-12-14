@@ -56,6 +56,12 @@ enum TitleKey {
 
     private static let regexCache = RegexCache()
 
+    #if os(iOS)
+    static func compiledRegex(_ pattern: String, options: NSRegularExpression.Options) -> NSRegularExpression? {
+        regexCache.regex(pattern, options: options)
+    }
+    #endif
+
     // MARK: - 词表
 
     /// 结尾噪词（按长度降序，保证「国语版」先于「国语」被剥离）

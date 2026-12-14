@@ -89,6 +89,8 @@ final class SourceService: @unchecked Sendable {
                 defer { box.ms = Int(Date().timeIntervalSince(started) * 1000) }
                 return try await work()
             }
+            // 有些源会把取消包装成空列表。保留返回值，但不让它清零真实的失败记录。
+            if Task.isCancelled { return value }
             let latency = box.ms
             #if DEBUG
             print("[src] \(site.key) OK \(latency)ms")
@@ -96,6 +98,8 @@ final class SourceService: @unchecked Sendable {
             SourceHealthStore.shared.recordSuccess(key: site.key, latencyMs: latency)
             return value
         } catch {
+            // 用户收起页面或搜索够数后取消，不是站点失败。调度槽已由 run 归还。
+            if Task.isCancelled || error is CancellationError { throw error }
             let failureClass = (error as? RRVideoError)?.failureClass ?? "net"
             SourceHealthStore.shared.recordFailure(key: site.key,
                                                    failureClass: failureClass,

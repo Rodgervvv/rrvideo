@@ -3,7 +3,11 @@ import Combine
 
 @MainActor
 final class AppStore: ObservableObject {
-    @Published private(set) var configs: [ConfigEntry]
+    /// 仅复用已脱敏的值快照。包括嵌套站点在内的配置写入都会触发 didSet。
+    private var persistedConfigs: [ConfigEntry]?
+    @Published private(set) var configs: [ConfigEntry] {
+        didSet { persistedConfigs = nil }
+    }
     @Published private(set) var activeConfigID: UUID?
     @Published private(set) var activeSiteKey: String?
     @Published private(set) var favorites: [SavedMovie]
@@ -357,7 +361,7 @@ final class AppStore: ObservableObject {
 
     /// 在已有配置上切换多仓仓库：抓取新仓库并替换源，仓库表保持不变。
     func switchRepo(configID: UUID, repo: ConfigRepo) async throws {
-        guard let index = configs.firstIndex(where: { $0.id == configID }) else {
+        guard configs.contains(where: { $0.id == configID }) else {
             throw RRVideoError.unsupported("配置不存在")
         }
         let text = try await NetworkClient.shared.fetchText(urlString: repo.url, timeout: 25)
@@ -365,16 +369,21 @@ final class AppStore: ObservableObject {
             throw RRVideoError.unsupported("仓库「\(repo.name)」返回的是网页（下载页/导航页），不是配置")
         }
         let parsed = try ConfigParser.parse(text, configName: repo.name, baseURL: repo.url)
+        try applyRepo(parsed, repo: repo, configID: configID)
+    }
+
+    private func applyRepo(_ parsed: ParsedConfig, repo: ConfigRepo, configID: UUID) throws {
+        guard let index = configs.firstIndex(where: { $0.id == configID }) else {
+            throw RRVideoError.unsupported("配置不存在")
+        }
         guard parsed.sites.contains(where: \.isPlayableSource) else {
             throw RRVideoError.unsupported("仓库「\(repo.name)」只包含当前版本不支持的源")
         }
-        let keptRepos = configs[index].repos
         configs[index].sourceURL = repo.url
         configs[index].repoURL = repo.url
         configs[index].activeRepoID = SourceIdentity.repoID(for: repo.url)
         configs[index].sites = deduplicateSites(parsed.sites)
         configs[index].parseRules = parsed.parseRules
-        configs[index].repos = keptRepos
         if activeConfigID == configID {
             // ★走规划器（滞后保护 + 健康排序），不要直接取 playableSites.first。
             let input = SourcePlanner.Input(sites: configs[index].sites,
@@ -782,10 +791,13 @@ final class AppStore: ObservableObject {
             resumes.removeValue(forKey: key)
         }
         if let index = history.firstIndex(where: { $0.movie.identity == movie.identity }) {
-            history[index].episodeIndex = episodeIndex
-            history[index].positionMs = position * 1000
-            history[index].durationMs = duration * 1000
-            history[index].updatedAt = Date()
+            // 四个字段属于同一个进度事件，只发布完整的新值。
+            var item = history[index]
+            item.episodeIndex = episodeIndex
+            item.positionMs = position * 1000
+            item.durationMs = duration * 1000
+            item.updatedAt = Date()
+            history[index] = item
         }
         // 完成度 >95%：自动标记「已看过」。播完一集（或一部电影）就是看过了，
         // 不需要用户再手动点一次；被标记后推荐池会把它排除。
@@ -799,6 +811,16 @@ final class AppStore: ObservableObject {
 
     func isWatched(_ work: CatalogWork) -> Bool {
         watchHistory.contains(work)
+    }
+
+    /// 翻页和历史变更都只为这一批卡片构建一次索引；不把展示态存进目录缓存。
+    func stampWatched(_ list: [CatalogWork]) -> [CatalogWork] {
+        let index = WatchIndex(watchHistory)
+        return list.map { work in
+            var copy = work
+            copy.watched = !watchHistory.entries.isEmpty && index.contains(work)
+            return copy
+        }
     }
 
     func isWatched(_ movie: Movie) -> Bool {
@@ -851,7 +873,6 @@ final class AppStore: ObservableObject {
         var copy = watchHistory
         guard copy.mark(movie, progress: progress) else { return }
         watchHistory = copy
-        persist()
     }
 
     // MARK: - 海报墙：想看 / 收藏片单
@@ -922,25 +943,29 @@ final class AppStore: ObservableObject {
         if changed { persist() }
     }
 
-    private func persist() {
-        for config in configs {
-            for site in config.sites {
+    private func snapshotConfigs() -> [ConfigEntry] {
+        if let persistedConfigs { return persistedConfigs }
+        // 写入失败不能缓存成功状态：即使设备暂时锁定，下一次保存仍会重试。
+        var credentialsSaved = true
+        var sanitizedConfigs = configs
+        for (i, config) in configs.enumerated() {
+            for (j, site) in config.sites.enumerated() {
                 if !site.token.isEmpty {
-                    KeychainStore.save(site.token, key: KeychainStore.tokenKey(site.key))
+                    if !KeychainStore.save(site.token, key: KeychainStore.tokenKey(site.key)) { credentialsSaved = false }
+                    sanitizedConfigs[i].sites[j].token = ""
                 }
                 if !site.pass.isEmpty {
-                    KeychainStore.save(site.pass, key: KeychainStore.passwordKey(site.key))
+                    if !KeychainStore.save(site.pass, key: KeychainStore.passwordKey(site.key)) { credentialsSaved = false }
+                    sanitizedConfigs[i].sites[j].pass = ""
                 }
             }
         }
-        var sanitizedConfigs = configs
-        for configIndex in sanitizedConfigs.indices {
-            for siteIndex in sanitizedConfigs[configIndex].sites.indices {
-                sanitizedConfigs[configIndex].sites[siteIndex].token = ""
-                sanitizedConfigs[configIndex].sites[siteIndex].pass = ""
-            }
-        }
-        let snapshot = AppSnapshot(configs: sanitizedConfigs, activeConfigID: activeConfigID,
+        if credentialsSaved { persistedConfigs = sanitizedConfigs }
+        return sanitizedConfigs
+    }
+
+    private func persist() {
+        let snapshot = AppSnapshot(configs: snapshotConfigs(), activeConfigID: activeConfigID,
                                    activeSiteKey: activeSiteKey, favorites: favorites,
                                    history: history, resumes: resumes, settings: settings,
                                    watchlist: watchlist, playlistBookmarks: playlistBookmarks,

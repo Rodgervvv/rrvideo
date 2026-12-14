@@ -48,7 +48,7 @@ struct PosterGridView: View {
         .navigationBarTitleDisplayMode(.inline)
         .task { await firstLoad() }
         .onChange(of: store.watchHistory) { _, _ in
-            works = stampWatched(works)
+            works = store.stampWatched(works)
         }
     }
 
@@ -56,14 +56,6 @@ struct PosterGridView: View {
         let watched = store.toggleWatched(work)
         dialogs.showToast(watched ? "已标记看过" : "已取消标记",
                           icon: watched ? "checkmark.circle.fill" : "checkmark.circle")
-    }
-
-    private func stampWatched(_ list: [CatalogWork]) -> [CatalogWork] {
-        list.map { work in
-            var copy = work
-            copy.watched = store.isWatched(work)
-            return copy
-        }
     }
 
     private func open(_ work: CatalogWork) {
@@ -79,7 +71,7 @@ struct PosterGridView: View {
                                                         yearFrom: route.yearFrom,
                                                         yearTo: route.yearTo,
                                                         offset: 0, limit: pageSize)
-        works = stampWatched(page.works)
+        works = store.stampWatched(page.works)
         hasMore = page.hasMore
         isLoading = false
     }
@@ -95,7 +87,7 @@ struct PosterGridView: View {
                                                         offset: works.count, limit: pageSize)
         // 去重：豆瓣/ TMDB 翻页偶有重复条目，重复会撑大 id 集合、让「滚动到底」提前触发。
         let known = Set(works.map(\.id))
-        works.append(contentsOf: stampWatched(page.works).filter { !known.contains($0.id) })
+        works.append(contentsOf: store.stampWatched(page.works).filter { !known.contains($0.id) })
         hasMore = page.hasMore
         loadMore = false
     }

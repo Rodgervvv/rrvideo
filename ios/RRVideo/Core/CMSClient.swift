@@ -38,52 +38,36 @@ final class CMSClient: @unchecked Sendable {
         guard site.kind != .jsSpider, site.kind != .emby else {
             throw RRVideoError.unsupported("该源不是 CMS 源")
         }
-        let pageNumber = max(1, page)
-        var query = typeID.isEmpty ? "ac=videolist&pg=\(pageNumber)" : "ac=videolist&t=\(Self.encoded(typeID))&pg=\(pageNumber)"
-        for key in filters.keys.sorted() where !(filters[key] ?? "").isEmpty {
-            if key == "t" { continue }
-            query += "&\(key)=\(Self.encoded(filters[key] ?? ""))"
+        var query = typeID.isEmpty ? "" : "&t=\(Self.encoded(typeID))"
+        query += "&pg=\(max(1, page))"
+        for key in filters.keys.sorted() where key != "t" {
+            guard let value = filters[key], !value.isEmpty else { continue }
+            query += "&\(key)=\(Self.encoded(value))"
         }
-
-        let primary = Self.join(site.api, query)
-        do {
-            let result = try await getPage(url: primary, site: site, fresh: fresh)
-            if !result.list.isEmpty || !result.classes.isEmpty { return result }
-        } catch {
-            // Fall through to legacy endpoint, matching the ArkTS client.
+        return try await pageWithFallback(site, query: query, fresh: fresh) {
+            !$0.list.isEmpty || !$0.classes.isEmpty
         }
-
-        var legacyQuery = typeID.isEmpty ? "ac=list&pg=\(pageNumber)" : "ac=list&t=\(Self.encoded(typeID))&pg=\(pageNumber)"
-        for key in filters.keys.sorted() where !(filters[key] ?? "").isEmpty {
-            if key == "t" { continue }
-            legacyQuery += "&\(key)=\(Self.encoded(filters[key] ?? ""))"
-        }
-        return try await getPage(url: Self.join(site.api, legacyQuery), site: site, fresh: fresh)
     }
 
     func detail(site: Site, id: String, fresh: Bool = false) async throws -> Movie? {
-        let enc = Self.encoded(id)
-        if let page = try? await getPage(url: Self.join(site.api, "ac=videolist&ids=\(enc)"),
-                                         site: site, fresh: fresh), let movie = page.list.first {
-            return movie
-        }
-        let page = try await getPage(url: Self.join(site.api, "ac=detail&ids=\(enc)"),
-                                     site: site, fresh: true)
+        let page = try await pageWithFallback(site, query: "&ids=\(Self.encoded(id))",
+                                              fresh: fresh, legacy: "detail") { !$0.list.isEmpty }
         return page.list.first
     }
 
     func search(site: Site, keyword: String, page: Int = 1) async throws -> VideoPage {
-        let enc = Self.encoded(keyword)
-        let pageNumber = max(1, page)
-        do {
-            let result = try await getPage(url: Self.join(site.api, "ac=videolist&wd=\(enc)&pg=\(pageNumber)"),
-                                           site: site, fresh: true)
-            if !result.list.isEmpty { return result }
-        } catch {
-            // Legacy fallback below.
-        }
-        return try await getPage(url: Self.join(site.api, "ac=list&wd=\(enc)&pg=\(pageNumber)"),
-                                 site: site, fresh: true)
+        try await pageWithFallback(site, query: "&wd=\(Self.encoded(keyword))&pg=\(max(1, page))",
+                                   fresh: true) { !$0.list.isEmpty }
+    }
+
+    /// 三种取数复用同一组参数；详情回退始终拉新，列表可接受只有分类的响应。
+    private func pageWithFallback(_ site: Site, query: String, fresh: Bool, legacy: String = "list",
+                                  accepts: (VideoPage) -> Bool) async throws -> VideoPage {
+        if let page = try? await getPage(url: Self.join(site.api, "ac=videolist" + query),
+                                         site: site, fresh: fresh), accepts(page) { return page }
+        try Task.checkCancellation()
+        return try await getPage(url: Self.join(site.api, "ac=\(legacy)" + query),
+                                 site: site, fresh: fresh || legacy == "detail")
     }
 
     func filters(site: Site, typeID: String) async -> [FilterGroup] {

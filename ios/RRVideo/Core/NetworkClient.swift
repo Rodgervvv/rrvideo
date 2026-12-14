@@ -54,6 +54,8 @@ final class NetworkClient: @unchecked Sendable {
 
     func send(_ method: String, urlString: String, headers: [String: String] = [:],
               body: Data? = nil, timeout: TimeInterval = 20) async throws -> HTTPResult {
+        // 收起搜索、找够来源或退出详情后，不再给已取消的任务创建请求（包括旧接口回退）。
+        try Task.checkCancellation()
         guard let url = URL(string: urlString), let scheme = url.scheme?.lowercased(),
               scheme == "http" || scheme == "https" else {
             throw RRVideoError.invalidURL(urlString)

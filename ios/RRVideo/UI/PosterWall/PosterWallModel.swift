@@ -96,6 +96,19 @@ final class PosterWallModel: ObservableObject {
     /// 已看过的只读索引：`publish` 每行到达都要重扫一次全部卡片，
     /// 直接用 300 条记录线性比对会卡主线程（20 行 × 400 卡 × 300 条）。
     private var watchIndex = WatchIndex(WatchHistoryStore())
+    private var watchTitles = WatchIndex.TitleCache()
+
+    private func setHistory(_ watched: WatchHistoryStore) {
+        guard currentWatched != watched else { return }
+        currentWatched = watched
+        watchIndex = WatchIndex(watched)
+    }
+
+    private func stampWatched(_ work: CatalogWork) -> CatalogWork {
+        var copy = work
+        copy.watched = watchIndex.contains(work, cache: &watchTitles)
+        return copy
+    }
 
     func markQueued(_ texts: [String]) {
         for text in texts { queuedTexts.insert(text) }
@@ -142,8 +155,7 @@ final class PosterWallModel: ObservableObject {
         recommendRotation = 0
         let profile = settings.tasteProfile
         currentProfile = profile
-        currentWatched = watched
-        watchIndex = WatchIndex(watched)
+        setHistory(watched)
         let service = self.service
 
         // ★行的顺序要保留：取数是并发的，但跨行去重必须按栏目优先级决定「谁留下」，
@@ -204,11 +216,7 @@ final class PosterWallModel: ObservableObject {
             }
             let tuned = applyTaste(unique, profile: profile)
             // ③ 回填「已看过」标记（`watched` 不参与目录缓存，只在展示层贴标签）。
-            let stamped = tuned.map { work -> CatalogWork in
-                var copy = work
-                copy.watched = watchIndex.contains(work)
-                return copy
-            }
+            let stamped = tuned.map(stampWatched)
             published[list.id] = Array(stamped.prefix(Self.rowDisplayLimit))
             // 候选池使用同一行的更深处（最多 50 条），首页展示仍是前 20 条。
             publishedPool[list.id] = Array(stamped.prefix(Self.rowFetchLimit))
@@ -222,23 +230,13 @@ final class PosterWallModel: ObservableObject {
     ///
     /// 不重新取数 —— 标记只影响展示与推荐筛选，不需要再打一遍豆瓣。
     func applyWatched(_ watched: WatchHistoryStore, profile: TasteProfile) {
-        currentWatched = watched
         currentProfile = profile
-        watchIndex = WatchIndex(watched)
-        rows = rows.mapValues { list in
-            list.map { work in
-                var copy = work
-                copy.watched = watched.contains(work)
-                return copy
-            }
+        setHistory(watched)
+        func restamp(_ list: [CatalogWork]) -> [CatalogWork] {
+            return list.map(stampWatched)
         }
-        poolRows = poolRows.mapValues { list in
-            list.map { work in
-                var copy = work
-                copy.watched = watched.contains(work)
-                return copy
-            }
-        }
+        rows = rows.mapValues(restamp)
+        poolRows = poolRows.mapValues(restamp)
         if let hero = heroWork {
             heroWork = rows.values.flatMap { $0 }.first { $0.id == hero.id } ?? hero
         }
@@ -295,9 +293,8 @@ final class PosterWallModel: ObservableObject {
     /// `watched` 里的条目会被剔除（「已看过的不再推荐」）。
     func rebuildRecommendations(profile: TasteProfile, watched: WatchHistoryStore = WatchHistoryStore()) {
         currentProfile = profile
-        currentWatched = watched
-        watchIndex = WatchIndex(watched)
-        recommendPool = recommendedPool(profile: profile, excludingWatched: watched)
+        setHistory(watched)
+        recommendPool = recommendedPool(profile: profile)
         recommendWorks = Array(recommendPool.prefix(Self.recommendHomeLimit))
     }
 
@@ -308,7 +305,7 @@ final class PosterWallModel: ObservableObject {
     func rerollRecommendations(settings: AppSettings, watched: WatchHistoryStore) async {
         let profile = settings.tasteProfile
         currentProfile = profile
-        currentWatched = watched
+        setHistory(watched)
         generation += 1
         let token = generation
         isLoading = true
@@ -385,11 +382,7 @@ final class PosterWallModel: ObservableObject {
                 unique.append(work)
             }
             let tuned = applyTaste(unique, profile: profile)
-            nextPool[list.id] = Array(tuned.prefix(Self.rowFetchLimit)).map { work in
-                var copy = work
-                copy.watched = watchIndex.contains(work)
-                return copy
-            }
+            nextPool[list.id] = tuned.prefix(Self.rowFetchLimit).map(stampWatched)
         }
         guard token == generation else { return false }
         poolRows = nextPool
@@ -414,7 +407,7 @@ final class PosterWallModel: ObservableObject {
     /// 「已看过的节目就不需要再推荐了」）。首页那一行仍然保留已看过的片，
     /// 因为栏目是有编辑意图的榜单/题材，把它们藏掉会让行变短、也会让用户
     /// 找不到自己刚看过的片；只有「为你推荐」这种「猜你想看」才是纯推荐语义。
-    func recommendedPool(profile: TasteProfile, excludingWatched watched: WatchHistoryStore) -> [CatalogWork] {
+    private func recommendedPool(profile: TasteProfile) -> [CatalogWork] {
         var index = CatalogIdentity.DedupeIndex()
         var mix: [CatalogWork] = []
         var round = 0
@@ -426,7 +419,7 @@ final class PosterWallModel: ObservableObject {
             for list in eligible {
                 guard let works = poolRows[list.id] ?? rows[list.id], round < works.count else { continue }
                 let work = works[round]
-                guard !watched.contains(work) else { continue }
+                guard !watchIndex.contains(work, cache: &watchTitles) else { continue }
                 // ★中英文重复防线：只有英文/罗马音、且没有桥接到中文条目的作品
                 //   不进推荐池。它们仍保留在 IMDb / AniList 栏目里；
                 //   否则 `The Last of Us` 与 `最后生还者` 会被当成两部并排推荐。
@@ -452,16 +445,26 @@ final class PosterWallModel: ObservableObject {
         }
         let scorer = TasteScorer(profile: profile)
         let currentYear = Calendar(identifier: .gregorian).component(.year, from: Date())
-        return filtered.sorted { lhs, rhs in
-            let l = recommendationScore(lhs, scorer: scorer, currentYear: currentYear)
-            let r = recommendationScore(rhs, scorer: scorer, currentYear: currentYear)
+        return ranked(filtered, byVotes: true) {
+            recommendationScore($0, scorer: scorer, currentYear: currentYear)
+        }
+    }
+
+    /// 普通行同分比较评分、id；推荐池在 id 前还要比较评价人数。不能按 id 缓存分数：
+    /// 同一作品的不同记录可能有不同年份、评分和投票数。
+    private func ranked(_ works: [CatalogWork], byVotes: Bool,
+                        score: (CatalogWork) -> Double) -> [CatalogWork] {
+        func precedes(_ lhs: CatalogWork, _ rhs: CatalogWork, _ l: Double, _ r: Double) -> Bool {
             if l != r { return l > r }
             if (lhs.rating ?? 0) != (rhs.rating ?? 0) { return (lhs.rating ?? 0) > (rhs.rating ?? 0) }
-            if (lhs.ratingCount ?? 0) != (rhs.ratingCount ?? 0) {
+            if byVotes, (lhs.ratingCount ?? 0) != (rhs.ratingCount ?? 0) {
                 return (lhs.ratingCount ?? 0) > (rhs.ratingCount ?? 0)
             }
             return lhs.id < rhs.id
         }
+        let scores = works.map(score)
+        return works.indices.sorted { precedes(works[$0], works[$1], scores[$0], scores[$1]) }
+            .map { works[$0] }
     }
 
     private func recommendationScore(_ work: CatalogWork, scorer: TasteScorer,
@@ -527,14 +530,7 @@ final class PosterWallModel: ObservableObject {
         }
         guard !profile.isEmpty else { return filtered }
         let scorer = TasteScorer(profile: profile)
-        return filtered.sorted { lhs, rhs in
-            let l = scorer.score(lhs)
-            let r = scorer.score(rhs)
-            if l != r { return l > r }
-            // 同分时按评分、再按 id 稳定排序（同一份数据每次顺序一致）。
-            if (lhs.rating ?? 0) != (rhs.rating ?? 0) { return (lhs.rating ?? 0) > (rhs.rating ?? 0) }
-            return lhs.id < rhs.id
-        }
+        return ranked(filtered, byVotes: false, score: scorer.score)
     }
 }
 

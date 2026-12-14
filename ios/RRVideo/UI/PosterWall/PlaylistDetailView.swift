@@ -70,7 +70,7 @@ struct PlaylistDetailView: View {
         .task { await firstLoad() }
         // 标记变化（长按 / 播放完成）后重贴角标。
         .onChange(of: store.watchHistory) { _, _ in
-            works = stampWatched(works)
+            works = store.stampWatched(works)
         }
     }
 
@@ -160,7 +160,7 @@ struct PlaylistDetailView: View {
         guard works.isEmpty else { return }
         isLoading = true
         let page = await CatalogService.shared.page(for: playlist, offset: 0, limit: pageSize)
-        works = stampWatched(page.works)
+        works = store.stampWatched(page.works)
         hasMore = page.hasMore
         isLoading = false
     }
@@ -170,21 +170,11 @@ struct PlaylistDetailView: View {
         loadMore = true
         let page = await CatalogService.shared.page(for: playlist, offset: works.count, limit: pageSize)
         let known = Set(works.map(\.id))
-        works.append(contentsOf: stampWatched(page.works).filter { !known.contains($0.id) })
+        works.append(contentsOf: store.stampWatched(page.works).filter { !known.contains($0.id) })
         hasMore = page.hasMore
         loadMore = false
     }
 
-    /// 贴上「已看过」角标（翻页新拿到的条目也要贴，否则第 2 页永远没有标记）。
-    private func stampWatched(_ list: [CatalogWork]) -> [CatalogWork] {
-        list.map { work in
-            var copy = work
-            copy.watched = store.isWatched(work)
-            return copy
-        }
-    }
-
-    /// 「只看可播放」：只对可见的当前页解析；命中结果由 `CatalogResolver` 缓存，重复不请求。
     /// 「只看可播放」：对当前已加载的条目逐条解析（并发 2 条、由 CatalogResolver 缓存），
     /// 而不是只看缓存。`checking` 里的是正在查的；查完的按三态落进 `resolved`。
     private func resolveVisible() {

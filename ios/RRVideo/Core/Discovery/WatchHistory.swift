@@ -119,8 +119,40 @@ final class WatchIndex {
         contains(WatchKey.identity(for: movie))
     }
 
+    /// 缓存只保留标题相关的纯计算，不保存卡片、外部 ID 或「已看过」结论。
+    /// 同一 ID 翻译后标题/别名会改变；同名异年、跨类型则可以共用标题键，但必须重新匹配。
+    struct TitleCache {
+        private struct Input: Hashable {
+            let title: String
+            let original: String
+            let aliases: [String]
+        }
+        private var values: [Input: [String]] = [:]
+
+        mutating func titles(for work: CatalogWork) -> [String] {
+            let input = Input(title: work.title, original: work.originalTitle, aliases: work.aliases)
+            if let cached = values[input] { return cached }
+            let identity = WatchKey.identity(for: work)
+            let titles = identity.isUsable ? identity.titles : []
+            if values.count >= 1024 { values.removeAll(keepingCapacity: true) }
+            values[input] = titles
+            return titles
+        }
+    }
+
+    func contains(_ work: CatalogWork, cache: inout TitleCache) -> Bool {
+        if !externals.isEmpty, !externals.isDisjoint(with: CatalogIdentity.externalIDs(work)) { return true }
+        guard !entriesByTitle.isEmpty else { return false }
+        return matches(WatchKey.Identity(titles: cache.titles(for: work), year: work.year,
+                                         kindFamily: CatalogIdentity.kindFamily(work.kind)))
+    }
+
     func contains(_ identity: WatchKey.Identity) -> Bool {
         guard identity.isUsable else { return false }
+        return matches(identity)
+    }
+
+    private func matches(_ identity: WatchKey.Identity) -> Bool {
         for title in identity.titles {
             guard let entries = entriesByTitle[title] else { continue }
             for entry in entries where entry.kindFamily == identity.kindFamily {

@@ -8,6 +8,7 @@ final class CatalogCache: @unchecked Sendable {
     private let directory: URL
     private let ioQueue = DispatchQueue(label: "com.rodger.rrvideo.catalogcache", qos: .utility)
     private let maxBytes = 50 * 1024 * 1024
+    private let trimBatch = DiskTrimBatch()
 
     private init() {
         let base = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first
@@ -29,13 +30,17 @@ final class CatalogCache: @unchecked Sendable {
         let url = fileURL(key)
         ioQueue.async { [url] in
             guard let data = try? JSONEncoder().encode(value) else { return }
-            try? data.write(to: url, options: .atomic)
-            Self.trim(to: 50 * 1024 * 1024)
+            guard (try? data.write(to: url, options: .atomic)) != nil else { return }
+            let limit = self.maxBytes
+            self.trimBatch.didWrite(data.count, limit: limit, on: self.ioQueue) {
+                Self.trim(to: limit)
+            }
         }
     }
 
     func clear() {
         ioQueue.async { [directory] in
+            self.trimBatch.reset()
             try? FileManager.default.removeItem(at: directory)
             try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         }
@@ -75,5 +80,39 @@ final class CatalogCache: @unchecked Sendable {
             total -= entry.1
             if total <= limit { break }
         }
+    }
+}
+
+/// 每个磁盘池一份，所有操作都在所属缓存的串行 ioQueue 上执行。
+/// 空闲 2 秒合并扫描；连续写入达到预算的 1/8 就提前检查，避免一直推迟。
+/// 覆盖写也计入触发量，真正是否裁剪仍以扫描得到的磁盘大小为准。
+final class DiskTrimBatch {
+    private var pendingBytes = 0
+    private var timer: DispatchSourceTimer?
+
+    func didWrite(_ bytes: Int, limit: Int, on queue: DispatchQueue, trim: @escaping @Sendable () -> Void) {
+        pendingBytes += bytes
+        if pendingBytes >= limit / 8 {
+            reset()
+            trim()
+            return
+        }
+        if timer == nil {
+            let source = DispatchSource.makeTimerSource(queue: queue)
+            source.setEventHandler { [weak self] in
+                guard let self else { return }
+                self.reset()
+                trim()
+            }
+            source.activate()
+            timer = source
+        }
+        timer?.schedule(deadline: .now() + .seconds(2))
+    }
+
+    func reset() {
+        timer?.cancel()
+        timer = nil
+        pendingBytes = 0
     }
 }

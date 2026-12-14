@@ -16,6 +16,8 @@ actor EmbyRequestGate {
 
     func acquire() async {
         while true {
+            // 取消后 sleep 会立即抛出，避免在节流窗口内空转。网络层在发送前也检查取消。
+            if Task.isCancelled { return }
             let delay = minimumGap - Date().timeIntervalSince(lastRequestAt)
             if delay <= 0 {
                 lastRequestAt = Date()
