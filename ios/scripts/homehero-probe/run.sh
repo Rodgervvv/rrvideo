@@ -10,6 +10,7 @@ trap 'rm -rf "$OUT"' EXIT
 
 cp "$ROOT/RRVideo/Core/Models.swift" "$OUT/Models.swift"
 cp "$ROOT/RRVideo/Core/HomeHeroPicker.swift" "$OUT/HomeHeroPicker.swift"
+cp "$ROOT/RRVideo/Core/TitleKey.swift" "$OUT/TitleKey.swift"
 cp "$HERE/main.swift" "$OUT/main.swift"
 
 # 探针只测 `HomeHeroPicker` 的纯逻辑（Movie + HeroRating），不读设置/快照。

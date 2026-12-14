@@ -48,13 +48,13 @@ struct SharedAsyncImage: View {
     var hd: Bool = false
     var referer: String = ""
     var onFailure: () -> Void = {}
-    @State private var image: PlatformImage?
+    @State private var image: UIImage?
     @State private var failed = false
 
     var body: some View {
         ZStack {
             if let image {
-                Image(platformImage: image)
+                Image(uiImage: image)
                     .resizable()
                     .scaledToFill()
                     // ★必须裁：scaledToFill 按原始比例铺满，宽或高会画到 frame 之外。
@@ -69,7 +69,7 @@ struct SharedAsyncImage: View {
             image = nil
             failed = false
             guard !url.isEmpty else { failed = true; return }
-            var loaded: PlatformImage?
+            var loaded: UIImage?
             // 最多 3 次（1 次原始 + 2 次退避）；仍失败才换备选/报失败。
             for attempt in 0..<3 {
                 guard !Task.isCancelled else { return }

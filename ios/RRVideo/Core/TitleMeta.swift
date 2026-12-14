@@ -1,34 +1,14 @@
 import Foundation
 
 enum TitleMeta {
-    private final class RegexCache: @unchecked Sendable {
-        private let lock = NSLock()
-        private var values: [String: NSRegularExpression] = [:]
-
-        func regex(_ pattern: String) -> NSRegularExpression? {
-            lock.lock()
-            if let hit = values[pattern] {
-                lock.unlock()
-                return hit
-            }
-            lock.unlock()
-            guard let compiled = try? NSRegularExpression(pattern: pattern) else { return nil }
-            lock.lock()
-            if values.count > 32 { values.removeAll(keepingCapacity: true) }
-            values[pattern] = compiled
-            lock.unlock()
-            return compiled
-        }
-    }
-
-    private static let regexCache = RegexCache()
-
-    private static func replace(_ text: String, pattern: String) -> String {
-        guard let re = regexCache.regex(pattern) else { return text }
-        return re.stringByReplacingMatches(in: text,
-                                           range: NSRange(text.startIndex..<text.endIndex, in: text),
-                                           withTemplate: "")
-    }
+    private static let patterns = [
+        #"[\(\[][^\)\]]*[\)\]]"#,
+        #"第[一二三四五六七八九十百0-9]+季"#,
+        #"第[一二三四五六七八九十百0-9]+部"#,
+        #"全[0-9]+集"#,
+        #"共[0-9]+集"#,
+        #"(?:19|20)\d{2}"#
+    ].compactMap { TitleKey.compiledRegex($0) }
 
     /// 归一化片名：去空白/标点/括号补充信息/季集标记，用于跨源聚合与搜索分组。
     static func normalized(_ raw: String) -> String {
@@ -38,16 +18,9 @@ enum TitleMeta {
         text = text.replacingOccurrences(of: "【", with: "[").replacingOccurrences(of: "】", with: "]")
 
         // 去掉括号内的年份、清晰度、语言等补充信息
-        let patterns = [
-            #"[\(\[][^\)\]]*[\)\]]"#,
-            #"第[一二三四五六七八九十百0-9]+季"#,
-            #"第[一二三四五六七八九十百0-9]+部"#,
-            #"全[0-9]+集"#,
-            #"共[0-9]+集"#,
-            #"(?:19|20)\d{2}"#
-        ]
-        for pattern in patterns {
-            text = replace(text, pattern: pattern)
+        for regex in patterns {
+            text = regex.stringByReplacingMatches(in: text, range: NSRange(text.startIndex..., in: text),
+                                                   withTemplate: "")
         }
         let lowered = text.lowercased()
         let kept = lowered.unicodeScalars.filter { scalar in
@@ -59,7 +32,7 @@ enum TitleMeta {
     /// 年份提取，用于跨源选优。
     static func year(_ movie: Movie) -> Int {
         if let value = Int(movie.year.trimmingCharacters(in: .whitespaces)) { return value }
-        if let re = regexCache.regex(#"(?:19|20)\d{2}"#),
+        if let re = TitleKey.compiledRegex(#"(?:19|20)\d{2}"#),
            let match = re.firstMatch(in: movie.name,
                                      range: NSRange(movie.name.startIndex..<movie.name.endIndex,
                                                     in: movie.name)),

@@ -1,11 +1,6 @@
 import Foundation
 
-/// 双主源合并：把同一作品的多条 `CatalogRecord` 合成一个 `CatalogWork`。
-///
-/// 原则（DESIGN.md §6.6）：**先合并作品，再选字段；宁可分开，不可错并。**
-///   - 外部 ID（IMDb tt）最优先；标题 + 年份 + 类型其次。
-///   - 中文标题 / 海报 / 评分 / 简介分别择优，不整条覆盖。
-///   - 低置信不合并，保留两张卡。
+/// 单条包装与多源字段择优。由 CatalogIdentity 和桥接层判断是否同一作品。
 enum CatalogMerger {
 
     /// 单条记录的直接包装（provider 内部用；不做合并）。
@@ -30,93 +25,6 @@ enum CatalogMerger {
             episodes: record.episodes,
             sources: [record],
             rank: nil)
-    }
-
-    /// 合并一组记录（按来源顺序：豆瓣 → TMDB → IMDb → AniList）。
-    static func merge(_ records: [CatalogRecord]) -> [CatalogWork] {
-        var groups: [[CatalogRecord]] = []
-        for record in records {
-            var placed = false
-            for index in groups.indices where matches(groups[index], record) {
-                groups[index].append(record)
-                placed = true
-                break
-            }
-            if !placed { groups.append([record]) }
-        }
-        return groups.map { build($0) }
-    }
-
-    /// 同一部作品的两条记录是否足够相似。
-    static func matches(_ group: [CatalogRecord], _ candidate: CatalogRecord) -> Bool {
-        for existing in group {
-            if let a = existing.imdbID, let b = candidate.imdbID,
-               !a.isEmpty, !b.isEmpty, a == b {
-                return true
-            }
-            if sameWork(existing, candidate) { return true }
-        }
-        return false
-    }
-
-    private static func sameWork(_ lhs: CatalogRecord, _ rhs: CatalogRecord) -> Bool {
-        // 类型不同不合并（电影 vs 剧集同名很常见）。
-        if !compatible(lhs.kind, rhs.kind) { return false }
-        let lYears = yearCandidates(lhs)
-        let rYears = yearCandidates(rhs)
-        let lTitles = titleCandidates(lhs)
-        let rTitles = titleCandidates(rhs)
-        if lTitles.isEmpty || rTitles.isEmpty { return false }
-        for l in lTitles {
-            for r in rTitles {
-                let ls = TitleMeta.normalized(l)
-                let rs = TitleMeta.normalized(r)
-                guard !ls.isEmpty, !rs.isEmpty else { continue }
-                if ls == rs {
-                    if yearsMatch(lYears, rYears) { return true }
-                    continue
-                }
-                // 标题包含只允许「一个字幕长度差以内的短名」当别名，且必须同年。
-                if ls.contains(rs) || rs.contains(ls) {
-                    if abs(ls.count - rs.count) <= 3, yearsMatch(lYears, rYears) { return true }
-                }
-            }
-        }
-        return false
-    }
-
-    private static func compatible(_ lhs: CatalogKind, _ rhs: CatalogKind) -> Bool {
-        if lhs == rhs { return true }
-        // 动画在 TMDB 里是 tv/movie，和 anime 视为一类。
-        let animeSet: Set<CatalogKind> = [.anime, .tv, .movie]
-        if lhs == .anime || rhs == .anime {
-            return animeSet.contains(lhs) && animeSet.contains(rhs)
-        }
-        return false
-    }
-
-    private static func titleCandidates(_ record: CatalogRecord) -> [String] {
-        var out: [String] = []
-        func push(_ value: String) {
-            let text = TextCleaner.cleanTitle(value)
-            if !text.isEmpty, !out.contains(text) { out.append(text) }
-        }
-        push(record.title)
-        push(record.originalTitle)
-        record.aliases.forEach(push)
-        return out
-    }
-
-    private static func yearCandidates(_ record: CatalogRecord) -> [Int] {
-        record.year.map { [$0] } ?? []
-    }
-
-    private static func yearsMatch(_ lhs: [Int], _ rhs: [Int]) -> Bool {
-        if lhs.isEmpty || rhs.isEmpty { return true } // 缺年份时按标题合并，风险由标题闸门控制
-        for l in lhs {
-            for r in rhs where abs(l - r) <= 1 { return true }
-        }
-        return false
     }
 
     // MARK: - 字段择优
@@ -252,22 +160,5 @@ extension CatalogSource {
         case .imdb: return "IMDb"
         case .anilist: return "AniList"
         }
-    }
-}
-
-/// 标题清洗：全角空格、零宽字符、首尾标点。
-enum TextCleaner {
-    static func cleanTitle(_ raw: String) -> String {
-        var text = raw
-        for junk in ["\u{200E}", "\u{200F}", "\u{200B}", "\u{FEFF}"] {
-            text = text.replacingOccurrences(of: junk, with: "")
-        }
-        text = text.replacingOccurrences(of: "\u{3000}", with: " ")
-        text = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        while let last = text.last, " /-·:：".contains(last) {
-            text.removeLast()
-            text = text.trimmingCharacters(in: .whitespaces)
-        }
-        return text
     }
 }

@@ -29,6 +29,17 @@ actor CatalogService {
     /// 取一个片单的一页。缓存命中时立即返回；刷新失败时返回缓存（逐区降级）。
     func playlist(_ playlist: CatalogPlaylist, offset: Int, limit: Int,
                   forceRefresh: Bool = false) async -> CatalogPage {
+        #if DEBUG
+        // 固定本地目录用于 UI 回归。绕开真实 provider 及持久缓存，保留原本的在线 mock 路径。
+        if ProcessInfo.processInfo.arguments.contains("-offlinePosterWall") {
+            let works = (0..<min(6, limit)).map { i in
+                CatalogMerger.single(CatalogRecord(source: .douban,
+                    sourceID: "test-\(playlist.id)-\(offset + i)",
+                    title: "\(playlist.title) 样片\(offset + i)号", year: 2025, kind: .movie))
+            }
+            return CatalogPage(works: works, hasMore: false, total: works.count)
+        }
+        #endif
         let key = "playlist|\(playlist.id)|\(offset)|\(limit)"
         if !forceRefresh, let cached = CatalogCache.shared.read(key, as: CachedPage.self, ttl: listTTL) {
             return cached.page
@@ -49,24 +60,6 @@ actor CatalogService {
             }
             return .empty
         }
-    }
-
-    /// 首页「精选」需要的多路片单并发取；每一路独立失败。
-    func playlists(_ lists: [CatalogPlaylist], limit: Int = 20,
-                   forceRefresh: Bool = false) async -> [String: CatalogPage] {
-        var output: [String: CatalogPage] = [:]
-        await withTaskGroup(of: (String, CatalogPage).self) { group in
-            for playlist in lists {
-                group.addTask {
-                    (playlist.id, await self.playlist(playlist, offset: 0, limit: limit,
-                                                      forceRefresh: forceRefresh))
-                }
-            }
-            for await (id, page) in group {
-                output[id] = page
-            }
-        }
-        return output
     }
 
     // MARK: - 发现（类型 / 年代 / 地区）

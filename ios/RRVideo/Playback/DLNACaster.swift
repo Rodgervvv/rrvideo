@@ -156,9 +156,24 @@ final class DLNACaster: @unchecked Sendable {
     }
 
     /// 本机局域网 IPv4 地址。iOS 只认 en0（蜂窝不能给接收端用）；
-    /// macOS 允许 en0 之外的接口（USB 网卡/雷雳网桥会换名字），见 `LANAddress`。
+    /// 本机 Wi-Fi（en0）的 IPv4 地址。
     private static func lanIPv4() -> String? {
-        LANAddress.ipv4Address()
+        var result: String?
+        var ifaddr: UnsafeMutablePointer<ifaddrs>?
+        guard getifaddrs(&ifaddr) == 0, let first = ifaddr else { return nil }
+        defer { freeifaddrs(ifaddr) }
+        for pointer in sequence(first: first, next: { $0.pointee.ifa_next }) {
+            let interface = pointer.pointee
+            guard let addr = interface.ifa_addr, addr.pointee.sa_family == UInt8(AF_INET) else { continue }
+            guard String(cString: interface.ifa_name) == "en0" else { continue }
+            var host = [CChar](repeating: 0, count: Int(NI_MAXHOST))
+            let rc = getnameinfo(addr, socklen_t(addr.pointee.sa_len),
+                                 &host, socklen_t(host.count), nil, 0, NI_NUMERICHOST)
+            guard rc == 0 else { continue }
+            let text = String(cString: host)
+            if !text.isEmpty, text != "0.0.0.0" { result = text }
+        }
+        return result
     }
 
     // MARK: - 设备描述
@@ -414,11 +429,9 @@ private final class DescriptionParser: NSObject, XMLParserDelegate {
 /// 一旦 App 被挂起，代理就断供、电视马上卡住。这里用一段静音音频占住「后台音频」
 /// 执行权，把 App 留在后台继续供流；`.mixWithOthers` 保证不抢音频路由 ——
 /// 用户照样能听歌/刷抖音（这也是 DLNA 模式的意义）。
-@MainActor
 final class SilentAudioKeepAlive {
     private var player: AVAudioPlayer?
-    /// 静音保活的音频会话（iOS 用来拿「正在播放」位；macOS 为空实现）。
-    private let quietSession: AudioSessionProviding = SystemAudioSession()
+    /// 静音保活使用的 AVAudioSession。
     /// 当前是否独占（非混音）会话。独占才能拿到系统「正在播放」位（控制中心可控制），
     /// 代价是会把其它 App 的音频顶掉。
     private(set) var isExclusive = false
@@ -433,8 +446,10 @@ final class SilentAudioKeepAlive {
         // 模式没变且真的在响 → 不用重建；被系统中断停掉过（player 还在但不响）要重建。
         if player != nil, exclusive == isExclusive, player?.isPlaying == true { return }
         stop()
-        quietSession.configure(exclusive ? .movie : .mixing)
-        quietSession.activate()
+        let session = AVAudioSession.sharedInstance()
+        try? session.setCategory(.playback, mode: .default,
+                                 options: exclusive ? [] : [.mixWithOthers])
+        try? session.setActive(true)
         guard let data = Self.silentWAV() else { return }
         player = try? AVAudioPlayer(data: data)
         player?.numberOfLoops = -1

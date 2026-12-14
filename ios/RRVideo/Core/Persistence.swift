@@ -170,10 +170,10 @@ final class AppFileStore {
     /// 上一次加载的诊断信息（启动时写一次，诊断页可读）。
     private(set) var lastLoadReport = SnapshotLoadReport()
 
-    init() {
+    init(directory customDirectory: URL? = nil) {
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
             ?? FileManager.default.temporaryDirectory
-        let dir = base.appendingPathComponent("RRVideo", isDirectory: true)
+        let dir = customDirectory ?? base.appendingPathComponent("RRVideo", isDirectory: true)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         directory = dir
         fileURL = dir.appendingPathComponent("snapshot.json")

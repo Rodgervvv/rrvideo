@@ -33,34 +33,9 @@ enum HomeHeroPicker {
         return cache
     }()
 
-    private final class RegexCache: @unchecked Sendable {
-        private let lock = NSLock()
-        private var values: [String: NSRegularExpression] = [:]
-
-        func regex(_ pattern: String, options: NSRegularExpression.Options = []) -> NSRegularExpression? {
-            let key = "\(options.rawValue)|\(pattern)"
-            lock.lock()
-            if let hit = values[key] {
-                lock.unlock()
-                return hit
-            }
-            lock.unlock()
-            guard let compiled = try? NSRegularExpression(pattern: pattern, options: options) else {
-                return nil
-            }
-            lock.lock()
-            if values.count > 32 { values.removeAll(keepingCapacity: true) }
-            values[key] = compiled
-            lock.unlock()
-            return compiled
-        }
-    }
-
-    private static let regexCache = RegexCache()
-
     private static func replace(_ text: String, pattern: String,
                                 options: NSRegularExpression.Options = []) -> String {
-        guard let re = regexCache.regex(pattern, options: options) else { return text }
+        guard let re = TitleKey.compiledRegex(pattern, options: options) else { return text }
         return re.stringByReplacingMatches(in: text,
                                            range: NSRange(text.startIndex..<text.endIndex, in: text),
                                            withTemplate: "")
@@ -151,7 +126,7 @@ enum HomeHeroPicker {
                 changed = true
                 break
             }
-            if let re = regexCache.regex(#"(19|20)[0-9]{2}$"#),
+            if let re = TitleKey.compiledRegex(#"(19|20)[0-9]{2}$"#),
                let match = re.firstMatch(in: key, range: NSRange(key.startIndex..<key.endIndex, in: key)),
                let range = Range(match.range, in: key) {
                 key.removeSubrange(range)

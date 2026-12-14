@@ -123,6 +123,8 @@ actor CatalogResolver {
         var seenKeys: Set<String> = []
         var attempted = 0
         var failed = 0
+        // 首次有候选再准备，跨源复用，不挡首批请求或别名回退。
+        lazy var targets = matchTargets(for: work)
 
         for batchIndex in 0..<batches {
             if Task.isCancelled { break }
@@ -130,7 +132,7 @@ actor CatalogResolver {
                 outcome.stoppedEarly = true
                 break
             }
-            let slice = Array(sites[batchIndex * chunk ..< min(sites.count, (batchIndex + 1) * chunk)])
+            let slice = sites[batchIndex * chunk ..< min(sites.count, (batchIndex + 1) * chunk)]
             // 记录「这一批还在查的源」，按 siteKey 与源名一起比对（同名源不能互相顶掉）。
             var runningNames: [String] = slice.map(\.presentableName)
 
@@ -160,9 +162,8 @@ actor CatalogResolver {
                                 scanned.append(contentsOf: page.list)
                             }
                         }
-                        let hits = scan(scanned, work: work)
-                        if let hit = hits.first, !seenKeys.contains(site.key) {
-                            seenKeys.insert(site.key)
+                        if !scanned.isEmpty, let hit = scan(scanned, work: work, targets: targets).first,
+                           seenKeys.insert(site.key).inserted {
                             best.append(hit)
                             best.sort { $0.score > $1.score }
                         }
@@ -204,9 +205,15 @@ actor CatalogResolver {
 
     /// 站内扫描：先按片名找到候选，再靠年份/类型/季号打分。
     func scan(_ list: [Movie], work: CatalogWork) -> [Match] {
+        guard !list.isEmpty else { return [] }
+        return scan(list, work: work, targets: matchTargets(for: work))
+    }
+
+    private func scan(_ list: [Movie], work: CatalogWork, targets: [Target]) -> [Match] {
+        guard !targets.isEmpty else { return [] }
         var hits: [Match] = []
         for movie in list where !movie.name.isEmpty {
-            let score = score(movie: movie, work: work)
+            let score = score(movie: movie, work: work, targets: targets)
             if score >= 0.5 {
                 hits.append(Match(siteKey: movie.siteKey, movie: movie, score: score))
             }
@@ -215,18 +222,16 @@ actor CatalogResolver {
         return hits
     }
 
-    private func score(movie: Movie, work: CatalogWork) -> Double {
-        let targets = normalizedTitles(work)
-        guard !targets.isEmpty else { return 0 }
+    private func score(movie: Movie, work: CatalogWork, targets: [Target]) -> Double {
         let candidate = TitleMeta.normalized(movie.name)
         guard !candidate.isEmpty else { return 0 }
+        lazy var candidateSeries = TitleKey.seriesKey(movie.name)
         var best = 0.0
-        for (title, isPrimary) in targets {
-            let key = TitleMeta.normalized(title)
-            guard !key.isEmpty else { continue }
+        for target in targets {
+            let key = target.key
             if candidate == key {
-                best = max(best, isPrimary ? 0.55 : 0.45)
-            } else if TitleKey.seriesKey(movie.name).nonEmptyEquals(TitleKey.seriesKey(title)) {
+                best = max(best, target.isPrimary ? 0.55 : 0.45)
+            } else if !target.series.isEmpty, candidateSeries == target.series {
                 best = max(best, 0.45)
             } else if candidate.contains(key) || key.contains(candidate) {
                 let shorter = min(candidate.count, key.count)
@@ -267,15 +272,21 @@ actor CatalogResolver {
         return min(1.0, max(0, best))
     }
 
-    private func normalizedTitles(_ work: CatalogWork) -> [(String, Bool)] {
-        var output: [(String, Bool)] = [(work.title, true)]
-        for alias in work.aliases where !alias.isEmpty {
-            if !output.contains(where: { $0.0 == alias }) { output.append((alias, false)) }
+    private typealias Target = (title: String, key: String, series: String, isPrimary: Bool)
+
+    private func matchTargets(for work: CatalogWork) -> [Target] {
+        var targets: [Target] = []
+        func add(_ title: String, primary: Bool = false) {
+            guard !title.isEmpty, !targets.contains(where: { $0.title == title }) else { return }
+            let key = TitleMeta.normalized(title)
+            targets.append((title, key, key.isEmpty ? "" : TitleKey.seriesKey(title), primary))
         }
-        if !work.originalTitle.isEmpty, !output.contains(where: { $0.0 == work.originalTitle }) {
-            output.append((work.originalTitle, false))
-        }
-        return output
+        add(work.title, primary: true)
+        for alias in work.aliases { add(alias) }
+        add(work.originalTitle)
+        // 先按原文去重，再排除空键；同一归一名可能对应不同的系列键。
+        targets.removeAll { $0.key.isEmpty }
+        return targets
     }
 
     private func searchQueries(for work: CatalogWork) -> [String] {
@@ -299,11 +310,5 @@ actor CatalogResolver {
                            storedAt: Date().timeIntervalSince1970)
         MetaCache.store("\(prefix)\(work.id)", stored)
         MetaCache.trim(prefix: prefix, keep: 300)
-    }
-}
-
-private extension String {
-    var nonEmptyEquals: (String) -> Bool {
-        return { other in !self.isEmpty && other == self }
     }
 }

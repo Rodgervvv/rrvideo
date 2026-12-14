@@ -204,12 +204,14 @@
 
 | 项 | 值 |
 |---|---|
+| 当前版本 | iOS **3.0.6 (11)**：复用目录身份、批量整理磁盘缓存、合并进度写入、统一 Tab 路由。 |
+| 平台范围 | 仅 iOS（iPhone-only）。macOS 端目标、桌面壳层与平台抽象已移除；历史离线探针仍可在 Mac 宿主机编译运行。 |
 | 工程位置 | `ios/`（鸿蒙工程已归档到 `harmony-archive/entry/`，**互不影响**，iOS 改动不碰归档目录） |
 | Bundle ID | `com.rodger.rrvideo`（与鸿蒙版相同字符串，但两者是不同平台的独立应用） |
 | 目标设备 | iPhone 15 Pro Max（430 × 932 pt），iPhone-only（`TARGETED_DEVICE_FAMILY=1`） |
 | 最低系统 | iOS 17.0 |
 | 技术栈 | SwiftUI + UIKit 混合；无第三方 UI 库 |
-| 代码规模 | 56 个 App `.swift` / 约 16.8k 行；另有 QuickJS C 桥 445 行、`host.js` 428 行、1 个 UI 测试（11 条用例） |
+| 本轮回归入口 | `Tests/IOSRegressionTests.swift`；`PosterWallUITests` 使用 `-offlinePosterWall`，搜索两项追加 `-offlineSearch`（仅 Debug，使用临时快照，模拟快慢源和旧接口回退）。仍保留 `-posterWallMock` 供联调。 |
 | 工程生成 | XcodeGen（`project.yml`）→ `RRVideo.xcodeproj`（**`.xcodeproj` 可随时重新生成，不要手改**） |
 | 构建状态 | 设备版与模拟器版均 `** BUILD SUCCEEDED **`（`CODE_SIGNING_ALLOWED=NO`） |
 | 产物 | `RRVideo.app` ≈ 109MB（含 MobileVLCKit 动态框架 1GB 源中的 arm64 切片），`RRVideo.debug.dylib` ≈ 11.7MB |
@@ -271,7 +273,7 @@ xcodebuild -project RRVideo.xcodeproj -scheme RRVideo \
 ```
 
 `xcodegen` 未安装：`brew install xcodegen`。首次编译约 3–5 分钟（QuickJS + VLCKit 链接）。
-`project.yml` 已保存个人 Team、iPhone-only 与 Mac 端证书配置，重新生成工程不会丢签名。
+`project.yml` 已保存个人 Team 与 iPhone-only 配置；重新生成工程不会丢签名。
 `BuiltinSources.json` 是**可选**的本地私有文件（已被 gitignore）：没有它 App 就是空壳，导入订阅地址后才会有内容。
 
 ### 1.4 跑回归脚本（不需要模拟器、不需要真机）
@@ -437,7 +439,7 @@ AVPlayer 周期回调 / VLC 周期轮询 → AdSkipEngine.observe(position)
 | `Core/TitleKey.swift` | 298 | 标题归一化（季/语种/括号） | 中（有 series-probe） |
 | `Core/HomeHeroPicker.swift` | 257 | 首页横幅推荐（移植鸿蒙 `buildHeroPicks`；**有回归脚本**） | 中 |
 | `App/DialogCenter.swift` | 253 | alert / prompt / toast | 低 |
-| `Core/JSSpider.swift` | 252 | type3 五入口 + 结果规整 + 播放头 | 中（有 macOS 全链路探针） |
+| `Core/JSSpider.swift` | 252 | type3 五入口 + 结果规整 + 播放头 | 中（有离线全链路探针） |
 | `Core/PosterStore.swift` | 250 | 海报缓存双池 | 中（文件名哈希勿改） |
 | `UI/HomeFeedModel.swift` | 232 | 首页数据模型（单源 + 聚合共用；聚合保留跨源条目） | 中 |
 | `UI/QRScannerView.swift` | 234 | 扫码加源 | 低 |

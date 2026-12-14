@@ -1,4 +1,3 @@
-#if os(iOS)
 import SwiftUI
 
 struct RootView: View {
@@ -19,21 +18,21 @@ struct RootView: View {
             TabView(selection: $router.tab) {
                 NavigationStack(path: router.binding(for: .home)) {
                     HomeView()
-                        .navigationDestination(for: Route.self) { destination($0) }
+                        .navigationDestination(for: Route.self) { RouteDestination(route: $0) }
                 }
                 .tabItem { Label("影视", systemImage: "film.fill") }
                 .tag(AppRouter.Tab.home)
 
                 NavigationStack(path: router.binding(for: .mine)) {
                     MineView()
-                        .navigationDestination(for: Route.self) { destination($0) }
+                        .navigationDestination(for: Route.self) { RouteDestination(route: $0) }
                 }
                 .tabItem { Label("我的", systemImage: "person.crop.circle") }
                 .tag(AppRouter.Tab.mine)
 
                 NavigationStack(path: router.binding(for: .settings)) {
                     SettingsView()
-                        .navigationDestination(for: Route.self) { destination($0) }
+                        .navigationDestination(for: Route.self) { RouteDestination(route: $0) }
                 }
                 .tabItem { Label("设置", systemImage: "gearshape.fill") }
                 .tag(AppRouter.Tab.settings)
@@ -125,76 +124,8 @@ struct RootView: View {
         print("[searchdiag] done")
     }
     #endif
-
-    @ViewBuilder
-    private func credentialDestination(_ service: CredentialService) -> some View {
-        switch service {
-        case .tmdb:
-            CredentialEditorView(service: .tmdb,
-                                 currentValue: TMDBProvider.Credentials.credential.value) { value in
-                TMDBProvider.Credentials.save(value)
-            }
-        case .trakt:
-            CredentialEditorView(service: .trakt,
-                                 currentValue: store.settings.traktClientId) { value in
-                store.settings.traktClientId = value
-                store.saveSettings()
-            }
-        }
-    }
-
-    @ViewBuilder
-    private func destination(_ route: Route) -> some View {        Group {
-        switch route {
-        case .category(let info):
-            CategoryView(route: info)
-        case .detail(let movie):
-            DetailView(movie: movie)
-        case .catalogDetail(let work):
-            DetailView(work: work)
-        case .search:
-            SearchView()
-        case .mine:
-            MineView()
-        case .favorites:
-            MyListView(mode: .favorites)
-        case .history:
-            MyListView(mode: .history)
-        case .settings:
-            SettingsView()
-        case .preferences:
-            PreferenceView()
-        case .tasteProfile:
-            TasteProfileView()
-        case .dataSources:
-            DataSourceSettingsView()
-        case .credentialEditor(let service):
-            credentialDestination(service)
-        case .playlist(let playlist):
-            PlaylistDetailView(playlist: playlist)
-        case .posterGrid(let route):
-            PosterGridView(route: route)
-        case .recommend:
-            RecommendView()
-        case .watchlist:
-            WatchlistView()
-        case .configs, .sourceManage:
-            ConfigListView()
-        case .sources(let configID):
-            SourceManageView(configID: configID)
-        case .playbackSettings:
-            PlaybackSettingsView()
-        case .dataSettings:
-            DataSettingsView()
-        case .diagnostics:
-            DiagnosticsView()
-        case .about:
-            AboutView()
-        }
-        }
-        // Tab 栏显隐由 TabBarAnimator 统一动画处理；不再交给 SwiftUI toolbar 闪现。
-        // 返回手势与顶栏都交给系统导航栏（原生固定栏 + 导航项转场）。
-    }
 }
 
-#endif
+extension Notification.Name {
+    static let rrOpenPlayer = Notification.Name("rr.openPlayer")
+}

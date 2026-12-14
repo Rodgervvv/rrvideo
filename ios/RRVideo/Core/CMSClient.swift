@@ -91,6 +91,19 @@ final class CMSClient: @unchecked Sendable {
         if !fresh, let cached = await cache.get(cacheKey, ttl: ttl) {
             return cached
         }
+        #if DEBUG
+        if ProcessInfo.processInfo.arguments.contains("-offlineSearch"),
+           site.key == "ui-fast" || site.key == "ui-slow" {
+            // 慢站只响应旧接口。两站同季应合并，慢站独有的第二季另成一组。
+            let slow = site.key == "ui-slow"
+            if slow, url.contains("ac=videolist") { return #"{"list":[]}"# }
+            if slow { try await Task.sleep(for: .seconds(5)) }
+            let titles = ["山海手记 第一季"] + (slow ? ["山海手记 第二季"] : [])
+                + (1...12).map { "离线剧场第\($0)号" }
+            let list = titles.enumerated().map { ["vod_id": String($0.offset), "vod_name": $0.element] }
+            return String(decoding: try JSONSerialization.data(withJSONObject: ["list": list]), as: UTF8.self)
+        }
+        #endif
         let text = try await network.fetchText(urlString: url, site: site)
         if !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             await cache.put(cacheKey, text: text)

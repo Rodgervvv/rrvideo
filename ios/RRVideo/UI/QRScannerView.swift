@@ -2,19 +2,14 @@ import SwiftUI
 import AVFoundation
 import AudioToolbox
 import Vision
-#if canImport(PhotosUI)
 import PhotosUI
-#endif
-#if canImport(UIKit)
 import UIKit
-#endif
 
 /// 二维码扫描（相机实时识别 + 从相册图片识别）。
 ///
 /// 用途单一：把订阅地址从另一种设备上「搬」过来 —— TVBox 配置动辄几十个字符，
 /// 手打必错，扫码是最短路径。识别结果只当作**候选地址**送进 TVBox 表单，
 /// 是否导入仍由用户点确认，因此这里不做任何自动信任。
-#if os(iOS)
 struct QRScannerScreen: View {
     /// 识别到内容后回调（已在主线程）
     var onCode: (String) -> Void
@@ -75,7 +70,7 @@ struct QRScannerScreen: View {
                 .padding(.bottom, 40)
             }
         }
-        .statusBarHiddenMacSafe(true)
+        .statusBarHidden(true)
         .sheet(isPresented: $showPicker) {
             QRImagePicker { image in
                 showPicker = false
@@ -96,61 +91,9 @@ struct QRScannerScreen: View {
         }
     }
 }
-#else
-/// macOS：没有相机扫码的入口（Mac 又没有对准屏幕扫二维码的姿势），
-/// 桌面端主入口是「粘贴 URL」（见 ConfigListView 的 TVBox 表单）。
-/// 这里保留从**图片文件**识别的能力：用户拖入/选择一张二维码截图即可。
-/// `NSCameraUsageDescription` 仍留在 Info-mac.plist，将来接 `AVCaptureDevice` 也不需要改签名。
-struct QRScannerScreen: View {
-    var onCode: (String) -> Void
-    @Environment(\.dismiss) private var dismiss
-    @State private var errorText: String?
 
-    var body: some View {
-        VStack(spacing: 18) {
-            Image(systemName: "qrcode.viewfinder")
-                .font(.system(size: 40, weight: .light))
-                .foregroundStyle(AppTheme.secondary)
-            Text("从图片识别二维码")
-                .font(.system(size: AppTheme.fsSubtitle, weight: .semibold))
-            Text(errorText ?? "在桌面端，直接粘贴配置地址更快；\n也可以选择一张包含二维码的截图。")
-                .font(.system(size: AppTheme.fsCaption))
-                .foregroundStyle(AppTheme.tertiary)
-                .multilineTextAlignment(.center)
-            Button("选择图片…") { chooseImage() }
-                .pressable()
-            Button("取消") { dismiss() }
-                .foregroundStyle(AppTheme.secondary)
-        }
-        .padding(36)
-        .frame(minWidth: 380, minHeight: 260)
-        .background(AppTheme.background)
-    }
 
-    private func chooseImage() {
-        let panel = NSOpenPanel()
-        panel.allowedContentTypes = [.image]
-        panel.allowsMultipleSelection = false
-        panel.canChooseDirectories = false
-        guard panel.runModal() == .OK, let url = panel.url,
-              let image = platformImage(data: (try? Data(contentsOf: url)) ?? Data()) else {
-            errorText = "无法读取这张图片"
-            return
-        }
-        QRCodeDecoder.decode(image: image) { result in
-            switch result {
-            case .success(let payload):
-                onCode(payload)
-                dismiss()
-            case .failure(let message):
-                errorText = message
-            }
-        }
-    }
-}
-#endif
-
-// MARK: - 二维码解码（两端共用，Vision 在 macOS 10.13+ 可用）
+// MARK: - 二维码解码（Vision）
 
 enum QRCodeDecoder {
     enum Result {
@@ -158,8 +101,8 @@ enum QRCodeDecoder {
         case failure(String)
     }
 
-    static func decode(image: PlatformImage, completion: @escaping (Result) -> Void) {
-        guard let cgImage = platformCGImage(of: image) else {
+    static func decode(image: UIImage, completion: @escaping (Result) -> Void) {
+        guard let cgImage = image.cgImage else {
             completion(.failure("无法读取这张图片"))
             return
         }
@@ -182,7 +125,6 @@ enum QRCodeDecoder {
 
 // MARK: - 相机取景
 
-#if os(iOS)
 private struct QRScannerView: UIViewControllerRepresentable {
     var onCode: (String) -> Void
     var onError: (String) -> Void
@@ -274,9 +216,7 @@ private final class QRScannerController: UIViewController, AVCaptureMetadataOutp
 
 // MARK: - 相册选图
 
-#endif
 
-#if os(iOS)
 private struct QRImagePicker: UIViewControllerRepresentable {
     var onPick: (UIImage) -> Void
 
@@ -315,4 +255,3 @@ private struct QRImagePicker: UIViewControllerRepresentable {
         }
     }
 }
-#endif

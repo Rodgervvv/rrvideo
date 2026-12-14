@@ -1,15 +1,12 @@
 import SwiftUI
 import AVKit
-#if canImport(UIKit)
 import UIKit
-#endif
 
 /// 系统 AirPlay 路由按钮（AVRoutePickerView 的 SwiftUI 包装）。
 ///
 /// 注意：AVRoutePickerView **没有**公开的「以代码弹出设备列表」的 API，
 /// 只能由用户点它自己打开系统面板。所以投屏面板里保留这个真控件，
 /// 而不是画一个假按钮。
-#if os(iOS)
 struct AirPlayButton: UIViewRepresentable {
     /// 无障碍标识：XCUITest 定位用。直接设在 AVRoutePickerView 上，
     /// SwiftUI 的 `.accessibilityIdentifier` 对 UIViewRepresentable 不一定落到 AX 树。
@@ -29,25 +26,7 @@ struct AirPlayButton: UIViewRepresentable {
 
     func updateUIView(_ uiView: AVRoutePickerView, context: Context) {}
 }
-#else
-/// macOS：AVRoutePickerView 是 NSView，没有 tintColor / activeTintColor /
-/// prioritizesVideoDevices 这组 iOS 专属外观属性（已实测 SDK）。
-/// 只设最小可用的外观：外观继承系统，设备列表由 AVRoutePickerView 自己管理。
-struct AirPlayButton: NSViewRepresentable {
-    var identifier: String = ""
 
-    func makeNSView(context: Context) -> AVRoutePickerView {
-        let view = AVRoutePickerView()
-        if !identifier.isEmpty {
-            view.setAccessibilityIdentifier(identifier)
-            view.setAccessibilityLabel("投屏")
-        }
-        return view
-    }
-
-    func updateNSView(_ view: AVRoutePickerView, context: Context) {}
-}
-#endif
 
 /// 投屏菜单（2026-12-01 二改）：一个入口、两种模式（AirPlay / DLNA）。
 ///

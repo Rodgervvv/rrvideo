@@ -1,22 +1,14 @@
 import Foundation
-#if canImport(UIKit)
 import UIKit
-#elseif canImport(AppKit)
-import AppKit
-#endif
 import ImageIO
 import CryptoKit
 
-/// 两级海报缓存：内存 NSCache + 磁盘双池（普通 40MB / 高清 80MB）。
-/// 所有解码走 ImageIO 降采样，避免长列表把原图整张解到内存。
-///
-/// macOS 移植：`UIImage` 全部换成 `PlatformImage`（`NSImage`），
-/// 解码/降采样仍走 ImageIO，缓存键、池大小与淘汰策略不变。
+/// 海报缓存：内存按解码像素计费，磁盘分普通、高清和缩略图三池独立裁剪。
 final class PosterStore: @unchecked Sendable {
     static let shared = PosterStore()
 
-    private let memory: NSCache<NSString, PlatformImage> = {
-        let cache = NSCache<NSString, PlatformImage>()
+    private let memory: NSCache<NSString, UIImage> = {
+        let cache = NSCache<NSString, UIImage>()
         cache.totalCostLimit = 120 * 1024 * 1024
         cache.countLimit = 600
         return cache
@@ -35,8 +27,11 @@ final class PosterStore: @unchecked Sendable {
     private let lowLimit = 40 * 1024 * 1024
     private let hdLimit = 80 * 1024 * 1024
     private let thumbLimit = 24 * 1024 * 1024
+    private let lowTrim = DiskTrimBatch()
+    private let hdTrim = DiskTrimBatch()
+    private let thumbTrim = DiskTrimBatch()
 
-    private lazy var session: URLSession = {
+    private static let session: URLSession = {
         let config = URLSessionConfiguration.default
         config.timeoutIntervalForRequest = 18
         config.timeoutIntervalForResource = 30
@@ -61,7 +56,7 @@ final class PosterStore: @unchecked Sendable {
 
     // MARK: - Public
 
-    func memoryImage(_ urlString: String, hd: Bool, thumb: Bool = false) -> PlatformImage? {
+    func memoryImage(_ urlString: String, hd: Bool, thumb: Bool = false) -> UIImage? {
         guard !urlString.isEmpty else { return nil }
         return memory.object(forKey: cacheKey(urlString, hd: hd, thumb: thumb) as NSString)
     }
@@ -69,16 +64,16 @@ final class PosterStore: @unchecked Sendable {
     /// 目录条目海报：媒体站图床需要显式 Referer（豆瓣无 Referer 会 418）。
     /// 复用同一个内存/磁盘池；referer 不同不改变缓存键（同一 URL 的图内容一样）。
     func image(urlString: String, hd: Bool = false, thumb: Bool = false,
-               referer: String) async -> PlatformImage? {
+               referer: String) async -> UIImage? {
         await image(urlString: urlString, hd: hd, thumb: thumb, explicitReferer: referer)
     }
 
-    func image(urlString: String, hd: Bool = false, thumb: Bool = false) async -> PlatformImage? {
+    func image(urlString: String, hd: Bool = false, thumb: Bool = false) async -> UIImage? {
         await image(urlString: urlString, hd: hd, thumb: thumb, explicitReferer: nil)
     }
 
     func image(urlString: String, hd: Bool, thumb: Bool = false,
-               explicitReferer: String?) async -> PlatformImage? {
+               explicitReferer: String?) async -> UIImage? {
         let raw = urlString.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !raw.isEmpty else { return nil }
         let key = cacheKey(raw, hd: hd, thumb: thumb)
@@ -90,7 +85,7 @@ final class PosterStore: @unchecked Sendable {
         case .inFlight:
             // 同 URL 正在加载，短暂退避后读内存，避免同帧重复下载。
             for _ in 0..<20 {
-                try? await Task.sleep(nanoseconds: 60_000_000)
+                do { try await Task.sleep(nanoseconds: 60_000_000) } catch { return nil }
                 if let hit = memory.object(forKey: key as NSString) { return hit }
             }
             return nil
@@ -119,7 +114,7 @@ final class PosterStore: @unchecked Sendable {
         request.setValue("image/avif,image/webp,image/apng,image/*,*/*;q=0.8", forHTTPHeaderField: "Accept")
 
         do {
-            let (data, response) = try await session.data(for: request)
+            let (data, response) = try await Self.session.data(for: request)
             if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
                 markNegative(key)
                 return nil
@@ -132,32 +127,32 @@ final class PosterStore: @unchecked Sendable {
                 markNegative(key)
                 return nil
             }
-            try? data.write(to: fileURL, options: .atomic)
+            let written = (try? data.write(to: fileURL, options: .atomic)) != nil
             store(decoded, key: key)
-            ioQueue.async { [weak self] in self?.pruneIfNeeded() }
+            if written {
+                ioQueue.async { [weak self, bytes = data.count] in
+                    self?.recordWrite(bytes, hd: hd, thumb: thumb)
+                }
+            }
             return decoded
         } catch {
+            if error is CancellationError || (error as? URLError)?.code == .cancelled { return nil }
             markNegative(key)
             return nil
         }
     }
 
-    /// 详情/首页大图：优先高清池，失败回退普通池。
-    func heroImage(urlString: String) async -> PlatformImage? {
-        if let hd = await image(urlString: urlString, hd: true) { return hd }
-        return await image(urlString: urlString, hd: false)
-    }
-
-    func prefetch(_ urls: [String], hd: Bool = false, thumb: Bool = false) {
-        let unique = Array(Set(urls.filter { !$0.isEmpty })).prefix(12)
-        for url in unique {
-            Task.detached(priority: .utility) { [weak self] in
-                _ = await self?.image(urlString: url, hd: hd, thumb: thumb)
-            }
+    func clear() {
+        // 仍同步清空；与启动扫描、定时裁剪串行，旧批次不会扫到重建后的目录。
+        ioQueue.sync {
+            lowTrim.reset()
+            hdTrim.reset()
+            thumbTrim.reset()
+            clearNow()
         }
     }
 
-    func clear() {
+    private func clearNow() {
         memory.removeAllObjects()
         lock.lock(); negative.removeAll(); lock.unlock()
         try? FileManager.default.removeItem(at: lowDir)
@@ -205,11 +200,12 @@ final class PosterStore: @unchecked Sendable {
         return hd ? 1200 : 640
     }
 
-    private func store(_ image: PlatformImage, key: String) {
+    private func store(_ image: UIImage, key: String) {
         // NSCache 的 cost 必须按**解码后的像素内存**算；用压缩字节数会严重低估，
         // 让 120MB 的缓存实际占用远高于预算。
-        let pixels = platformImagePixelSize(image)
-        let cost = Int(max(0, pixels.width * pixels.height * 4))
+        let width = CGFloat(image.cgImage?.width ?? Int(image.size.width * image.scale))
+        let height = CGFloat(image.cgImage?.height ?? Int(image.size.height * image.scale))
+        let cost = Int(max(0, width * height * 4))
         memory.setObject(image, forKey: key as NSString, cost: min(cost, 16 * 1024 * 1024))
     }
 
@@ -235,13 +231,15 @@ final class PosterStore: @unchecked Sendable {
     }
 
     private func markNegative(_ key: String) {
+        // 任务取消也可能与 HTTP 错误或解码失败同时发生，不能阻止下次重试。
+        guard !Task.isCancelled else { return }
         lock.lock()
         if negative.count > 2000 { negative.removeAll() }
         negative.insert(key)
         lock.unlock()
     }
 
-    private func downsampled(_ data: Data, maxPixel: CGFloat) -> PlatformImage? {
+    private func downsampled(_ data: Data, maxPixel: CGFloat) -> UIImage? {
         guard let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
         let options: [CFString: Any] = [
             kCGImageSourceCreateThumbnailFromImageAlways: true,
@@ -250,36 +248,22 @@ final class PosterStore: @unchecked Sendable {
             kCGImageSourceThumbnailMaxPixelSize: maxPixel
         ]
         guard let cg = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else {
-            return platformImage(data: data)
+            return UIImage(data: data)
         }
-        return platformImage(from: cg)
+        return UIImage(cgImage: cg)
+    }
+
+    private func recordWrite(_ bytes: Int, hd: Bool, thumb: Bool) {
+        let (batch, directory, limit) = thumb ? (thumbTrim, thumbDir, thumbLimit)
+            : (hd ? (hdTrim, hdDir, hdLimit) : (lowTrim, lowDir, lowLimit))
+        batch.didWrite(bytes, limit: limit, on: ioQueue) {
+            DiskTrimBatch.prune(directory: directory, limit: limit, target: limit * 3 / 4)
+        }
     }
 
     private func pruneIfNeeded() {
-        prune(directory: lowDir, limit: lowLimit)
-        prune(directory: hdDir, limit: hdLimit)
-        prune(directory: thumbDir, limit: thumbLimit)
-    }
-
-    private func prune(directory: URL, limit: Int) {
-        let keys: [URLResourceKey] = [.fileSizeKey, .contentModificationDateKey]
-        guard let files = try? FileManager.default.contentsOfDirectory(at: directory,
-                                                                     includingPropertiesForKeys: keys) else { return }
-        var total = 0
-        var entries: [(URL, Int, Date)] = []
-        for file in files {
-            guard let values = try? file.resourceValues(forKeys: Set(keys)) else { continue }
-            let size = values.fileSize ?? 0
-            total += size
-            entries.append((file, size, values.contentModificationDate ?? .distantPast))
-        }
-        guard total > limit else { return }
-        let ordered = entries.sorted { $0.2 < $1.2 }
-        var current = total
-        for entry in ordered {
-            guard current > limit * 3 / 4 else { break }
-            try? FileManager.default.removeItem(at: entry.0)
-            current -= entry.1
+        for (directory, limit) in [(lowDir, lowLimit), (hdDir, hdLimit), (thumbDir, thumbLimit)] {
+            DiskTrimBatch.prune(directory: directory, limit: limit, target: limit * 3 / 4)
         }
     }
 

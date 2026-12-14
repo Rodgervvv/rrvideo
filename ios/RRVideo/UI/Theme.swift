@@ -1,7 +1,5 @@
 import SwiftUI
-#if canImport(UIKit)
 import UIKit
-#endif
 
 // MARK: - Design tokens
 // 颜色取自原工程 resources/dark/element/color.json。
@@ -9,26 +7,8 @@ import UIKit
 //   色值直接写死夜间值，App 级 `.preferredColorScheme(.dark)` + Info.plist
 //   `UIUserInterfaceStyle = Dark` 双保险（后者管系统 sheet / 键盘 / 分享面板）。
 //
-// ★macOS 移植（2026-12-13 用户反馈「纯黑太不协调」）：
-//   iOS 沿用自带深色值；macOS 改用**苹果官方深色界面灰阶**
-//   （取值自 `NSColor.windowBackgroundColor` / `underPageBackgroundColor` 等，
-//   在 darkAqua 下实测：#1E1E1E / #282828 / 白 12% 分隔线），
-//   不再用纯黑 —— 桌面端窗口贴着系统灰底才协调。
-
 /// iOS 深色模式系统色的等价常量（注释里是对应的 UIKit 名字）。
 enum SystemColor {
-    #if os(macOS)
-    /// macOS `windowBackgroundColor`（darkAqua 实测 #1E1E1E）—— 窗口 / 内容区底色
-    static let groupedBackground = Color(red: 30/255, green: 30/255, blue: 30/255)
-    /// 卡片比窗口亮一档：`underPageBackgroundColor` 系（#282828）
-    static let groupedCard = Color(red: 40/255, green: 40/255, blue: 40/255)
-    /// 控件 / 胶囊底，再亮一档（#3A3A3C，对应 iOS tertiarySystemGroupedBackground 亮度）
-    static let raised = Color(red: 58/255, green: 58/255, blue: 60/255)
-    /// `separatorColor` 在 darkAqua 是白色 12%
-    static let separator = Color.white.opacity(0.12)
-    /// `tertiaryLabelColor` 填充（白 10%）
-    static let tertiaryFill = Color.white.opacity(0.10)
-    #else
     /// systemGroupedBackground（深色 = 纯黑）
     static let groupedBackground = Color(red: 0, green: 0, blue: 0)
     /// secondarySystemGroupedBackground（深色 = #1C1C1E）
@@ -39,7 +19,6 @@ enum SystemColor {
     static let separator = Color(red: 56/255, green: 56/255, blue: 58/255)
     /// tertiarySystemFill（深色 = rgba(118,118,128,0.24)）
     static let tertiaryFill = Color(red: 118/255, green: 118/255, blue: 128/255).opacity(0.24)
-    #endif
 }
 
 enum AppTheme {
@@ -55,7 +34,6 @@ enum AppTheme {
     // iOS 原生分组底色（UIKit 系统色，App 强制 dark 自动取深色值）：
     //   groupedBackground = tableView 背景（纯黑），groupedCard = cell 卡片（深灰）
     //   raised = 控件/胶囊底，比卡片亮一档（tertiarySystemGroupedBackground）
-    // macOS：同名常量直接取深色值，见上方 `SystemColor`。
     static let background = SystemColor.groupedBackground
     static let surface = SystemColor.groupedCard
     static let surfaceGrouped = surface
@@ -68,16 +46,9 @@ enum AppTheme {
     static let raisedBackground = surfaceRaised
 
     // 文字
-    #if os(macOS)
-    // 苹果官方深色：label #FFFFFF 85% / secondaryLabel 55% / tertiaryLabel 25%
-    static let text = Color.white.opacity(0.85)
-    static let secondary = Color.white.opacity(0.55)
-    static let tertiary = Color.white.opacity(0.25)
-    #else
     static let text = hex(0xEDEDF2)
     static let secondary = hex(0x9A9AA5)
     static let tertiary = hex(0x63636E)
-    #endif
 
     // 品牌
     static let accent = hex(0xFF6A00)
@@ -122,14 +93,7 @@ enum AppTheme {
     static let settingsDividerLeading: CGFloat = 50
     static let settingsDividerHeight: CGFloat = 1.0 / screenScale
 
-    /// 屏幕物理像素比：iOS 取 `UIScreen.main.scale`，macOS 取主屏 backingScaleFactor。
-    static var screenScale: CGFloat {
-        #if os(iOS)
-        UIScreen.main.scale
-        #else
-        NSScreen.main?.backingScaleFactor ?? 2
-        #endif
-    }
+    static var screenScale: CGFloat { UIScreen.main.scale }
 
     // 字号阶梯
     static let fsBadge: CGFloat = 10
@@ -173,7 +137,6 @@ extension View {
 /// 圆形交互按钮的玻璃底：iOS 26+ 用系统 Liquid Glass，低版本退回 ultraThinMaterial。
 struct GlassCircleChrome: ViewModifier {
     func body(content: Content) -> some View {
-        #if os(iOS)
         if #available(iOS 26.0, *) {
             content.glassEffect(.regular.interactive(), in: Circle())
         } else {
@@ -185,32 +148,6 @@ struct GlassCircleChrome: ViewModifier {
                 )
                 .overlay(Circle().strokeBorder(AppTheme.glassLine, lineWidth: 0.5))
         }
-        #else
-        content
-            .background(
-                Circle()
-                    .fill(.ultraThinMaterial)
-                    .overlay(Circle().fill(AppTheme.glassThin))
-            )
-            .overlay(Circle().strokeBorder(AppTheme.glassLine, lineWidth: 0.5))
-        #endif
-    }
-}
-
-struct GlassCircleButton<Label: View>: View {
-    var size: CGFloat = 44
-    var action: () -> Void
-    @ViewBuilder var label: () -> Label
-
-    var body: some View {
-        Button(action: action) {
-            label()
-                .frame(width: size, height: size)
-                .modifier(GlassCircleChrome())
-                .foregroundStyle(AppTheme.glassText)
-                .contentShape(Circle())
-        }
-        .buttonStyle(PressScaleButtonStyle(scale: 0.88))
     }
 }
 
@@ -681,13 +618,5 @@ struct ToastView: View {
         .overlay(Capsule().strokeBorder(Color.white.opacity(0.08), lineWidth: 0.5))
         .shadow(color: .black.opacity(0.3), radius: 12, y: 6)
         .padding(.horizontal, 32)
-    }
-}
-
-// MARK: - 通用页面背景
-
-struct ScreenBackground: View {
-    var body: some View {
-        AppTheme.background.ignoresSafeArea()
     }
 }

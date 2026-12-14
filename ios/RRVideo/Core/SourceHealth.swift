@@ -119,7 +119,7 @@ final class SourceHealthStore: @unchecked Sendable {
     /// 给排序用：健康 + 快的排前面，降权/屏蔽的沉底。
     /// 返回 0…1，越大越好；没有记录时给 0.5（「未知」不奖励也不惩罚）。
     func score(for key: String) -> Double {
-        guard let record = records[key] ?? nil else { return 0.5 }
+        guard let record = record(for: key) else { return 0.5 }
         return SourceScorePolicy.score(record)
     }
 

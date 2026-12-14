@@ -32,8 +32,8 @@ final class CatalogCache: @unchecked Sendable {
             guard let data = try? JSONEncoder().encode(value) else { return }
             guard (try? data.write(to: url, options: .atomic)) != nil else { return }
             let limit = self.maxBytes
-            self.trimBatch.didWrite(data.count, limit: limit, on: self.ioQueue) {
-                Self.trim(to: limit)
+            self.trimBatch.didWrite(data.count, limit: limit, on: self.ioQueue) { [directory = self.directory] in
+                DiskTrimBatch.prune(directory: directory, limit: limit, target: limit)
             }
         }
     }
@@ -60,33 +60,34 @@ final class CatalogCache: @unchecked Sendable {
         }
         return String(format: "%016llx", hash)
     }
-
-    private static func trim(to limit: Int) {
-        let fm = FileManager.default
-        let base = fm.urls(for: .cachesDirectory, in: .userDomainMask).first
-            ?? fm.temporaryDirectory
-        let dir = base.appendingPathComponent("Discovery", isDirectory: true)
-        guard let files = try? fm.contentsOfDirectory(at: dir,
-                                                      includingPropertiesForKeys: [.fileSizeKey, .contentModificationDateKey]) else { return }
-        var entries: [(URL, Int, Date)] = []
-        for file in files {
-            let values = try? file.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey])
-            entries.append((file, values?.fileSize ?? 0, values?.contentModificationDate ?? .distantPast))
-        }
-        var total = entries.reduce(0) { $0 + $1.1 }
-        guard total > limit else { return }
-        for entry in entries.sorted(by: { $0.2 < $1.2 }) {
-            try? fm.removeItem(at: entry.0)
-            total -= entry.1
-            if total <= limit { break }
-        }
-    }
 }
 
 /// 每个磁盘池一份，所有操作都在所属缓存的串行 ioQueue 上执行。
 /// 空闲 2 秒合并扫描；连续写入达到预算的 1/8 就提前检查，避免一直推迟。
 /// 覆盖写也计入触发量，真正是否裁剪仍以扫描得到的磁盘大小为准。
 final class DiskTrimBatch {
+    static func prune(directory: URL, limit: Int, target: Int) {
+        let keys: [URLResourceKey] = [.fileSizeKey, .contentModificationDateKey]
+        guard let files = try? FileManager.default.contentsOfDirectory(at: directory,
+                                                                     includingPropertiesForKeys: keys) else { return }
+        let resources = Set(keys)
+        var total = 0
+        var entries: [(URL, Int, Date)] = []
+        for file in files {
+            guard let values = try? file.resourceValues(forKeys: resources) else { continue }
+            let size = values.fileSize ?? 0
+            total += size
+            entries.append((file, size, values.contentModificationDate ?? .distantPast))
+        }
+        guard total > limit else { return }
+        let ordered = entries.sorted { $0.2 < $1.2 }
+        var current = total
+        for entry in ordered {
+            guard current > target else { break }
+            if (try? FileManager.default.removeItem(at: entry.0)) != nil { current -= entry.1 }
+        }
+    }
+
     private var pendingBytes = 0
     private var timer: DispatchSourceTimer?
 

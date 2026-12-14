@@ -1,9 +1,5 @@
 import SwiftUI
-#if canImport(UIKit)
 import UIKit
-#elseif canImport(AppKit)
-import AppKit
-#endif
 
 @MainActor
 final class DetailModel: ObservableObject {
@@ -573,7 +569,7 @@ struct DetailView: View {
         }
 
         Button {
-            AppRuntime.copyToPasteboard(displayTitle)
+            UIPasteboard.general.string = displayTitle
             dialogs.showToast("已复制片名", icon: "doc.on.doc")
         } label: {
             Label("复制片名", systemImage: "doc.on.doc")
@@ -1103,17 +1099,17 @@ struct DetailView: View {
     /// 只在 4 行装不下时才显示「展开全部」；用实际卡片宽度测量，不看字数猜。
     private func summaryNeedsExpansion(_ text: String) -> Bool {
         guard summaryWidth > 1 else { return false }
-        let font = PlatformFont.system(size: AppTheme.fsBody)
+        let font = UIFont.systemFont(ofSize: AppTheme.fsBody)
         let style = NSMutableParagraphStyle()
         style.lineSpacing = 4
         let width = max(1, summaryWidth - 28) // 卡片左右各 14pt padding
         let rect = (text as NSString).boundingRect(
             with: CGSize(width: width, height: .greatestFiniteMagnitude),
             options: [.usesLineFragmentOrigin, .usesFontLeading],
-            attributes: PlatformFont.attributes(font: font, paragraphStyle: style),
+            attributes: [.font: font, .paragraphStyle: style],
             context: nil
         )
-        let collapsed = ceil(PlatformFont.lineHeight(of: font) * 4 + 4 * 3)
+        let collapsed = ceil(font.lineHeight * 4 + 4 * 3)
         return rect.height > collapsed + 1
     }
 

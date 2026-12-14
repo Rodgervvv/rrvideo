@@ -1,10 +1,6 @@
 import SwiftUI
 
-/// 路由目的地的统一构造：iOS 的导航栈与 macOS 的侧栏导航共用同一份。
-///
-/// 原来这段 switch 内联在 `RootView.destination(_:)`；抽出来后，
-/// macOS 壳层只要 `NavigationStack(path:) + navigationDestination(for: Route.self)` 即可，
-/// 不必为每个二级页再写一遍映射。
+/// 三个 Tab 共享目的地构造，路径和返回位置仍分别由各自的导航栈维护。
 struct RouteDestination: View {
     let route: Route
     @EnvironmentObject private var store: AppStore

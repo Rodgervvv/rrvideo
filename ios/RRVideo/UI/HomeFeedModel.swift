@@ -140,7 +140,7 @@ final class HomeFeedModel: ObservableObject {
             Task.detached(priority: .userInitiated) { [weak self] in
                 let picks = HomeHeroPicker.pick(from: list, limit: 12, ratings: ratings,
                                                 preferredGenres: genres)
-                await MainActor.run {
+                await MainActor.run { [weak self] in
                     guard let self, pickToken == self.heroPickToken,
                           revision == self.heroRevision else { return }
                     self.heroMovies = picks
@@ -172,7 +172,7 @@ final class HomeFeedModel: ObservableObject {
             guard !Task.isCancelled else { return }
             let picks = HomeHeroPicker.pick(from: snapshot, limit: 12, ratings: ratings,
                                             preferredGenres: genres)
-            await MainActor.run {
+            await MainActor.run { [weak self, ratings] in
                 guard let self, revision == self.heroRevision else { return }
                 self.heroPickToken += 1
                 self.heroRatings = ratings

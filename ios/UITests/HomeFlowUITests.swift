@@ -8,7 +8,10 @@ final class HomeFlowUITests: XCTestCase {
     override func setUpWithError() throws {
         continueAfterFailure = true
         app = XCUIApplication()
-        app.launchArguments = ["-resetPlaybackHistory"]
+        // 搜索入口位于海报墙，独立模拟器的经典空首页没有搜索按钮。
+        app.launchArguments = name.contains("testSearch")
+            ? ["-offlinePosterWall", "-offlineSearch", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
+            : ["-resetPlaybackHistory"]
         app.launch()
     }
 
@@ -256,29 +259,25 @@ final class HomeFlowUITests: XCTestCase {
         }
     }
 
-    /// 搜索必须边搜边显示：同一关键词连拍四帧，第 2 帧就应该有结果（不等全部源返回）。
+    /// 快站先上屏，慢站走旧接口回退；同季合并、不同季分别展示。
     func testSearchStreaming() throws {
         wait(4)
         openSearch(shot: "20-search-landing")
         let field = searchInput()
-        guard field.waitForExistence(timeout: 8) else {
-            print("[ui] 搜索输入框没出现")
-            return
-        }
+        XCTAssertTrue(field.waitForExistence(timeout: 8))
         field.tap()
-        field.typeText("庆余年")
-        wait(1)
+        field.typeText("test")
+        let early = app.staticTexts["13 个结果 · 搜索中…"]
+        XCTAssertTrue(early.waitForExistence(timeout: 4), "快源结果必须先于慢源出现")
+        let firstResult = app.buttons.matching(NSPredicate(format: "label CONTAINS '1 个片源'")).firstMatch
+        XCTAssertTrue(firstResult.waitForExistence(timeout: 2), "只有统计数还不够，用户需要能点到结果")
         shoot("21-search-early")
-        print("[ui] 早帧按钮数=\(app.buttons.count)")
-        wait(3)
-        shoot("22-search-mid")
-        print("[ui] 中帧按钮数=\(app.buttons.count)")
-        wait(6)
+        XCTAssertTrue(app.staticTexts["27 个结果 · 14 部影片"].waitForExistence(timeout: 10),
+                      "13 个跨源同季结果应合并，第二季必须单独保留")
+        XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label CONTAINS '2 个片源'")).firstMatch.exists)
         shoot("23-search-done")
-        print("[ui] 末帧按钮数=\(app.buttons.count)")
-        for b in app.buttons.allElementsBoundByIndex.prefix(20) {
-            print("[ui] search btn id=\(b.identifier) label=\(b.label)")
-        }
+        app.buttons["search-close"].tap()
+        XCTAssertTrue(app.buttons["home-search"].waitForExistence(timeout: 5))
     }
 
     // MARK: - 搜索页键盘跟随焦点（2026-11-26）

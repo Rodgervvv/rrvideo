@@ -2,96 +2,81 @@ import XCTest
 
 /// 海报墙（v2）交互回归：
 ///   1. 精选首屏出现「编辑精选」与片单行；
-///   2. 点海报 → 半屏找片源（假源应该能搜到「一切如你所见」或至少出现「查找完成」）；
-///   3. 精选长页至少有 8 个不同角度的栏目，并能滚到后面的行（类型/年代/片单切换条已于 2026-12-12 移除）。
-///
-/// 依赖：`scripts/rrmock/server.py` 在 127.0.0.1:8799 运行；
-/// 启动参数 `-posterWallMock` 会打开海报墙开关、写入假源（见 AppStore.init）。
+///   2. 点海报先进入目录详情，再手动打开选源面板；
+///   3. 固定 12 个栏目，不依赖外部榜单、凭据或模拟器中原有的用户数据。
 final class PosterWallUITests: XCTestCase {
     private var app: XCUIApplication!
 
     override func setUpWithError() throws {
-        continueAfterFailure = true
+        continueAfterFailure = false
         app = XCUIApplication()
-        app.launchArguments = ["-resetPlaybackHistory", "-posterWallMock"]
+        app.launchArguments = ["-offlinePosterWall", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
         app.launch()
+        XCTAssertTrue(app.buttons["posterwall-hero"].waitForExistence(timeout: 12))
+        XCTAssertTrue(app.staticTexts["为你推荐"].waitForExistence(timeout: 6))
+        // 等启动页退出，避免点到覆盖层。
+        XCTAssertTrue(app.buttons["home-search"].wait(for: \.isHittable, toEqual: true, timeout: 5))
     }
 
     func testPosterWallFeatured() throws {
-        wait(10)
         shoot("pw-01-featured")
-        XCTAssertTrue(app.buttons["posterwall-hero"].waitForExistence(timeout: 20),
-                      "海报墙首屏应有编辑精选卡")
-
-        let anyPoster = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'catalog-'")).firstMatch
-        XCTAssertTrue(anyPoster.waitForExistence(timeout: 20), "应至少有一张目录海报")
-
-        // 点第一张海报 → 半屏找片源
-        anyPoster.tap()
-        wait(6)
-        shoot("pw-02-resolve")
-        print("[pw] resolve sheet present=\(app.sheets.count) buttons=\(app.buttons.count)")
+        let first = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'catalog-'")).firstMatch
+        XCTAssertTrue(first.waitForExistence(timeout: 5))
+        first.tap()
+        let more = app.buttons["detail-more"]
+        XCTAssertTrue(more.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["没有找到可播放源"].firstMatch.waitForExistence(timeout: 5))
+        XCTAssertEqual(app.sheets.count, 0, "点击海报先进入详情，不能直接弹出手选面板")
+        shoot("pw-02-detail")
+        more.tap()
+        let manual = app.buttons["手动选源"].firstMatch
+        XCTAssertTrue(manual.waitForExistence(timeout: 3))
+        manual.tap()
+        XCTAssertTrue(app.staticTexts["没有找到可播放的来源"].waitForExistence(timeout: 5))
+        shoot("pw-03-resolve")
         app.swipeDown(velocity: .fast)
-        wait(2)
-        shoot("pw-03-back-to-wall")
+        XCTAssertTrue(more.wait(for: \.isHittable, toEqual: true, timeout: 4))
+        app.navigationBars.buttons.firstMatch.tap()
+        XCTAssertTrue(app.buttons["posterwall-hero"].waitForExistence(timeout: 5))
     }
 
-    /// 2026-12-12 起首页只有「精选」一页：原先的类型 / 年代 / 片单切换条已移除。
-    /// 这里验证「精选足够长」：至少出现 8 个不同栏目，且能一路下滚到后面的行。
     func testPosterWallFeaturedRowsAreRich() throws {
-        wait(14)
-        shoot("pw-04-featured-long")
-
-        // 栏目标题是静态文本；至少 8 种不同角度才算达成。
-        let titles = ["一周口碑榜", "剧集推荐", "电影推荐", "综艺推荐", "纪录片",
-                      "豆瓣 Top 250", "喜剧", "剧情片", "悬疑烧脑", "科幻"]
-        var found: [String] = []
-        for title in titles where app.staticTexts[title].exists {
-            found.append(title)
+        let expected = ["一周口碑榜", "正在热映", "2026 高分电影", "2025 高分电影", "剧集推荐", "综艺推荐",
+                        "IMDb 热门", "TMDB 本周趋势 · 电影", "当季新番", "豆瓣 Top 250", "TMDB 高分电影", "IMDb Top 250"]
+        var seen = Set<String>()
+        for _ in 0..<12 {
+            let visible = app.staticTexts.matching(NSPredicate(format: "label IN %@", expected)).allElementsBoundByIndex
+            for element in visible where app.frame.intersects(element.frame) { seen.insert(element.label) }
+            if seen.count == expected.count { break }
+            app.swipeUp(velocity: .slow)
         }
-        print("[pw] featured rows found=\(found.count) \(found)")
-        XCTAssertGreaterThanOrEqual(found.count, 8, "精选应有至少 8 个不同角度的栏目")
-
-        // 一路下滚：后面的行（TMDB / IMDb / 当季）应当能被滚动到。
-        for _ in 0..<6 { app.swipeUp(velocity: .fast) }
-        wait(6)
+        XCTAssertEqual(seen, Set(expected))
         shoot("pw-05-featured-bottom")
-        let tail = app.staticTexts["当季新番"].exists || app.staticTexts["IMDb Top 250"].exists
-            || app.staticTexts["TMDB 高分电影"].exists
-        XCTAssertTrue(tail, "长页应能滚动到后面的栏目")
     }
 
     func testPosterWallTaste() throws {
-        wait(10)
         app.buttons["口味设置"].tap()
-        wait(4)
+        XCTAssertTrue(app.staticTexts["内容形态"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.staticTexts["评分门槛"].exists)
+        XCTAssertTrue(app.staticTexts["新鲜度"].exists)
+        XCTAssertFalse(app.buttons["清空"].exists)
         shoot("pw-08-taste")
-        XCTAssertTrue(app.staticTexts["内容形态"].waitForExistence(timeout: 8), "口味页应有内容形态")
-        // 2026-12-12 细化：新增评分门槛 / 评价人数 / 新鲜度三组。
-        XCTAssertTrue(app.staticTexts["评分门槛"].exists, "口味页应有评分门槛")
-        XCTAssertTrue(app.staticTexts["新鲜度"].exists, "口味页应有新鲜度")
-        // 右上角不再有「清空」按钮。
-        XCTAssertFalse(app.buttons["清空"].exists, "偏好页不应再有清空按钮")
     }
 
-    /// 「为你推荐 → 全部」：详情页应能进入，且带刷新按钮（2026-12-12 新增）。
     func testRecommendDetailHasRefresh() throws {
-        wait(14)
-        guard app.staticTexts["为你推荐"].waitForExistence(timeout: 20) else {
-            print("[pw] 未设置口味，本次跳过推荐详情检查")
-            return
-        }
-        shoot("pw-09-recommend-row")
         let seeAll = app.buttons.matching(NSPredicate(format: "label == '全部'")).firstMatch
-        guard seeAll.waitForExistence(timeout: 8) else {
-            print("[pw] 没找到「全部」按钮")
-            return
-        }
+        XCTAssertTrue(seeAll.waitForExistence(timeout: 5))
         seeAll.tap()
-        wait(6)
+        let refresh = app.buttons["recommend-refresh"]
+        XCTAssertTrue(refresh.waitForExistence(timeout: 5))
+        let cards = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'catalog-'"))
+        let old = cards.firstMatch.identifier
+        refresh.tap()
+        let changed = NSPredicate(format: "identifier != %@ AND identifier != ''", old)
+        let updated = XCTNSPredicateExpectation(predicate: changed, object: cards.firstMatch)
+        wait(for: [updated], timeout: 5)
+        XCTAssertTrue(refresh.waitForExistence(timeout: 5))
         shoot("pw-10-recommend-detail")
-        XCTAssertTrue(app.buttons["recommend-refresh"].waitForExistence(timeout: 8),
-                      "为你推荐详情页应有刷新按钮")
     }
 
     /// 布局回归：同一行的目录海报卡必须满足
@@ -101,7 +86,6 @@ final class PosterWallUITests: XCTestCase {
     /// 修「一周口碑榜海报重叠」时发现的问题就出在这里：卡片的尺寸曾是柔性的、
     /// 图片还在 frame 外继续绘制，靠肉眼只能碰运气。
     func testPosterRowLayoutIsDeterministic() throws {
-        wait(12)
         let cards = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'catalog-'"))
         XCTAssertTrue(cards.firstMatch.waitForExistence(timeout: 20), "应至少有一张目录海报")
 
@@ -143,10 +127,6 @@ final class PosterWallUITests: XCTestCase {
             }
             previous = card
         }
-    }
-
-    private func wait(_ seconds: TimeInterval) {
-        Thread.sleep(forTimeInterval: seconds)
     }
 
     private func shoot(_ name: String) {

@@ -118,20 +118,12 @@ final class PosterWallModel: ObservableObject {
     private var generation = 0
     /// 最近一次完成加载所用的设置/凭据 key；返回首页时据此跳过重拉。
     private var loadedKey: String?
-    /// 刷新期间保留的旧行：某个栏目新数据还没到就先继续显示旧内容。
-    private var fallbackRows: [String: [CatalogWork]] = [:]
     /// 候选池专用的深行数据（每行最多 50 条）；首页展示仍只用 `rows` 的前 20 条。
     private var poolRows: [String: [CatalogWork]] = [:]
-    private var fallbackPoolRows: [String: [CatalogWork]] = [:]
     /// 推荐池刷新偏移：每次「换一批」向下取更深一页，避免只在同一批里旋转。
     private var poolRefreshOffset = 0
 
     // MARK: - 精选
-
-    func loadFeatured(settings: AppSettings, forceRefresh: Bool = false) async {
-        await loadFeatured(settings: settings, watched: WatchHistoryStore(),
-                           forceRefresh: forceRefresh)
-    }
 
     func loadFeatured(settings: AppSettings, watched: WatchHistoryStore,
                       key: String? = nil, forceRefresh: Bool = false) async {
@@ -148,8 +140,8 @@ final class PosterWallModel: ObservableObject {
         let lists = enabledHomeRows(settings)
         featuredRows = lists
         // 刷新期间保留旧行；新数据到达后逐行替换，没到达的栏目继续显示旧内容。
-        fallbackRows = rows
-        fallbackPoolRows = poolRows
+        let fallbackRows = rows
+        let fallbackPoolRows = poolRows
         poolRows = [:]
         poolRefreshOffset = 0
         recommendRotation = 0
@@ -163,6 +155,7 @@ final class PosterWallModel: ObservableObject {
         //   每一行到达时仍先单独上屏（行内已去重），用户不用等最后一行。
         var arrived: [String: [CatalogWork]] = [:]
         var lastPublish = Date.distantPast
+        var publishedCount = 0
         await withTaskGroup(of: (CatalogPlaylist, [CatalogWork]).self) { group in
             for list in lists {
                 group.addTask {
@@ -180,15 +173,17 @@ final class PosterWallModel: ObservableObject {
                 if Date().timeIntervalSince(lastPublish) > 0.12 {
                     publish(arrived: arrived, lists: lists, profile: profile,
                             fallback: fallbackRows, fallbackPool: fallbackPoolRows)
+                    publishedCount = arrived.count
                     lastPublish = Date()
                 }
             }
         }
         guard token == generation else { return }
-        publish(arrived: arrived, lists: lists, profile: profile,
-                fallback: fallbackRows, fallbackPool: fallbackPoolRows)
-        fallbackRows = [:]
-        fallbackPoolRows = [:]
+        // 若最后一批已经展示，避免同一帧再次去重、贴标和排序。
+        if publishedCount != arrived.count || arrived.isEmpty {
+            publish(arrived: arrived, lists: lists, profile: profile,
+                    fallback: fallbackRows, fallbackPool: fallbackPoolRows)
+        }
         isLoading = false
         didLoadOnce = true
         loadedKey = key
@@ -232,26 +227,20 @@ final class PosterWallModel: ObservableObject {
     func applyWatched(_ watched: WatchHistoryStore, profile: TasteProfile) {
         currentProfile = profile
         setHistory(watched)
-        func restamp(_ list: [CatalogWork]) -> [CatalogWork] {
-            return list.map(stampWatched)
-        }
-        rows = rows.mapValues(restamp)
-        poolRows = poolRows.mapValues(restamp)
+        rows = rows.mapValues { $0.map(stampWatched) }
+        poolRows = poolRows.mapValues { $0.map(stampWatched) }
         if let hero = heroWork {
-            heroWork = rows.values.flatMap { $0 }.first { $0.id == hero.id } ?? hero
+            heroWork = rows.values.joined().first { $0.id == hero.id } ?? hero
         }
         rebuildRecommendations(profile: profile, watched: watched)
     }
 
     /// 归一化标题（带缓存）。翻译回写后标题会变，所以缓存以**当前字符串**为键。
     private func titles(for work: CatalogWork) -> [CatalogIdentity.Title] {
-        var strings = CatalogIdentity.titleStrings(work)
-        strings.append(contentsOf: work.aliases)
         var output: [CatalogIdentity.Title] = []
         var seen: Set<CatalogIdentity.Title> = []
-        for raw in strings {
-            let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !text.isEmpty, !text.hasPrefix("MyAnimeList#") else { continue }
+        // titleStrings 已去掉空白、内部标签，并按原顺序包含全部别名。
+        for text in CatalogIdentity.titleStrings(work) {
             let title: CatalogIdentity.Title
             if let cached = titleCache[text] {
                 title = cached
@@ -321,22 +310,18 @@ final class PosterWallModel: ObservableObject {
             return
         }
 
-        let refreshed = await refreshRecommendationPool(settings: settings,
-                                                        watched: watched,
-                                                        profile: profile,
-                                                        token: token)
+        let refreshed = await refreshRecommendationPool(profile: profile, token: token)
         guard token == generation else { return }
         isLoading = false
         didLoadOnce = true
         if !refreshed {
             // 深页取不到新内容（离线 / 源已到底）：退化为旋转，保证按钮有反馈。
-            rotateRecommendations(profile: profile)
+            rotateRecommendations()
         }
     }
 
     /// 只刷新候选池：按 `poolRefreshStride` 向下取更深一页，首页 `rows` 不动。
-    private func refreshRecommendationPool(settings: AppSettings, watched: WatchHistoryStore,
-                                           profile: TasteProfile, token: Int) async -> Bool {
+    private func refreshRecommendationPool(profile: TasteProfile, token: Int) async -> Bool {
         let lists = featuredRows.filter { !HomeCatalog.poolExcludedIDs.contains($0.id) }
         guard !lists.isEmpty else { return false }
         rerollTotal = lists.count
@@ -386,7 +371,8 @@ final class PosterWallModel: ObservableObject {
         }
         guard token == generation else { return false }
         poolRows = nextPool
-        rebuildRecommendations(profile: profile, watched: watched)
+        // 请求期间用户可能刚标记过作品，不能用启动时的历史覆盖最新索引。
+        rebuildRecommendations(profile: profile, watched: currentWatched)
         return true
     }
 
@@ -394,7 +380,7 @@ final class PosterWallModel: ObservableObject {
     ///
     /// 规则和第一遍完全一样（同一个池、同一套打分），只是从池里换个位置开始取，
     /// 所以刷新出来的仍然是「符合口味」的片子，只是不再是同一批。
-    func rotateRecommendations(profile: TasteProfile) {
+    private func rotateRecommendations() {
         guard recommendPool.count > Self.recommendHomeLimit else { return }
         let stride = Self.recommendHomeLimit / 2
         recommendRotation = (recommendRotation + stride) % recommendPool.count

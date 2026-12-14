@@ -1,20 +1,9 @@
 import Foundation
-#if canImport(UIKit)
 import UIKit
-#elseif canImport(AppKit)
-import AppKit
-#endif
 import SwiftUI
 
 #if canImport(MobileVLCKit)
-// iOS 的模块名是 MobileVLCKit
 import MobileVLCKit
-#elseif canImport(VLCKit)
-// macOS 的模块名是 VLCKit（同为 3.x 版本族，API 面一致）
-import VLCKit
-#endif
-
-#if canImport(MobileVLCKit) || canImport(VLCKit)
 
 /// MobileVLCKit 桥：只暴露播放宿主需要的最小面，AVPlayer 与 VLC 共用同一套状态。
 final class VLCBridge: NSObject, VLCMediaPlayerDelegate {
@@ -85,12 +74,12 @@ final class VLCBridge: NSObject, VLCMediaPlayerDelegate {
         return SpeedText.format(bytesPerSecond: Double(stats.inputBitrate))
     }
 
-    func attach(_ view: PlatformView) {
+    func attach(_ view: UIView) {
         player.drawable = view
     }
 
-    func detach(_ view: PlatformView) {
-        if let current = player.drawable as? PlatformView, current === view {
+    func detach(_ view: UIView) {
+        if let current = player.drawable as? UIView, current === view {
             player.drawable = nil
         }
     }
@@ -188,8 +177,8 @@ final class VLCBridge: NSObject {
     /// 未链接 VLCKit 时（如 iOS 工程没跑 fetch-vlckit.sh）没有分辨率可报。
     var videoSize: CGSize { .zero }
     var statisticsSpeedText: String { "" }
-    func attach(_ view: PlatformView) {}
-    func detach(_ view: PlatformView) {}
+    func attach(_ view: UIView) {}
+    func detach(_ view: UIView) {}
     var audioTracks: [Track] { [] }
     var subtitleTracks: [Track] { [] }
     func selectAudio(_ index: Int32) {}
@@ -198,26 +187,21 @@ final class VLCBridge: NSObject {
 
 #endif
 
-struct VLCVideoSurface: PlatformViewRepresentable {
+struct VLCVideoSurface: UIViewRepresentable {
     let bridge: VLCBridge
 
-    func makePlatformView(context: Context) -> PlatformView {
-        let view = PlatformView()
-        #if os(iOS)
+    func makeUIView(context: Context) -> UIView {
+        let view = UIView()
         view.backgroundColor = .black
-        #else
-        view.wantsLayer = true
-        view.layer?.backgroundColor = NSColor.black.cgColor
-        #endif
         bridge.attach(view)
         return view
     }
 
-    func updatePlatformView(_ view: PlatformView, context: Context) {
-        bridge.attach(view)
+    func updateUIView(_ uiView: UIView, context: Context) {
+        bridge.attach(uiView)
     }
 
-    static func dismantlePlatformView(_ view: PlatformView, coordinator: ()) {
-        // drawable 由下次 makePlatformView 覆盖；这里不主动置空，避免收起全屏时黑屏闪烁。
+    static func dismantleUIView(_ uiView: UIView, coordinator: ()) {
+        // drawable 由下次 makeUIView 覆盖；这里不主动置空，避免收起全屏时黑屏闪烁。
     }
 }

@@ -22,14 +22,24 @@ final class AppStore: ObservableObject {
     @Published var lastError: String?
 
     let sourceService = SourceService()
-    private let fileStore = AppFileStore()
+    private let fileStore: AppFileStore
     /// 源规划器：默认源 / 可搜索集 / 聚合集 / 换源候选的**唯一**推导入口。
     let planner = SourcePlanner()
     /// 上一次 load() 的快照修复诊断（诊断页可读）。
     private(set) var snapshotReport = SnapshotLoadReport()
 
-    init() {
-        var loaded = fileStore.load()
+    init(fileStore: AppFileStore? = nil) {
+        var storage = fileStore
+        #if DEBUG
+        // UI 回放不读、也不覆盖当前安装的订阅、观看历史和设置。
+        let offlineWall = ProcessInfo.processInfo.arguments.contains("-offlinePosterWall")
+        if offlineWall {
+            storage = AppFileStore(directory: FileManager.default.temporaryDirectory
+                .appendingPathComponent(UUID().uuidString))
+        }
+        #endif
+        self.fileStore = storage ?? AppFileStore()
+        var loaded = self.fileStore.load()
         for configIndex in loaded.configs.indices {
             for siteIndex in loaded.configs[configIndex].sites.indices {
                 let key = loaded.configs[configIndex].sites[siteIndex].key
@@ -70,7 +80,17 @@ final class AppStore: ObservableObject {
         }
         // 海报墙：用假源 + 打开开关，跑「精选 → 片单 → 找片源」的可达性回归。
         let args = ProcessInfo.processInfo.arguments
-        if args.contains("-posterWallMock") {
+        if offlineWall {
+            settings.posterWallEnabled = true
+            if args.contains("-offlineSearch") {
+                let sites = ["fast", "slow"].map { Site.cms(key: "ui-\($0)", name: $0, api: "https://\($0).invalid/") }
+                let config = ConfigEntry(name: "搜索回放", sites: sites)
+                configs = [config]
+                activeConfigID = config.id
+                activeSiteKey = sites[0].key
+            }
+        }
+        if !offlineWall, args.contains("-posterWallMock") {
             settings.posterWallEnabled = true
             if let index = args.firstIndex(of: "-tmdbToken"), args.indices.contains(index + 1) {
                 let token = args[index + 1]
@@ -89,7 +109,7 @@ final class AppStore: ObservableObject {
         }
         // Do this during startup, not from the first rendered screen: restored navigation
         // can bypass RootView's onAppear while the snapshot still needs migration.
-        bootstrapIfNeeded()
+        if storage == nil { bootstrapIfNeeded() }
     }
 
     var activeConfig: ConfigEntry? {
@@ -379,20 +399,20 @@ final class AppStore: ObservableObject {
         guard parsed.sites.contains(where: \.isPlayableSource) else {
             throw RRVideoError.unsupported("仓库「\(repo.name)」只包含当前版本不支持的源")
         }
-        configs[index].sourceURL = repo.url
-        configs[index].repoURL = repo.url
-        configs[index].activeRepoID = SourceIdentity.repoID(for: repo.url)
-        configs[index].sites = deduplicateSites(parsed.sites)
-        configs[index].parseRules = parsed.parseRules
+        var config = configs[index]
+        config.sourceURL = repo.url
+        config.repoURL = repo.url
+        config.activeRepoID = SourceIdentity.repoID(for: repo.url)
+        config.sites = deduplicateSites(parsed.sites)
+        config.parseRules = parsed.parseRules
+        configs[index] = config
         if activeConfigID == configID {
             // ★走规划器（滞后保护 + 健康排序），不要直接取 playableSites.first。
-            let input = SourcePlanner.Input(sites: configs[index].sites,
-                                            activeSiteKey: nil,
-                                            settings: settings,
-                                            activeStillHealthy: false)
+            let input = SourcePlanner.Input(sites: config.sites, activeSiteKey: nil,
+                                            settings: settings, activeStillHealthy: false)
             activeSiteKey = planner.pickDefault(input).site?.key
-                ?? configs[index].playableSites.first?.key
-                ?? configs[index].sites.first?.key
+                ?? config.sites.first(where: \.isPlayableSource)?.key
+                ?? config.sites.first?.key
         }
         persist()
     }
@@ -413,11 +433,35 @@ final class AppStore: ObservableObject {
             try? await switchRepo(configID: configID, repo: repo)
             return nil
         }
-        let report = await ImportCoordinator.fetchRepo(repo)
-        if report.errorText == nil {
-            try? await switchRepo(configID: configID, repo: repo)
+        // fetchRepo 会更新目录；先保留旧名字，用来区分用户改名和上游改名。
+        let previous = SourceCatalog.shared.repo(activeID)?.sites ?? []
+        var report = await ImportCoordinator.fetchRepo(repo)
+        guard !Task.isCancelled, let current = configs.first(where: { $0.id == configID }),
+              current.activeRepoID == activeID, current.repos?.contains(repo) == true else { return nil }
+        guard report.errorText == nil else { return report }
+        let sites = Self.refreshedSites(report, current: current, previous: previous)
+        do {
+            try applyRepo(ParsedConfig(sites: sites, parseRules: report.parseRules), repo: repo, configID: configID)
+        } catch {
+            report.errorText = error.localizedDescription
         }
         return report
+    }
+
+    static func refreshedSites(_ report: RepoImportReport, current: ConfigEntry, previous: [Site]) -> [Site] {
+        let deleted = Set(current.deletedKeys ?? [])
+        let upstream = Dictionary(previous.map { ($0.key, $0.name) }, uniquingKeysWith: { first, _ in first })
+        let local = Dictionary(current.sites.compactMap { site -> (String, String)? in
+            guard site.extras?.repoID == nil || site.extras?.repoID == report.repoID,
+                  site.name != upstream[site.key] else { return nil }
+            return (site.key, site.name)
+        }, uniquingKeysWith: { first, _ in first })
+        return report.sites.compactMap { site in
+            guard !deleted.contains(site.key) else { return nil }
+            var refreshed = site
+            if let name = local[site.key] { refreshed.name = name }
+            return refreshed
+        }
     }
 
     /// 用户手动删除某个源：记进 `deletedKeys`，刷新/切仓都不会复活。
@@ -759,19 +803,14 @@ final class AppStore: ObservableObject {
     }
 
     func recordOpen(movie: Movie, episodeIndex: Int, episodeName: String) {
-        let existing = history.first { $0.movie.identity == movie.identity }
-        var item = HistoryItem(movie: movie, episodeIndex: episodeIndex,
+        let id = movie.identity
+        let existing = history.first { $0.movie.identity == id }
+        let sameEpisode = existing?.episodeIndex == episodeIndex ? existing : nil
+        let item = HistoryItem(movie: movie, episodeIndex: episodeIndex,
                                episodeName: episodeName, updatedAt: Date(),
-                               positionMs: existing?.positionMs ?? 0,
-                               durationMs: existing?.durationMs ?? 0)
-        if let previous = existing, previous.episodeIndex == episodeIndex {
-            item.positionMs = previous.positionMs
-            item.durationMs = previous.durationMs
-        } else {
-            item.positionMs = 0
-            item.durationMs = 0
-        }
-        history.removeAll { $0.movie.identity == movie.identity }
+                               positionMs: sameEpisode?.positionMs ?? 0,
+                               durationMs: sameEpisode?.durationMs ?? 0)
+        history.removeAll { $0.movie.identity == id }
         history.insert(item, at: 0)
         if history.count > 200 { history = Array(history.prefix(200)) }
         persist()
@@ -863,12 +902,8 @@ final class AppStore: ObservableObject {
         return nowWatched
     }
 
-    /// 标记「已看过」（播放完成度 >95% 时调用；手动入口走 `toggleWatched`）。
-    ///
-    /// ★刷新的粒度：只有**新标记**才推 `objectWillChange` 之外的额外动作 ——
-    ///   `@Published` 每次赋值都会触发，所以只在真正新增时才写回并持久化，
-    ///   否则每 12 秒一次的存进度都会把整页海报重绘一遍。
-    func markWatched(_ movie: Movie, progress: Double) {
+    /// 仅在新增标记时发布；由 updateProgress 与进度一起保存，避免重复轮转备份。
+    private func markWatched(_ movie: Movie, progress: Double) {
         guard !watchHistory.contains(movie) else { return }
         var copy = watchHistory
         guard copy.mark(movie, progress: progress) else { return }

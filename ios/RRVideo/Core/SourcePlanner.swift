@@ -50,26 +50,7 @@ final class SourcePlanner {
     /// - 默认排除 demoted（`includeDemotedInSearch` 打开时保留但在末尾）
     /// - 受 `searchSiteLimit` 限制（防止 53 个源一次打出去）
     func searchableSites(_ input: Input) -> [Site] {
-        let current = input.activeSiteKey.flatMap { key in input.sites.first { $0.key == key } }
-        var candidates = input.sites.filter { site in
-            guard isUsable(site) else { return false }
-            guard site.searchable else { return false }
-            let resolved = SourceCapabilityResolver.resolve(site)
-            guard resolved.searchable else { return false }
-            if health.state(for: site.key) == .demoted, !input.settings.includeDemotedInSearch {
-                return false
-            }
-            return true
-        }
-        candidates = ranked(candidates)
-        // 当前源无论如何排最前：用户刚选的源应该立刻能搜。
-        if let current, current.searchable, isUsable(current),
-           candidates.contains(where: { $0.key == current.key }) {
-            candidates.removeAll { $0.key == current.key }
-            candidates.insert(current, at: 0)
-        }
-        let limit = max(1, input.settings.searchSiteLimit)
-        return Array(candidates.prefix(limit))
+        Array(resolveCandidates(input).prefix(max(1, input.settings.searchSiteLimit)))
     }
 
     // MARK: - 目录解析用源集（多轮分批）
@@ -77,17 +58,13 @@ final class SourcePlanner {
     /// 新版首页「找片源」用的源集：**不按 `searchSiteLimit` 截断**。
     ///
     /// 与 `searchableSites` 的区别只在数量：目录解析是「一批一批往下找」，
-    /// 批次大小由调用方按 `searchSiteLimit` 切（见 `ResolveSheet` / `CatalogResolver.resolve`）。
+    /// 批次大小由调用方按 `searchConcurrency` 切（见 `ResolveSheet` / `CatalogResolver.resolve`）。
     /// 过滤条件与排序与搜索完全一致（当前源置顶、健康分降序、排除 blocked/banned/demoted）。
     func resolveCandidates(_ input: Input) -> [Site] {
         var candidates = input.sites.filter { site in
-            guard isUsable(site) else { return false }
-            guard site.searchable else { return false }
-            guard SourceCapabilityResolver.resolve(site).searchable else { return false }
-            if health.state(for: site.key) == .demoted, !input.settings.includeDemotedInSearch {
-                return false
-            }
-            return true
+            guard site.searchable, SourceCapabilityResolver.resolve(site).searchable else { return false }
+            let state = health.state(for: site.key)
+            return state.usable && (state != .demoted || input.settings.includeDemotedInSearch)
         }
         candidates = ranked(candidates)
         if let key = input.activeSiteKey,

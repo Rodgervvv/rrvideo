@@ -1,8 +1,6 @@
 import AVKit
 import AVFoundation
-#if canImport(UIKit)
 import UIKit
-#endif
 
 /// iOS 系统级画中画（PiP）—— 用户要的「iOS 悬浮窗播放能力」。
 ///
@@ -134,18 +132,14 @@ final class PiPPresenter: NSObject {
 
     private func installHostIfNeeded() {
         if let hostView, hostView.window != nil { return }
-        guard let container = PlatformWindow.hostingView else { return }
+        guard let window = OrientationManager.shared.keyWindow else { return }
         let view = hostView ?? PiPHostLayerView()
         hostView = view
         view.playerLayer.player = player
-        view.frame = PlatformRect(x: 0, y: 0, width: 2, height: 2)
-        if view.superview !== container {
-            #if os(iOS)
-            container.addSubview(view)
-            container.sendSubviewToBack(view)
-            #else
-            container.addSubview(view, positioned: .below, relativeTo: nil)
-            #endif
+        view.frame = CGRect(x: 0, y: 0, width: 2, height: 2)
+        if view.superview !== window {
+            window.addSubview(view)
+            window.sendSubviewToBack(view)
         }
     }
 
@@ -154,16 +148,13 @@ final class PiPPresenter: NSObject {
         let control = AVPictureInPictureController(contentSource: source)
         control.delegate = self
         // 从 inline 自动起 PiP 会在切后台时抢悬浮窗，用户没点就不该出现。
-        #if os(iOS)
         control.canStartPictureInPictureAutomaticallyFromInline = false
-        #endif
         controller = control
         return control
     }
 }
 
 /// PiP 专用宿主图层：只有 layer、没有内容，靠 `layerClass` 直接拿到 `AVPlayerLayer`。
-#if os(iOS)
 private final class PiPHostLayerView: UIView {
     override class var layerClass: AnyClass { AVPlayerLayer.self }
     var playerLayer: AVPlayerLayer { layer as! AVPlayerLayer }
@@ -181,25 +172,6 @@ private final class PiPHostLayerView: UIView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 }
-#else
-private final class PiPHostLayerView: NSView {
-    var playerLayer: AVPlayerLayer { layer as! AVPlayerLayer }
-
-    init() {
-        super.init(frame: .zero)
-        wantsLayer = true
-        layer?.backgroundColor = NSColor.clear.cgColor
-        // 同 iOS：不能 hidden、alpha 不能为 0，否则 isReadyForDisplay 永远 false。
-        alphaValue = 0.01
-        playerLayer.videoGravity = .resizeAspect
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
-
-    override func makeBackingLayer() -> CALayer { AVPlayerLayer() }
-}
-#endif
 
 // AVKit 的 delegate 回调固定在主线程派发，与类的 @MainActor 隔离一致；
 // @preconcurrency 声明这一事实，消除「conformance crosses into main actor」警告。
