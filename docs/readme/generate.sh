@@ -221,6 +221,11 @@ func symbol(_ name: String, size: CGFloat, color: NSColor, in rect: NSRect) {
     tinted.draw(in: rect)
 }
 
+func statusTextCenterY(_ rect: NSRect, font fontPointSize: CGFloat,
+                       weight: NSFont.Weight) -> CGFloat {
+    rect.midY - font(fontPointSize, weight: weight).capHeight / 2
+}
+
 extension NSImage {
     func tinted(with color: NSColor) -> NSImage {
         let result = NSImage(size: size)
@@ -306,23 +311,23 @@ func drawLandscapePhone(_ rect: NSRect, label: String, caption: String, drawScre
     shadow.shadowBlurRadius = 34
     shadow.shadowOffset = NSSize(width: 0, height: 16)
     shadow.set()
-    fill(rect, radius: 48, color: color(0x040507))
+    fill(rect, radius: 70, color: color(0x040507))
     NSGraphicsContext.restoreGraphicsState()
-    stroke(rect, radius: 48, color: color(0xFFFFFF, 0.18), width: 1.5)
+    stroke(rect, radius: 70, color: color(0xFFFFFF, 0.18), width: 1.5)
 
-    let screen = rect.insetBy(dx: 12, dy: 12)
-    fill(screen, radius: 38, color: color(0x050506))
+    let screen = rect.insetBy(dx: 10, dy: 10)
+    fill(screen, radius: 62, color: color(0x050506))
     NSGraphicsContext.saveGraphicsState()
-    roundedPath(screen, radius: 38).addClip()
+    roundedPath(screen, radius: 62).addClip()
     drawScreen(screen)
     NSGraphicsContext.restoreGraphicsState()
 
     // In landscape the physical Dynamic Island rotates with the phone, so it
     // becomes a vertical capsule along the leading edge, not a horizontal pill.
-    let island = NSRect(x: screen.minX + 18, y: screen.midY - 52,
-                        width: 34, height: 104)
-    fill(island, radius: 17, color: color(0x010101))
-    let camera = NSRect(x: island.midX - 5, y: island.maxY - 19,
+    let island = NSRect(x: screen.minX + 17, y: screen.midY - 47,
+                        width: 31, height: 94)
+    fill(island, radius: 15.5, color: color(0x010101))
+    let camera = NSRect(x: island.midX - 5, y: island.maxY - 18,
                         width: 10, height: 10)
     fill(camera, radius: 5, color: color(0x12151C))
 
@@ -579,70 +584,111 @@ let rendered = NSImage(size: canvas, flipped: true) { _ in
     }
 
     drawLandscapePhone(phone3, label: "03  /  原生播放器", caption: "AVPlayer / VLC 双内核，支持 AirPlay 与 DLNA") { screen in
-    drawAspectFill(backdrop, in: screen)
-    NSGradient(colors: [color(0x000000, 0.58), .clear, color(0x000000, 0.62)])!
-        .draw(in: screen, angle: 90)
-    pointText("9:41", at: NSPoint(x: screen.minX + 107, y: screen.minY + 18),
-              size: 12, weight: .semibold, color: .white)
-    for (index, name) in ["cellularbars", "wifi", "battery.100"].enumerated() {
-        symbol(name, size: 12, color: .white,
-               in: NSRect(x: screen.maxX - 104 + CGFloat(index) * 25,
-                          y: screen.minY + 15, width: 18, height: 18))
-    }
+    let pt = screen.height / 430
+    let side = 70.0 * pt
+    let padTop = 6.0 * pt
+    let padBottom = 30.0 * pt
+    let statusHeight = 24.0 * pt
+    let topBarHeight = 44.0 * pt
 
-    let back = NSRect(x: screen.minX + 92, y: screen.minY + 48, width: 42, height: 42)
-    fill(back, radius: 21, color: color(0x000000, 0.28))
-    stroke(back, radius: 21, color: line)
-    symbol("chevron.left", size: 15, color: .white,
-           in: NSRect(x: back.midX - 7, y: back.midY - 10, width: 14, height: 20))
-    drawText("盗梦空间", in: NSRect(x: back.maxX + 15, y: back.minY + 3, width: 300, height: 24),
-             size: 17, weight: .semibold, color: .white)
-    drawText("第 01 集", in: NSRect(x: back.maxX + 15, y: back.minY + 25, width: 130, height: 16),
-             size: 10.5, weight: .medium, color: color(0xEDEDF2, 0.68))
+    let content = screen.insetBy(dx: screen.height / 430, dy: screen.height / 430)
+    drawAspectFill(backdrop, in: content, radius: 61)
+    NSGradient(colors: [color(0x000000, 0.58), .clear, color(0x000000, 0.62)])!
+        .draw(in: content, angle: 90)
+
+    // PlayerScreen hides the system status bar. Its persistent PlayerStatusRow
+    // is a centred capsule below the top safe area, with time / battery / speed.
+    let status = NSRect(x: screen.midX - 64 * pt, y: screen.minY + padTop,
+                        width: 128 * pt, height: statusHeight)
+    fill(status, radius: status.height / 2, color: color(0x000000, 0.38))
+    let statusFont = 10 * pt
+    let statusAttrs: [NSAttributedString.Key: Any] = [
+        .font: font(statusFont, weight: .medium),
+        .foregroundColor: color(0xEDEDF2, 0.78),
+    ]
+    let time = "9:41"
+    let statusCenter = statusTextCenterY(status, font: statusFont, weight: .medium)
+    pointText(time, at: NSPoint(x: status.minX + 10 * pt, y: statusCenter),
+              size: statusFont, weight: .medium, color: color(0xEDEDF2, 0.78))
+    let batteryString = "87%"
+    let batteryX = status.minX + 10 * pt
+        + (time as NSString).size(withAttributes: statusAttrs).width + 9 * pt
+    symbol("battery.75", size: 14 * pt, color: color(0xEDEDF2, 0.78),
+           in: NSRect(x: batteryX, y: status.minY + 4 * pt, width: 18 * pt, height: 15 * pt))
+    pointText(batteryString,
+              at: NSPoint(x: batteryX + 20 * pt, y: statusCenter),
+              size: statusFont, weight: .medium, color: color(0xEDEDF2, 0.78))
+
+    let topBarY = screen.minY + padTop + statusHeight
+    let back = NSRect(x: screen.minX + side, y: topBarY, width: topBarHeight, height: topBarHeight)
+    fill(back, radius: back.height / 2, color: color(0x000000, 0.35))
+    stroke(back, radius: back.height / 2, color: line)
+    symbol("chevron.left", size: 16 * pt, color: .white,
+           in: NSRect(x: back.midX - 7 * pt, y: back.midY - 8 * pt,
+                      width: 14 * pt, height: 16 * pt))
+    drawText("盗梦空间", in: NSRect(x: back.maxX + 8 * pt, y: back.minY + 3 * pt,
+                                   width: 300 * pt, height: 20 * pt),
+             size: 15 * pt, weight: .semibold, color: .white)
+    drawText("第 01 集", in: NSRect(x: back.maxX + 8 * pt, y: back.minY + 23 * pt,
+                                    width: 130 * pt, height: 14 * pt),
+             size: 11 * pt, weight: .regular, color: color(0xEDEDF2, 0.62))
 
     let controls: [(String, String)] = [
-        ("1.0x", ""),
-        ("rectangle.inset.filled.and.person.filled", ""),
+        ("1×", ""),
+        ("pip.enter", ""),
         ("airplayvideo", ""),
         ("slider.horizontal.3", ""),
     ]
+    let controlSize = 44.0 * pt
+    let controlGap = 8.0 * pt
+    let controlRight = screen.maxX - side
     for (index, item) in controls.enumerated() {
-        let x = screen.maxX - 326 + CGFloat(index) * 70
-        let control = NSRect(x: x, y: screen.minY + 48, width: 52, height: 42)
-        fill(control, radius: 21, color: color(0x000000, 0.30))
-        stroke(control, radius: 21, color: line)
-        if item.0 == "1.0x" {
-            drawText("1.0x", in: NSRect(x: control.minX, y: control.minY + 12,
-                                       width: control.width, height: 18),
-                     size: 10.5, weight: .bold, color: .white, alignment: .center)
+        let x = controlRight - controlSize * CGFloat(controls.count - index)
+            - controlGap * CGFloat(controls.count - index - 1)
+        let control = NSRect(x: x, y: topBarY, width: controlSize, height: controlSize)
+        fill(control, radius: controlSize / 2, color: color(0x000000, 0.35))
+        stroke(control, radius: controlSize / 2, color: color(0xFFFFFF, 0.16))
+        if item.0 == "1×" {
+            drawText("1×", in: NSRect(x: control.minX, y: control.midY - 8 * pt,
+                                       width: control.width, height: 16 * pt),
+                     size: 10 * pt, weight: .bold, color: .white, alignment: .center)
         } else {
-            symbol(item.0, size: 15, color: .white,
-                   in: NSRect(x: control.midX - 9, y: control.midY - 9, width: 18, height: 18))
+            symbol(item.0, size: 15 * pt, color: .white,
+                   in: NSRect(x: control.midX - 8 * pt, y: control.midY - 8 * pt,
+                              width: 16 * pt, height: 16 * pt))
         }
     }
 
-    let pause = NSRect(x: screen.midX - 30, y: screen.midY - 75, width: 60, height: 60)
-    fill(pause, radius: 30, color: color(0x000000, 0.22))
-    stroke(pause, radius: 30, color: color(0xFFFFFF, 0.18))
-    symbol("pause.fill", size: 20, color: .white,
-           in: NSRect(x: pause.midX - 10, y: pause.midY - 12, width: 20, height: 24))
+    let pauseDiameter = 66.0 * pt
+    let pause = NSRect(x: screen.midX - pauseDiameter / 2,
+                       y: screen.midY - pauseDiameter / 2,
+                       width: pauseDiameter, height: pauseDiameter)
+    fill(pause, radius: pauseDiameter / 2, color: color(0x000000, 0.35))
+    stroke(pause, radius: pauseDiameter / 2, color: color(0xFFFFFF, 0.16))
+    symbol("pause.fill", size: 27 * pt, color: .white,
+           in: NSRect(x: pause.midX - 11 * pt, y: pause.midY - 13 * pt,
+                      width: 22 * pt, height: 26 * pt))
 
-    let track = NSRect(x: screen.minX + 105, y: screen.maxY - 68,
-                       width: screen.width - 210, height: 3)
-    fill(track, radius: 1.5, color: color(0xFFFFFF, 0.38))
+    let track = NSRect(x: screen.minX + side, y: screen.maxY - padBottom - 28 * pt,
+                       width: screen.width - side * 2, height: 3 * pt)
+    fill(track, radius: track.height / 2, color: color(0xFFFFFF, 0.38))
     let elapsed: CGFloat = 0.27
-    fill(NSRect(x: track.minX, y: track.minY, width: track.width * elapsed, height: 3),
-         radius: 1.5, color: color(0xFFFFFF, 0.92))
-    let knob = NSRect(x: track.minX + track.width * elapsed - 5,
-                      y: track.minY - 4, width: 11, height: 11)
-    fill(knob, radius: 5.5, color: .white)
-    drawText("00:41", in: NSRect(x: track.minX, y: track.maxY + 7, width: 70, height: 18),
-             size: 10.5, weight: .semibold, color: color(0xEDEDF2, 0.72))
-    drawText("02:28", in: NSRect(x: track.maxX - 70, y: track.maxY + 7, width: 70, height: 18),
-             size: 10.5, weight: .semibold, color: color(0xEDEDF2, 0.72), alignment: .right)
-        drawText("系统播放内核", in: NSRect(x: screen.minX + 104, y: track.maxY + 31,
-                                        width: 150, height: 16),
-                 size: 9.5, weight: .medium, color: color(0xEDEDF2, 0.48))
+    fill(NSRect(x: track.minX, y: track.minY,
+                width: track.width * elapsed, height: track.height),
+         radius: track.height / 2, color: color(0xFFFFFF, 0.92))
+    let knob = NSRect(x: track.minX + track.width * elapsed - 5 * pt,
+                      y: track.midY - 5 * pt, width: 10 * pt, height: 10 * pt)
+    fill(knob, radius: knob.height / 2, color: .white)
+    drawText("00:41", in: NSRect(x: track.minX, y: track.maxY + 3 * pt,
+                                 width: 70 * pt, height: 14 * pt),
+             size: 10 * pt, weight: .medium, color: color(0xEDEDF2, 0.62))
+    drawText("-01:49", in: NSRect(x: track.maxX - 70 * pt, y: track.maxY + 3 * pt,
+                                  width: 70 * pt, height: 14 * pt),
+             size: 10 * pt, weight: .medium, color: color(0xEDEDF2, 0.62), alignment: .right)
+
+    let home = NSRect(x: screen.midX - 53 * pt, y: screen.maxY - 8 * pt,
+                      width: 106 * pt, height: 4 * pt)
+    fill(home, radius: 2 * pt, color: color(0xFFFFFF, 0.86))
     }
 
     let rule = NSRect(x: 118, y: 1220, width: 2118, height: 1)
