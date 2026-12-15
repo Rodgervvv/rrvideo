@@ -1,5 +1,8 @@
 import os
-from PIL import Image, ImageDraw, ImageFont
+try:
+    from PIL import Image, ImageDraw, ImageFont
+except ImportError:
+    raise SystemExit("gen_posters.py 需要 Pillow；无 Pillow 时请运行 prepare_assets.sh（用 AppKit 绘制）")
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 OUT = os.path.join(HERE, "posters")

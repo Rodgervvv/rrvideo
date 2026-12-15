@@ -77,6 +77,65 @@ final class IOSRegressionTests: XCTestCase {
         XCTAssertEqual(updated.map(\.key), ["a", "b"])
     }
 
+    @MainActor func testStaleMultiRepoRefreshDoesNotReplaceSites() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let files = AppFileStore(directory: directory)
+        let first = ConfigRepo(name: "仓库一", url: "https://repo-one.example.invalid/config.json")
+        let second = ConfigRepo(name: "仓库二", url: "https://repo-two.example.invalid/config.json")
+        let staleURL = "https://stale-repo.example.invalid/config.json"
+        var config = ConfigEntry(name: "我的多仓", kind: .tvbox,
+                                 sourceURL: staleURL,
+                                 sites: [.cms(key: "keep", name: "我的改名", api: first.url)],
+                                 repos: [first, second], repoURL: staleURL,
+                                 deletedKeys: ["keep"])
+        config.activeRepoID = "missing-repo"
+        try files.save(AppSnapshot(configs: [config], activeConfigID: config.id,
+                                   activeSiteKey: nil))
+        let store = AppStore(fileStore: files)
+        let report = await store.refreshActiveRepo(configID: config.id)
+        XCTAssertNotNil(report?.errorText)
+        XCTAssertEqual(store.configs.first?.sites.map(\.key), ["keep"])
+        XCTAssertEqual(store.configs.first?.sites.first?.name, "我的改名")
+        XCTAssertEqual(store.configs.first?.deletedKeys, ["keep"])
+        XCTAssertEqual(files.load().configs.first?.sites.map(\.key), ["keep"])
+    }
+
+    @MainActor func testBackupRoundTripKeepsWatchedAndResetClearsDiscoveryData() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let files = AppFileStore(directory: directory)
+        let store = AppStore(fileStore: files)
+        let target = work("备份样片", "backup-test")
+        XCTAssertTrue(store.toggleWatched(target))
+        store.toggleWatchlist(target)
+        let playlist = CatalogPlaylist.makeCustom(id: "backup-list", title: "备份片单",
+                                                  subtitle: "", source: .douban, items: 1)
+        store.togglePlaylistBookmark(playlist)
+
+        let data = try store.exportBackup(includeCredentials: false)
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        let package = try decoder.decode(AppStore.BackupPackage.self, from: data)
+        XCTAssertTrue(package.snapshot.watchHistory?.contains(target) == true, "导出应保留已看过")
+
+        let restoredFiles = AppFileStore(directory: directory.appendingPathComponent("restored"))
+        let restored = AppStore(fileStore: restoredFiles)
+        try restored.importBackup(data)
+        XCTAssertTrue(restored.isWatched(target), "导入后已看过应恢复")
+        XCTAssertEqual(restored.watchlist.map(\.work.title), [target.title])
+        XCTAssertEqual(restored.playlistBookmarks.map(\.playlist.title), [playlist.title])
+
+        restored.deleteAllLocalData()
+        XCTAssertEqual(restored.watchlist.count, 0, "重置应清空想看")
+        XCTAssertEqual(restored.playlistBookmarks.count, 0, "重置应清空片单收藏")
+        XCTAssertFalse(restored.isWatched(target), "重置应清空已看过")
+        let resetSnapshot = restoredFiles.load()
+        XCTAssertTrue(resetSnapshot.watchlist.isEmpty, "重置后的磁盘快照也应清空想看")
+        XCTAssertTrue(resetSnapshot.playlistBookmarks.isEmpty, "重置后的磁盘快照也应清空片单收藏")
+        XCTAssertTrue(resetSnapshot.watchHistory?.entries.isEmpty != false, "重置后的磁盘快照也应清空已看过")
+    }
+
     func testCancelledSearchDoesNotPenalizeSite() async {
         let site = Site.cms(key: UUID().uuidString, name: "取消测试", api: "https://example.invalid/")
         do {

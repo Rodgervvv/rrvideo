@@ -1,7 +1,7 @@
 # RR影视 iOS 原生移植 · 盘点与实施方案
 
 > 状态：**Phase 0–5、广告过滤（代理 + 兜底）、QuickJS 运行时、备份、扫码已落地并通过 iPhoneOS 编译；剩 type3 协议层、XBPQ、真机验收**
-> **接手工程请直接读 [`../../ios/HANDOFF.md`](../../ios/HANDOFF.md)** —— 本文是「为什么这么设计」的方案书，那份是「怎么接手」的作业手册。
+> **接手工程请先读 [`../../README.md`](../../README.md)** —— 本文是「为什么这么设计」的方案书，根 README 是安装、构建与使用入口。
 > 代码基线：`/Users/Rodger/Desktop/Project/RRVideo` 当前工作区（以代码实况为准，不以 README 为准）
 > 目标设备：iPhone 15 Pro Max（430 × 932 pt，3×，Dynamic Island），同时支持横屏；最低 iOS 17.0
 > 原 HarmonyOS 工程保持不动，iOS 工程独立放在 `ios/`

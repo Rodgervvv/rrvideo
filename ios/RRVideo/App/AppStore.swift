@@ -29,11 +29,18 @@ final class AppStore: ObservableObject {
     private(set) var snapshotReport = SnapshotLoadReport()
 
     init(fileStore: AppFileStore? = nil) {
+        #if DEBUG
+        let testArgs = ProcessInfo.processInfo.arguments
+        let isUITest = testArgs.contains("-offlinePosterWall") || testArgs.contains("-offlineClassic")
+        #else
+        let isUITest = false
+        #endif
         var storage = fileStore
         #if DEBUG
         // UI 回放不读、也不覆盖当前安装的订阅、观看历史和设置。
-        let offlineWall = ProcessInfo.processInfo.arguments.contains("-offlinePosterWall")
-        if offlineWall {
+        let offlineWall = testArgs.contains("-offlinePosterWall")
+        let offlineClassic = testArgs.contains("-offlineClassic")
+        if isUITest {
             storage = AppFileStore(directory: FileManager.default.temporaryDirectory
                 .appendingPathComponent(UUID().uuidString))
         }
@@ -78,17 +85,32 @@ final class AppStore: ObservableObject {
             resumes = [:]
             watchHistory = WatchHistoryStore()
         }
-        // 海报墙：用假源 + 打开开关，跑「精选 → 片单 → 找片源」的可达性回归。
+        // UI 回归只读临时快照；海报墙/经典首页与假源注入彼此独立。
         let args = ProcessInfo.processInfo.arguments
         if offlineWall {
             settings.posterWallEnabled = true
-            if args.contains("-offlineSearch") {
-                let sites = ["fast", "slow"].map { Site.cms(key: "ui-\($0)", name: $0, api: "https://\($0).invalid/") }
-                let config = ConfigEntry(name: "搜索回放", sites: sites)
-                configs = [config]
-                activeConfigID = config.id
-                activeSiteKey = sites[0].key
-            }
+        }
+        if args.contains("-offlineMockSource") {
+            let site = Site.cms(key: "ui-mock", name: "本地假源",
+                                api: "http://127.0.0.1:8799/api.php/provide/vod/")
+            let config = ConfigEntry(name: "本地假源", sites: [site])
+            configs = [config]
+            activeConfigID = config.id
+            activeSiteKey = site.key
+        } else if offlineClassic {
+            let site = Site.cms(key: "ui-classic-empty", name: "空片源",
+                                api: "http://127.0.0.1:8799/api.php/provide/vod/")
+            let config = ConfigEntry(name: "空片源", sites: [site])
+            configs = [config]
+            activeConfigID = config.id
+            activeSiteKey = site.key
+        }
+        if offlineWall, args.contains("-offlineSearch") {
+            let sites = ["fast", "slow"].map { Site.cms(key: "ui-\($0)", name: $0, api: "https://\($0).invalid/") }
+            let config = ConfigEntry(name: "搜索回放", sites: sites)
+            configs = [config]
+            activeConfigID = config.id
+            activeSiteKey = sites[0].key
         }
         if !offlineWall, args.contains("-posterWallMock") {
             settings.posterWallEnabled = true
@@ -109,7 +131,7 @@ final class AppStore: ObservableObject {
         }
         // Do this during startup, not from the first rendered screen: restored navigation
         // can bypass RootView's onAppear while the snapshot still needs migration.
-        if storage == nil { bootstrapIfNeeded() }
+        if storage == nil && !isUITest { bootstrapIfNeeded() }
     }
 
     var activeConfig: ConfigEntry? {
@@ -420,24 +442,48 @@ final class AppStore: ObservableObject {
     /// 刷新当前仓：重新抓取并替换源，但保留用户的改名与删除（`deletedKeys`）。
     @discardableResult
     func refreshActiveRepo(configID: UUID) async -> RepoImportReport? {
-        guard let index = configs.firstIndex(where: { $0.id == configID }),
-              let repos = configs[index].repos,
-              let activeID = configs[index].activeRepoID,
-              let repo = repos.first(where: { SourceIdentity.repoID(for: $0.url) == activeID })
-        else {
+        guard let index = configs.firstIndex(where: { $0.id == configID }) else { return nil }
+        let config = configs[index]
+        if let repos = config.repos, !repos.isEmpty {
+            guard let repo = Self.activeRepo(for: config, in: repos) else {
+                // 多仓目录仍在，但激活仓已丢失/失配：不能退回整表替换，
+                // 否则 `applyRepo` 会覆盖用户改名并让 `deletedKeys` 里的源复活。
+                var report = RepoImportReport(repo: repos[0],
+                                               repoID: SourceIdentity.repoID(for: repos[0].url),
+                                               finalURL: repos[0].url)
+                report.errorText = "当前配置缺少有效的激活仓库，无法刷新。请先在「切换仓库」中重新选择一个仓库。"
+                return report
+            }
+            return await refreshRepo(repo, configID: configID)
+        } else {
             // 没有目录信息（老配置）：退化成按 repoURL 抓一次。
-            guard let index2 = configs.firstIndex(where: { $0.id == configID }),
-                  let raw = configs[index2].repoURL, !raw.isEmpty
+            guard let raw = config.repoURL ?? (config.sourceURL.isEmpty ? nil : config.sourceURL),
+                  !raw.isEmpty
             else { return nil }
-            let repo = ConfigRepo(name: configs[index2].name, url: raw)
-            try? await switchRepo(configID: configID, repo: repo)
-            return nil
+            let repo = ConfigRepo(name: config.name, url: raw)
+            return await refreshRepo(repo, configID: configID)
         }
+    }
+
+    private static func activeRepo(for config: ConfigEntry, in repos: [ConfigRepo]) -> ConfigRepo? {
+        if let activeID = config.activeRepoID,
+           let repo = repos.first(where: { SourceIdentity.repoID(for: $0.url) == activeID }) {
+            return repo
+        }
+        let candidates = [config.repoURL, config.sourceURL].compactMap { $0 }
+        return repos.first { repo in
+            candidates.contains(repo.url)
+                || candidates.contains { SourceIdentity.repoID(for: $0) == SourceIdentity.repoID(for: repo.url) }
+        }
+    }
+
+    private func refreshRepo(_ repo: ConfigRepo, configID: UUID) async -> RepoImportReport? {
+        let activeID = SourceIdentity.repoID(for: repo.url)
         // fetchRepo 会更新目录；先保留旧名字，用来区分用户改名和上游改名。
         let previous = SourceCatalog.shared.repo(activeID)?.sites ?? []
         var report = await ImportCoordinator.fetchRepo(repo)
         guard !Task.isCancelled, let current = configs.first(where: { $0.id == configID }),
-              current.activeRepoID == activeID, current.repos?.contains(repo) == true else { return nil }
+              current.repos?.contains(repo) != false else { return nil }
         guard report.errorText == nil else { return report }
         let sites = Self.refreshedSites(report, current: current, previous: previous)
         do {
@@ -777,6 +823,8 @@ final class AppStore: ObservableObject {
         history = []
         resumes = [:]
         watchHistory = WatchHistoryStore()
+        watchlist = []
+        playlistBookmarks = []
         settings = AppSettings()
         persist()
     }
@@ -1118,7 +1166,8 @@ final class AppStore: ObservableObject {
         let snapshot = AppSnapshot(configs: exported, activeConfigID: activeConfigID,
                                    activeSiteKey: activeSiteKey, favorites: favorites,
                                    history: history, resumes: resumes, settings: settings,
-                                   watchlist: watchlist, playlistBookmarks: playlistBookmarks)
+                                   watchlist: watchlist, playlistBookmarks: playlistBookmarks,
+                                   watchHistory: watchHistory)
         var package = BackupPackage()
         package.includesCredentials = includeCredentials
         package.snapshot = snapshot
@@ -1161,6 +1210,7 @@ final class AppStore: ObservableObject {
         resumes = snapshot.resumes
         watchlist = snapshot.watchlist
         playlistBookmarks = snapshot.playlistBookmarks
+        watchHistory = snapshot.watchHistory ?? WatchHistoryStore()
         settings = snapshot.settings
         // persist() 会把带回来的 token/password 重新写进 Keychain
         persist()
