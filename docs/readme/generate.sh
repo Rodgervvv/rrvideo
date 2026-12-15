@@ -317,8 +317,14 @@ func drawLandscapePhone(_ rect: NSRect, label: String, caption: String, drawScre
     drawScreen(screen)
     NSGraphicsContext.restoreGraphicsState()
 
-    let island = NSRect(x: screen.minX + 22, y: screen.midY - 12, width: 68, height: 24)
-    fill(island, radius: 12, color: color(0x010101))
+    // In landscape the physical Dynamic Island rotates with the phone, so it
+    // becomes a vertical capsule along the leading edge, not a horizontal pill.
+    let island = NSRect(x: screen.minX + 18, y: screen.midY - 52,
+                        width: 34, height: 104)
+    fill(island, radius: 17, color: color(0x010101))
+    let camera = NSRect(x: island.midX - 5, y: island.maxY - 19,
+                        width: 10, height: 10)
+    fill(camera, radius: 5, color: color(0x12151C))
 
     drawText(label, in: NSRect(x: rect.minX, y: rect.minY - 52, width: rect.width, height: 26),
              size: 17, weight: .semibold, color: text, alignment: .center, tracking: 0.2)
