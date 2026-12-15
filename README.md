@@ -14,6 +14,7 @@
 [![Version](https://img.shields.io/badge/v3.0.7-build%2012-FF6A00?style=flat-square)](ios/RRVideo/Resources/Info.plist)
 [![Portfolio project](https://img.shields.io/badge/Portfolio%20project-1F6FEB?style=flat-square)](#项目定位)
 [![Built-in sources](https://img.shields.io/badge/built--in%20sources-0-2EA043?style=flat-square)](#支持的配置)
+[![License](https://img.shields.io/badge/license-MIT-3DA639?style=flat-square)](LICENSE)
 
 **不内置片源 · 不上架 App Store · 需要自行构建和配置**
 
@@ -250,7 +251,11 @@ TMDB 需要 v3 API Key 或 v4 读访问令牌。没有凭据时，豆瓣栏目�
 ## 第三方组件与素材
 
 VLCKit / VideoLAN 的许可见 [`VLCKit-COPYING.txt`](ios/RRVideo/Resources/VLCKit-COPYING.txt)（LGPL）；
-QuickJS 位于 `ios/ThirdParty/quickjs`（MIT）。
+QuickJS 位于 `ios/ThirdParty/quickjs`，许可见 [`LICENSE`](ios/ThirdParty/quickjs/LICENSE)（MIT）。
+
+`ios/RRVideo/Resources/js/` 下的兼容脚本来自不同的上游项目或构建流程，
+包括 CryptoJS（部分算法保留了 BSD 风格声明）和 Cheerio 等组件；其版权与许可归原作者，
+修改、提取或再分发前请核验对应上游项目的许可。
 
 README 主视觉使用 TMDB 的影视海报与剧照作为界面演示素材，相关作品与图片版权归原权利人；
 本项目与 TMDB、豆瓣、IMDb、AniList、Trakt 或任何影视平台无官方关联。
@@ -260,4 +265,14 @@ README 主视觉使用 TMDB 的影视海报与剧照作为界面演示素材，�
 bash docs/readme/generate.sh
 ```
 
-本项目自身代码**未声明开源许可证**。鸿蒙旧版已归档在 [`harmony-archive/`](harmony-archive/HANDOFF-总览.md)，不再维护。
+## 许可证
+
+RR影视的原创源代码、构建配置与文档采用 [MIT License](LICENSE)（SPDX: `MIT`），
+Copyright (c) 2026 Rodger。你可以自由使用、修改、分发和再发布，
+只需保留版权与许可声明。
+
+该许可**不覆盖**仓库内的第三方组件和演示素材，包括 QuickJS、VLCKit / VideoLAN、
+`ios/RRVideo/Resources/js/` 下的兼容脚本，以及 README 中来自 TMDB 的海报与剧照；
+这些内容继续适用各自的权利声明与许可。
+
+鸿蒙旧版已归档在 [`harmony-archive/`](harmony-archive/HANDOFF-总览.md)，不再维护。
