@@ -44,7 +44,6 @@
 		35B8817AF5F706916A31753D /* NetworkMonitor.swift in Sources */ = {isa = PBXBuildFile; fileRef = F9DB98012D2A151BA08DC32A /* NetworkMonitor.swift */; };
 		3ABCD8A3ADE78F0713079B0F /* CatalogCache.swift in Sources */ = {isa = PBXBuildFile; fileRef = D871700A9FC0F0553CF3AAD6 /* CatalogCache.swift */; };
 		3C390E27F20E3244A30DC115 /* CategoryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4F4454C14626D4E1AF91D31E /* CategoryView.swift */; };
-		43216EFCF77362F1C441B65F /* BuiltinSources.json in Resources */ = {isa = PBXBuildFile; fileRef = 011C4D36FAEDB8D82F5C851B /* BuiltinSources.json */; };
 		44B0C9293B7737E93050D56E /* ResolveSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = B4CA3CABC13F5EB93958CA46 /* ResolveSheet.swift */; };
 		44F1548F70DC050F1ABF6A22 /* TranslationService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0F9B790FF2B95D2B24A9B4AE /* TranslationService.swift */; };
 		4624D784A3EB5FD8123FEE75 /* Theme.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8A5FFDE37B0E2A89EB34FD17 /* Theme.swift */; };
@@ -162,7 +161,6 @@
 
 /* Begin PBXFileReference section */
 		00749D1B1AE153070381266F /* SourceHealth.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SourceHealth.swift; sourceTree = "<group>"; };
-		011C4D36FAEDB8D82F5C851B /* BuiltinSources.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = BuiltinSources.json; sourceTree = "<group>"; };
 		0146B35617ECB4EA45F11F6B /* PosterWallModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PosterWallModel.swift; sourceTree = "<group>"; };
 		06DB8C24075584BCB21F2085 /* PiPPresenter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PiPPresenter.swift; sourceTree = "<group>"; };
 		0883A175963E7FF87C4CEB37 /* PlaceholderTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlaceholderTests.swift; sourceTree = "<group>"; };
@@ -409,7 +407,6 @@
 			isa = PBXGroup;
 			children = (
 				12F681AB24DA87BBCBE2C471 /* Assets.xcassets */,
-				011C4D36FAEDB8D82F5C851B /* BuiltinSources.json */,
 				8349E5B7C916B6CC8C091DAD /* js */,
 				DC070DA61BD92C04535D1A95 /* VLCKit-COPYING.txt */,
 			);
@@ -681,7 +678,6 @@
 			buildActionMask = 2147483647;
 			files = (
 				F41ED40BB553B8EC1C9562C3 /* Assets.xcassets in Resources */,
-				43216EFCF77362F1C441B65F /* BuiltinSources.json in Resources */,
 				892201B6EAF4C8CFF839447C /* VLCKit-COPYING.txt in Resources */,
 				27F201B8014085252202E6D9 /* js in Resources */,
 			);

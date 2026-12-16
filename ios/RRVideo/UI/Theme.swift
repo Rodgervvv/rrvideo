@@ -296,6 +296,7 @@ struct SectionTitle: View {
     var title: String
     var subtitle: String? = nil
     var trailing: String? = nil
+    var actionIdentifier: String? = nil
     var action: (() -> Void)? = nil
 
     var body: some View {
@@ -321,6 +322,7 @@ struct SectionTitle: View {
                     .foregroundStyle(AppTheme.tertiary)
                 }
                 .pressable(0.94)
+                .accessibilityIdentifier(actionIdentifier ?? trailing)
             }
         }
     }

@@ -268,14 +268,14 @@ struct CatalogRow: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             SectionTitle(title: playlist.title, subtitle: playlist.subtitle,
-                         trailing: "全部", action: onSeeAll)
+                         trailing: "全部", actionIdentifier: "playlist-\(playlist.id)-all", action: onSeeAll)
                 .padding(.horizontal, 16)
             ScrollView(.horizontal, showsIndicators: false) {
                 // ★纵向 .top：卡片在屏幕外/不同标题行数时，海报顶边也必须严格齐平。
                 HStack(alignment: .top, spacing: 10) {
                     ForEach(works) { work in
                         CatalogPosterCard(
-                            work: work, width: 108,
+                            work: work, width: 108, showRank: playlist.group == .chart,
                             onToggleWatched: onToggleWatched.map { toggle in { toggle(work) } }
                         ) {
                             onSelect(work)

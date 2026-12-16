@@ -52,7 +52,7 @@ struct PosterWallHomeView: View {
                 .accessibilityIdentifier("home-search")
             }
         }
-        // ★首屏也要跟着设置变：数据源开关 / 口味变化后重新取，而不是等冷启动。
+        // 数据源开关或当季变化时重新取片单。
         .task(id: featuredTaskKey) {
             await model.loadFeatured(settings: store.settings,
                                      watched: store.watchHistory,
@@ -66,7 +66,11 @@ struct PosterWallHomeView: View {
     }
 
     private var featuredTaskKey: String {
-        "\(store.settings.posterWallEnabled)|\(store.settings.imdbChartsEnabled)|\(store.settings.aniListEnabled)|taste:\(store.settings.tasteProfile.summary)|cred:\(TMDBProvider.Credentials.isConfigured)"
+        let date = Date()
+        let calendar = Calendar.current
+        let season = AniListProvider.season(month: calendar.component(.month, from: date))
+        let year = calendar.component(.year, from: date)
+        return "\(store.settings.posterWallEnabled)|\(store.settings.imdbChartsEnabled)|\(store.settings.aniListEnabled)|\(year)-\(season)|cred:\(TMDBProvider.Credentials.isConfigured)"
     }
     // MARK: - 精选
 
@@ -90,10 +94,13 @@ struct PosterWallHomeView: View {
                            onToggleWatched: { toggleWatched($0) })
             }
             ForEach(model.featuredRows) { playlist in
-                let works = (model.rows[playlist.id] ?? []).filter { $0.id != model.heroWork?.id }
-                if !works.isEmpty {
+                let works = model.rows[playlist.id] ?? []
+                if let page = model.featuredPages[playlist], !works.isEmpty {
                     CatalogRow(playlist: playlist, works: works,
-                               onSeeAll: { router.push(.playlist(playlist)) },
+                               onSeeAll: {
+                                   let preview = model.playlistPreview(for: playlist, works: works, page: page)
+                                   router.push(.playlist(playlist, preview: preview))
+                               },
                                onSelect: { open($0) },
                                onToggleWatched: { toggleWatched($0) })
                 }

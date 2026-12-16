@@ -41,6 +41,18 @@ final class IOSRegressionTests: XCTestCase {
         XCTAssertEqual(model.applyTaste([a, b, c], profile: profile), [c])
     }
 
+    func testIMDbRequestEncodesPaginationCursorAsGraphQLVariable() throws {
+        let cursor = "opaque=cursor\"with\\escapes"
+        let body = try IMDbProvider.requestBody(chart: "TOP_RATED_MOVIES", limit: 20, after: cursor)
+        let request = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(body.utf8)) as? [String: Any])
+        let variables = try XCTUnwrap(request["variables"] as? [String: Any])
+        XCTAssertEqual(variables["first"] as? Int, 20)
+        XCTAssertEqual(variables["after"] as? String, cursor)
+        let query = try XCTUnwrap(request["query"] as? String)
+        XCTAssertTrue(query.contains("after: $after"))
+        XCTAssertFalse(query.contains(cursor))
+    }
+
     @MainActor func testSnapshotChangesInvalidateSanitizedConfigAndSaveProgressOnce() throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }

@@ -9,16 +9,24 @@ struct PlaylistDetailView: View {
     @EnvironmentObject private var router: AppRouter
     @EnvironmentObject private var dialogs: DialogCenter
 
-    @State private var works: [CatalogWork] = []
+    @State private var works: [CatalogWork]
+    @State private var nextOffset: Int?
+    @State private var nextCursor: String?
     @State private var isLoading = false
-    @State private var loadMore = false
-    @State private var hasMore = true
     @State private var onlyPlayable = false
     @State private var resolved: [String: Bool] = [:]
     /// 正在解析的条目（避免重复发起）。
     @State private var checking: Set<String> = []
 
-    private let pageSize = 20
+    private let pageSize: Int
+
+    init(playlist: CatalogPlaylist, preview: PlaylistPreview?) {
+        self.playlist = playlist
+        pageSize = preview?.pageSize ?? 20
+        _works = State(initialValue: preview?.works ?? [])
+        _nextOffset = State(initialValue: preview == nil ? 0 : preview?.nextOffset)
+        _nextCursor = State(initialValue: preview?.nextCursor)
+    }
 
     var body: some View {
         ZStack {
@@ -28,12 +36,12 @@ struct PlaylistDetailView: View {
                     header
                     filterRow
                     grid
-                    if isLoading && works.isEmpty {
-                        ProgressView().tint(AppTheme.tertiary).padding(.top, 30)
-                    } else if works.isEmpty {
-                        EmptyStateView(icon: "rectangle.stack", title: "这个片单暂时没有内容",
-                                       message: "稍后重试，或换一个数据源。")
-                    } else if hasMore {
+                    if isLoading {
+                        ProgressView()
+                            .tint(AppTheme.tertiary)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 12)
+                    } else if nextOffset != nil {
                         Button {
                             Task { await loadNext() }
                         } label: {
@@ -46,6 +54,9 @@ struct PlaylistDetailView: View {
                         }
                         .buttonStyle(PressScaleButtonStyle(scale: 0.96))
                         .padding(.horizontal, 16)
+                    } else if works.isEmpty {
+                        EmptyStateView(icon: "rectangle.stack", title: "这个片单暂时没有内容",
+                                       message: "稍后重试，或换一个数据源。")
                     }
                 }
                 .padding(.vertical, 12)
@@ -67,7 +78,9 @@ struct PlaylistDetailView: View {
                 .accessibilityLabel("收藏片单")
             }
         }
-        .task { await firstLoad() }
+        .task {
+            if works.isEmpty { await loadNext() }
+        }
         // 标记变化（长按 / 播放完成）后重贴角标。
         .onChange(of: store.watchHistory) { _, _ in
             works = store.stampWatched(works)
@@ -127,7 +140,7 @@ struct PlaylistDetailView: View {
                 }
                 .onAppear {
                     if onlyPlayable { resolveVisible() }
-                    if work.id == works.last?.id, hasMore {
+                    if work.id == works.last?.id, nextOffset != nil {
                         Task { await loadNext() }
                     }
                 }
@@ -156,23 +169,19 @@ struct PlaylistDetailView: View {
         router.push(.catalogDetail(work))
     }
 
-    private func firstLoad() async {
-        guard works.isEmpty else { return }
-        isLoading = true
-        let page = await CatalogService.shared.page(for: playlist, offset: 0, limit: pageSize)
-        works = store.stampWatched(page.works)
-        hasMore = page.hasMore
-        isLoading = false
-    }
-
     private func loadNext() async {
-        guard hasMore, !loadMore else { return }
-        loadMore = true
-        let page = await CatalogService.shared.page(for: playlist, offset: works.count, limit: pageSize)
-        let known = Set(works.map(\.id))
-        works.append(contentsOf: store.stampWatched(page.works).filter { !known.contains($0.id) })
-        hasMore = page.hasMore
-        loadMore = false
+        guard let offset = nextOffset, !isLoading else { return }
+        isLoading = true
+        defer { isLoading = false }
+        let page = await CatalogService.shared.page(for: playlist, offset: offset, limit: pageSize, cursor: nextCursor)
+        guard !Task.isCancelled else { return }
+        let source = playlist.source
+        var seen = Set(works.map { $0.playlistID(source: source) })
+        let newWorks = page.works.filter { seen.insert($0.playlistID(source: source)).inserted }
+        works.append(contentsOf: store.stampWatched(newWorks))
+        nextOffset = page.nextPlaylistOffset(source: source, after: offset, limit: pageSize)
+        nextCursor = page.nextCursor
+        if onlyPlayable { resolveVisible() }
     }
 
     /// 「只看可播放」：对当前已加载的条目逐条解析（并发 2 条、由 CatalogResolver 缓存），

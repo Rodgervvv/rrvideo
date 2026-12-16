@@ -78,7 +78,7 @@ struct TasteProfileView: View {
                             mutate { $0.freshness = Self.freshnessOptions[index].1 }
                         }
                     }
-                    group(title: "不想看（硬过滤）", footer: "选中的题材不会出现在海报墙任何行里。") {
+                    group(title: "不想看（硬过滤）", footer: "选中的题材会从「为你推荐」里隐藏。") {
                         chips(CatalogTaxonomy.genres.map(\.name)
                                 .filter { ["恐怖", "惊悚", "犯罪", "战争", "纪录", "古装"].contains($0) },
                               selected: Set(profile.blockedGenres)) { name in
@@ -115,7 +115,7 @@ struct TasteProfileView: View {
                     .font(.system(size: AppTheme.fsSubtitle, weight: .semibold))
                     .foregroundStyle(AppTheme.text)
             }
-            Text("海报墙只按这些偏好排序与筛选，不影响片源搜索和播放。改完不需要重启，回到首页就是新的推荐。")
+            Text("题材、年代和地区等偏好会即时更新推荐内容。")
                 .font(.system(size: AppTheme.fsCaption))
                 .foregroundStyle(AppTheme.secondary)
                 .lineSpacing(2)

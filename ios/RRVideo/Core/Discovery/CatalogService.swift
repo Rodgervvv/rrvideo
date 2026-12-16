@@ -27,11 +27,14 @@ actor CatalogService {
     // MARK: - 片单
 
     /// 取一个片单的一页。缓存命中时立即返回；刷新失败时返回缓存（逐区降级）。
-    func playlist(_ playlist: CatalogPlaylist, offset: Int, limit: Int,
+    func playlist(_ playlist: CatalogPlaylist, offset: Int, limit: Int, cursor: String? = nil,
                   forceRefresh: Bool = false) async -> CatalogPage {
         #if DEBUG
         // 固定本地目录用于 UI 回归。绕开真实 provider 及持久缓存，保留原本的在线 mock 路径。
         if ProcessInfo.processInfo.arguments.contains("-offlinePosterWall") {
+            if ProcessInfo.processInfo.arguments.contains("-offlinePlaylistPagination"), playlist.id == "douban.showing" {
+                return offlinePaginatedPlaylist(playlist, offset: offset)
+            }
             let works = (0..<min(6, limit)).map { i in
                 CatalogMerger.single(CatalogRecord(source: .douban,
                     sourceID: "test-\(playlist.id)-\(offset + i)",
@@ -40,20 +43,27 @@ actor CatalogService {
             return CatalogPage(works: works, hasMore: false, total: works.count)
         }
         #endif
-        let key = "playlist|\(playlist.id)|\(offset)|\(limit)"
+        var key = "playlist|\(playlist.id)|\(offset)|\(limit)"
+        if let season = playlist.query.season, let year = playlist.query.seasonYear {
+            key += "|\(season)|\(year)"
+        }
+        if let cursor { key += "|\(cursor)" }
         if !forceRefresh, let cached = CatalogCache.shared.read(key, as: CachedPage.self, ttl: listTTL) {
             return cached.page
         }
         do {
-            let page = try await provider(playlist.source).fetch(playlist.query, offset: offset, limit: limit)
-            var works = page.works
+            var page: CatalogPage
+            if playlist.source == .imdb {
+                page = try await imdb.fetch(playlist.query, offset: offset, limit: limit, cursor: cursor)
+            } else {
+                page = try await provider(playlist.source).fetch(playlist.query, offset: offset, limit: limit)
+            }
             // IMDb / AniList：英文、日文条目先用豆瓣换成中文条目（查不到就保留原文 + 「译」）。
             if playlist.source == .imdb || playlist.source == .anilist {
-                works = await chineseRecords(works)
+                page.works = await chineseRecords(page.works)
             }
-            let result = CatalogPage(works: works, hasMore: page.hasMore, total: page.total)
-            CatalogCache.shared.write(key, CachedPage(page: result))
-            return result
+            CatalogCache.shared.write(key, CachedPage(page: page))
+            return page
         } catch {
             if let stale = CatalogCache.shared.read(key, as: CachedPage.self, ttl: 7 * 24 * 3600) {
                 return stale.page
@@ -61,6 +71,28 @@ actor CatalogService {
             return .empty
         }
     }
+
+    #if DEBUG
+    private func offlinePaginatedPlaylist(_ playlist: CatalogPlaylist, offset: Int) -> CatalogPage {
+        let slots: [Int]
+        switch offset {
+        case 0: slots = [0, 1, 3, 4, 5]  // 原始位置 2 没有可展示的作品。
+        case 6: slots = [4, 7, 8, 9]     // 下一页重复返回第 4 条。
+        default: return .empty
+        }
+        let works = slots.map { slot in
+            let sourceList = slot == 0 ? "douban.weekly" : playlist.id
+            let title = slot == 0 ? "一周口碑榜" : playlist.title
+            var work = CatalogMerger.single(CatalogRecord(source: .douban,
+                sourceID: "test-\(sourceList)-\(slot)", title: "\(title) 样片\(slot)号",
+                year: 2025, rating: 7.5, kind: .movie, genres: slot == 3 ? ["爱情"] : ["剧情"]))
+            work.rank = slot + 1
+            return work
+        }
+        return CatalogPage(works: works, hasMore: offset == 0, total: 10,
+                           nextOffset: offset == 0 ? 6 : nil)
+    }
+    #endif
 
     // MARK: - 发现（类型 / 年代 / 地区）
 
@@ -112,8 +144,8 @@ actor CatalogService {
     }
 
     /// 按片单取一页（类型/年代/片单页共用）。
-    func page(for playlist: CatalogPlaylist, offset: Int, limit: Int) async -> CatalogPage {
-        await self.playlist(playlist, offset: offset, limit: limit)
+    func page(for playlist: CatalogPlaylist, offset: Int, limit: Int, cursor: String? = nil) async -> CatalogPage {
+        await self.playlist(playlist, offset: offset, limit: limit, cursor: cursor)
     }
 
     // MARK: - 详情
@@ -330,15 +362,19 @@ actor CatalogService {
         var works: [CatalogWork]
         var hasMore: Bool
         var total: Int?
+        var nextOffset: Int?
+        var nextCursor: String?
 
         init(page: CatalogPage) {
             works = page.works
             hasMore = page.hasMore
             total = page.total
+            nextOffset = page.nextOffset
+            nextCursor = page.nextCursor
         }
 
         var page: CatalogPage {
-            CatalogPage(works: works, hasMore: hasMore, total: total)
+            CatalogPage(works: works, hasMore: hasMore, total: total, nextOffset: nextOffset, nextCursor: nextCursor)
         }
     }
 }
