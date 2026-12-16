@@ -32,8 +32,8 @@ struct RouteDestination: View {
                 DataSourceSettingsView()
             case .credentialEditor(let service):
                 credentialDestination(service)
-            case .playlist(let playlist):
-                PlaylistDetailView(playlist: playlist)
+            case .playlist(let playlist, let preview):
+                PlaylistDetailView(playlist: playlist, preview: preview)
             case .posterGrid(let route):
                 PosterGridView(route: route)
             case .recommend:

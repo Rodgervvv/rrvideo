@@ -11,6 +11,9 @@ final class PosterWallUITests: XCTestCase {
         continueAfterFailure = false
         app = XCUIApplication()
         app.launchArguments = ["-offlinePosterWall", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
+        if name.contains("testPlaylistDetailMatchesHomeAndContinuesPaging") {
+            app.launchArguments.append("-offlinePlaylistPagination")
+        }
         app.launch()
         XCTAssertTrue(app.buttons["posterwall-hero"].waitForExistence(timeout: 12))
         XCTAssertTrue(app.staticTexts["为你推荐"].waitForExistence(timeout: 6))
@@ -61,6 +64,60 @@ final class PosterWallUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["新鲜度"].exists)
         XCTAssertFalse(app.buttons["清空"].exists)
         shoot("pw-08-taste")
+    }
+
+    func testPlaylistDetailMatchesHomeAndContinuesPaging() throws {
+        app.buttons["口味设置"].tap()
+        let romance = app.buttons["爱情"]
+        XCTAssertTrue(romance.waitForExistence(timeout: 5))
+        if !romance.isHittable { app.swipeUp(velocity: .slow) }
+        romance.tap()
+        app.navigationBars.buttons.firstMatch.tap()
+
+        let recommendAll = app.buttons["playlist-taste.recommend-all"]
+        XCTAssertTrue(recommendAll.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        recommendAll.tap()
+        let catalogCards = NSPredicate(format: "identifier BEGINSWITH 'catalog-'")
+        let firstRecommendation = app.buttons.matching(catalogCards).firstMatch
+        XCTAssertTrue(firstRecommendation.waitForExistence(timeout: 5))
+        XCTAssertEqual(firstRecommendation.identifier, "catalog-douban:test-douban.showing-3",
+                       "选择爱情后，命中的作品应排在推荐首位")
+        app.navigationBars.buttons.firstMatch.tap()
+
+        let seeAll = app.buttons["playlist-douban.showing-all"]
+        for _ in 0..<6 {
+            if seeAll.exists && seeAll.isHittable { break }
+            app.swipeUp(velocity: .slow)
+        }
+        XCTAssertTrue(seeAll.isHittable)
+        let headerBottom = seeAll.frame.maxY
+        let cardsBelowHeader = app.buttons.matching(catalogCards).allElementsBoundByIndex
+            .filter { $0.frame.minY > headerBottom }
+        let rowTop = try XCTUnwrap(cardsBelowHeader.map { $0.frame.minY }.min())
+        let rowCards = cardsBelowHeader.filter { abs($0.frame.minY - rowTop) < 2 }
+        let preview = Array(rowCards.sorted { $0.frame.minX < $1.frame.minX }.prefix(3))
+        let homeIDs = preview.map(\.identifier)
+        let homeLabels = preview.map(\.label)
+        let firstSourceIDs = ["douban.weekly-0", "douban.showing-1", "douban.showing-3"]
+            .map { "catalog-douban:test-\($0)" }
+        XCTAssertEqual(homeIDs, firstSourceIDs, "首页片单应保留跨栏目出现的作品和来源顺序")
+
+        seeAll.tap()
+        XCTAssertTrue(app.navigationBars["正在热映"].waitForExistence(timeout: 5))
+        let detailCards = app.buttons.matching(catalogCards)
+        XCTAssertTrue(detailCards.firstMatch.waitForExistence(timeout: 5))
+        let detailPrefix = Array(detailCards.allElementsBoundByIndex.prefix(homeIDs.count))
+        XCTAssertEqual(detailPrefix.map(\.identifier), firstSourceIDs, "详情应沿用片单的来源顺序")
+        XCTAssertEqual(detailPrefix.map(\.label), homeLabels, "卡片信息应与首页一致")
+
+        let lastCard = app.buttons["catalog-douban:test-douban.showing-9"]
+        for _ in 0..<4 {
+            if lastCard.exists && lastCard.isHittable { break }
+            app.swipeUp(velocity: .slow)
+        }
+        XCTAssertTrue(lastCard.isHittable, "应从正确的来源位置翻到下一页")
+        XCTAssertTrue(app.buttons["catalog-douban:test-douban.showing-7"].exists)
+        XCTAssertEqual(detailCards.matching(identifier: "catalog-douban:test-douban.showing-4").count, 1)
     }
 
     func testRecommendDetailHasRefresh() throws {

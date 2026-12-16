@@ -52,7 +52,7 @@ struct DoubanProvider: CatalogProvider {
             throw CatalogError.badResponse
         }
         let total = root.int("total")
-        let works = items.compactMap { item -> CatalogRecord? in
+        let works = items.enumerated().compactMap { index, item -> CatalogWork? in
             guard let dict = item as? [String: Any] else { return nil }
             let title = dict.str("title")
             guard !title.isEmpty else { return nil }
@@ -82,22 +82,13 @@ struct DoubanProvider: CatalogProvider {
                 genres: parsed.genres,
                 regions: parsed.regions,
                 intro: dict.str("description"))
-            return record
-        }
-        let nextOffset = offset + works.count
-        let hasMore = works.count >= 1 && nextOffset < (total ?? (offset + works.count + 1))
-        // 榜单/片单带名次：`rank` 字段优先，缺省按 offset + 下标推算。
-        var ranked: [CatalogWork] = []
-        for (index, record) in works.enumerated() {
             var work = CatalogMerger.single(record)
-            if index < items.count, let raw = items[index] as? [String: Any] {
-                work.rank = raw.int("rank") ?? raw.int("rank_value") ?? (offset + index + 1)
-            } else {
-                work.rank = offset + index + 1
-            }
-            ranked.append(work)
+            work.rank = dict.int("rank") ?? dict.int("rank_value") ?? (offset + index + 1)
+            return work
         }
-        return CatalogPage(works: ranked, hasMore: hasMore, total: total)
+        let nextOffset = offset + items.count
+        let hasMore = !items.isEmpty && nextOffset < (total ?? nextOffset + 1)
+        return CatalogPage(works: works, hasMore: hasMore, total: total, nextOffset: nextOffset)
     }
 
     // MARK: - 标签列表（rexxar 推荐流）
@@ -142,8 +133,9 @@ struct DoubanProvider: CatalogProvider {
                                        sort: "T", offset: offset, limit: limit)
         }
         let total = root.int("total")
-        let next = offset + works.count
-        return CatalogPage(works: works, hasMore: next < (total ?? next + 1), total: total)
+        let nextOffset = offset + items.count
+        let hasMore = !items.isEmpty && nextOffset < (total ?? nextOffset + 1)
+        return CatalogPage(works: works, hasMore: hasMore, total: total, nextOffset: nextOffset)
     }
 
     /// 标签取值：地区 → 内容形态标签 → `query.tags`（支持 `电影,2026` 这种组合）。

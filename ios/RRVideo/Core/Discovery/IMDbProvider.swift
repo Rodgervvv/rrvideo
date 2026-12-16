@@ -24,23 +24,19 @@ struct IMDbProvider: CatalogProvider {
     ]
 
     func fetch(_ query: CatalogQuery, offset: Int, limit: Int) async throws -> CatalogPage {
+        try await fetch(query, offset: offset, limit: limit, cursor: nil)
+    }
+
+    func fetch(_ query: CatalogQuery, offset: Int, limit: Int, cursor: String?) async throws -> CatalogPage {
         let chart = query.chartType ?? "TOP_RATED_MOVIES"
         let pageSize = min(50, max(1, limit))
+        let targetPage = max(0, offset / pageSize)
+        var after = cursor
+        var page = cursor == nil ? 0 : targetPage
 
-        // ★IMDb 的游标不透明、只能顺序推进；所以「第 N 页」不能只传 offset。
-        //   这里按 offset / pageSize 顺序翻页：第 1 页请求一次，第 3 页就请求 3 次（每页 ≤50），
-        //   只返回最后一页。榜单最多 250 条，代价可接受，且结果不会重复。
-        var cursor = ""
-        var pageCount = max(1, offset / pageSize + 1)
-        guard pageCount <= 10 else { return .empty }
-        var result: [CatalogRecord] = []
-        var hasMore = false
-
-        while pageCount > 0 {
-            pageCount -= 1
-            let body = """
-            {"query":"query { chartTitles(first: \(pageSize)\(cursor.isEmpty ? "" : ", after: \"\(cursor)\""), chart: {chartType: \(chart)}) { pageInfo { hasNextPage endCursor } edges { node { id titleText { text } releaseYear { year } ratingsSummary { aggregateRating voteCount } primaryImage { url } genres { genres { id text } } countriesOfOrigin { countries { id text } } } } } }"}
-            """
+        // 片单详情沿用上一页的游标。旧缓存和推荐刷新只有偏移时，从榜首依次找到目标页。
+        while true {
+            let body = try Self.requestBody(chart: chart, limit: pageSize, after: after)
             let json = try await CatalogHTTP.postJSON(Self.endpoint, body: body,
                                                       headers: Self.headers, gate: gate)
             guard let root = json as? [String: Any],
@@ -50,17 +46,41 @@ struct IMDbProvider: CatalogProvider {
                 throw CatalogError.badResponse
             }
             let pages = charts.dict("pageInfo")
-            hasMore = (pages?["hasNextPage"] as? Bool) ?? false
-            cursor = pages?.str("endCursor") ?? ""
-            if pageCount == 0 {
-                result = edges.compactMap { edge in
-                    Self.record(edge, kind: chart.contains("TV") ? .tv : .movie)
+            let endCursor = pages?.str("endCursor") ?? ""
+            let hasMore = pages?["hasNextPage"] as? Bool == true && !endCursor.isEmpty && endCursor != after
+            let nextCursor = hasMore ? endCursor : nil
+            if page == targetPage {
+                let kind: CatalogKind = chart.contains("TV") ? .tv : .movie
+                let works = edges.enumerated().compactMap { index, edge -> CatalogWork? in
+                    guard let record = Self.record(edge, kind: kind) else { return nil }
+                    var work = CatalogMerger.single(record)
+                    work.rank = page * pageSize + index + 1
+                    return work
                 }
+                return CatalogPage(works: works, hasMore: hasMore, total: nil, nextCursor: nextCursor)
             }
-            guard hasMore, !cursor.isEmpty else { break }
+            guard let nextCursor else { return .empty }
+            after = nextCursor
+            page += 1
         }
+    }
 
-        return CatalogPage(works: result.map(CatalogMerger.single), hasMore: hasMore, total: nil)
+    static func requestBody(chart: String, limit: Int, after: String?) throws -> String {
+        let query = """
+        query RRVideoChart($first: Int!, $after: String) {
+          chartTitles(first: $first, after: $after, chart: {chartType: \(chart)}) {
+            pageInfo { hasNextPage endCursor }
+            edges { node {
+              id titleText { text } releaseYear { year } ratingsSummary { aggregateRating voteCount }
+              primaryImage { url } genres { genres { id text } } countriesOfOrigin { countries { id text } }
+            } }
+          }
+        }
+        """
+        var variables: [String: Any] = ["first": limit]
+        if let after { variables["after"] = after }
+        let body = try JSONSerialization.data(withJSONObject: ["query": query, "variables": variables])
+        return String(decoding: body, as: UTF8.self)
     }
 
     private static func record(_ edge: Any, kind: CatalogKind) -> CatalogRecord? {

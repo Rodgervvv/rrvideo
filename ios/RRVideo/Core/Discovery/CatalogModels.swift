@@ -115,6 +115,11 @@ struct CatalogWork: Identifiable, Hashable, Codable, Sendable {
         // 标题没有任何中文——交给翻译服务（iOS 18+）。
         !TextCJK.contains(title)
     }
+
+    /// 中文桥接可能改写合并后的 `id`，片单分页仍以榜单来源的条目为准。
+    func playlistID(source: CatalogSource) -> String {
+        sources.first { $0.source == source }?.id ?? id
+    }
 }
 
 enum CatalogPlaylistGroup: String, Codable, Hashable, Sendable, CaseIterable {
@@ -192,8 +197,19 @@ struct CatalogPage: Sendable {
     var works: [CatalogWork]
     var hasMore: Bool
     var total: Int?
+    /// 以条目位置分页的数据源记录原始响应的消费位置，包含展示时跳过的条目。
+    var nextOffset: Int? = nil
+    /// IMDb 榜单返回的下一页游标。
+    var nextCursor: String? = nil
 
     static let empty = CatalogPage(works: [], hasMore: false, total: nil)
+
+    func nextPlaylistOffset(source: CatalogSource, after offset: Int, limit: Int) -> Int? {
+        guard hasMore else { return nil }
+        // 老版豆瓣缓存只保存了作品数。从那里续接可能重复读到少量条目，但不会跳过作品。
+        let stride = source == .douban ? max(1, works.count) : limit
+        return nextOffset ?? (offset + stride)
+    }
 }
 
 /// 取数失败原因：区分「确认没有」与「这次不可信」，界面据此决定是否写负缓存。

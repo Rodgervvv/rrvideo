@@ -21,7 +21,7 @@ enum Route: Hashable {
     /// 凭据录入：从「数据源与凭据」页进入
     case credentialEditor(CredentialService)
     /// 海报墙片单详情
-    case playlist(CatalogPlaylist)
+    case playlist(CatalogPlaylist, preview: PlaylistPreview? = nil)
     /// 海报墙类型/年代网格
     case posterGrid(PosterGridRoute)
     /// 「为你推荐」详情页（与首页共用推荐池，可刷新）
@@ -36,6 +36,14 @@ enum Route: Hashable {
     case diagnostics
     case about
     case sourceManage
+}
+
+/// 从首页点「全部」时，把已展示的顺序和同一页的数据一起传给详情。
+struct PlaylistPreview: Hashable {
+    let works: [CatalogWork]
+    let nextOffset: Int?
+    let nextCursor: String?
+    let pageSize: Int
 }
 
 /// 海报墙网格入口：类型 / 年代 / 地区 / 为你推荐共用。
