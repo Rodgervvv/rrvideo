@@ -5,7 +5,6 @@ import Combine
 final class AppStore: ObservableObject {
     /// 仅复用已脱敏的值快照。包括嵌套站点在内的配置写入都会触发 didSet。
     private var persistedConfigs: [ConfigEntry]?
-    private var connectedPreview: (configID: UUID, site: Site, movies: [Movie])?
     @Published private(set) var configs: [ConfigEntry] {
         didSet { persistedConfigs = nil }
     }
@@ -368,19 +367,8 @@ final class AppStore: ObservableObject {
         updated.activeSiteKey = site.key
         try fileStore.save(updated)
 
-        connectedPreview = (entry.id, site, Array(page.list.filter { !$0.name.isEmpty }.prefix(6)))
-        RLog.onboarding.info("Quick connect published \(entry.id, privacy: .public), site \(site.key, privacy: .public), preview \(self.connectedPreview?.movies.count ?? 0, privacy: .public)")
+        RLog.onboarding.info("Quick connect verified \(entry.id, privacy: .public), site \(site.key, privacy: .public), movies \(page.list.count, privacy: .public)")
         activateNewConfig(entry, siteKey: site.key)
-    }
-
-    func takeConnectedPreview(configID: UUID, site: Site) -> [Movie]? {
-        guard let preview = connectedPreview, preview.configID == configID, preview.site == site else {
-            RLog.onboarding.info("Quick preview unavailable for \(configID, privacy: .public)")
-            return nil
-        }
-        connectedPreview = nil
-        RLog.onboarding.info("Quick preview consumed \(preview.movies.count, privacy: .public) movies")
-        return preview.movies
     }
 
     private enum LibraryCheck: Sendable {

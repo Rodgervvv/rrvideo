@@ -8,15 +8,20 @@ final class OnboardingUITests: XCTestCase {
         let app = launch(profile: profile)
         openConnection(app: app, url: try mockURL(profile: profile, path: "tvbox.json"))
 
-        let movie = app.buttons["library-poster-h01"]
-        XCTAssertTrue(movie.waitForExistence(timeout: 12))
+        let editorial = app.staticTexts["编辑精选"]
+        XCTAssertTrue(editorial.waitForExistence(timeout: 12))
+        XCTAssertTrue(app.staticTexts["为你推荐"].waitForExistence(timeout: 8))
+        XCTAssertFalse(app.staticTexts["我的片库"].exists)
+        XCTAssertFalse(app.buttons["library-poster-h01"].exists)
         XCTAssertTrue(app.navigationBars["发现"].exists)
         XCTAssertFalse(app.buttons["onboarding-add-source"].exists)
-        screenshot(app, name: "03-library")
-        movie.tap()
+        screenshot(app, name: "03-editorial-home")
+        let hero = app.buttons["posterwall-hero"]
+        XCTAssertTrue(hero.waitForExistence(timeout: 8))
+        hero.tap()
 
         let play = app.buttons.matching(NSPredicate(format: "label BEGINSWITH '播放' OR label BEGINSWITH '继续播放'")).firstMatch
-        XCTAssertTrue(play.waitForExistence(timeout: 12))
+        XCTAssertTrue(play.waitForExistence(timeout: 15))
         play.tap()
 
         let progress = app.sliders["播放进度"]
@@ -32,7 +37,9 @@ final class OnboardingUITests: XCTestCase {
         app.terminate()
         app.launch()
         XCTAssertTrue(app.navigationBars["发现"].waitForExistence(timeout: 8))
-        XCTAssertTrue(movie.waitForExistence(timeout: 8))
+        XCTAssertTrue(editorial.waitForExistence(timeout: 8))
+        XCTAssertTrue(app.buttons["posterwall-hero"].waitForExistence(timeout: 8))
+        XCTAssertFalse(app.staticTexts["我的片库"].exists)
         XCTAssertFalse(app.buttons["onboarding-add-source"].exists)
         screenshot(app, name: "05-configured-relaunch")
     }
@@ -47,12 +54,14 @@ final class OnboardingUITests: XCTestCase {
         let error = app.descendants(matching: .any)["onboarding-error"].firstMatch
         XCTAssertTrue(error.waitForExistence(timeout: 12))
         XCTAssertEqual(app.textFields["onboarding-address"].value as? String, url.absoluteString)
-        XCTAssertFalse(app.buttons["library-poster-h01"].exists)
+        XCTAssertFalse(app.buttons["posterwall-hero"].exists)
         screenshot(app, name: "03-retry-same-link")
         let retry = app.buttons["onboarding-connect"]
         XCTAssertEqual(retry.label, "重试连接")
         retry.tap()
-        XCTAssertTrue(app.buttons["library-poster-h01"].waitForExistence(timeout: 12))
+        XCTAssertTrue(app.staticTexts["编辑精选"].waitForExistence(timeout: 12))
+        XCTAssertTrue(app.buttons["posterwall-hero"].waitForExistence(timeout: 8))
+        XCTAssertFalse(app.staticTexts["我的片库"].exists)
         XCTAssertFalse(error.exists)
     }
 

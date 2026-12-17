@@ -3,7 +3,7 @@ import XCTest
 
 final class IOSRegressionTests: XCTestCase {
     @MainActor
-    func testQuickConnectPublishesNonemptyPreviewAndPersistsConfig() async throws {
+    func testQuickConnectPersistsReachableSource() async throws {
         let directory = FileManager.default.temporaryDirectory
             .appendingPathComponent("rrvideo-quick-connect-\(UUID().uuidString)", isDirectory: true)
         defer { try? FileManager.default.removeItem(at: directory) }
@@ -23,8 +23,8 @@ final class IOSRegressionTests: XCTestCase {
         let site = try XCTUnwrap(store.activeSite)
         XCTAssertEqual(config.sourceURL, path)
         XCTAssertEqual(site.name, "本地测试片库")
-        let preview = try XCTUnwrap(store.takeConnectedPreview(configID: config.id, site: site))
-        XCTAssertEqual(preview.first?.vodId, "h01")
+        let page = try await store.sourceService.list(site: site, typeID: "", page: 1, fresh: true)
+        XCTAssertEqual(page.list.first?.vodId, "h01")
         let reloaded = AppFileStore(directory: directory).load()
         XCTAssertEqual(reloaded.configs.first?.id, config.id)
         XCTAssertEqual(reloaded.activeSiteKey, site.key)
