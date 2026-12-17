@@ -3,18 +3,63 @@ import SwiftUI
 // MARK: - 首页
 
 /// 首页容器：按「设置 → 内容与推荐 → 新版首页」开关，选择经典单源首页或海报墙。
-/// 2026-12-06：首页多源聚合已整块移除；海报墙（v2）是新的可选首页，默认关。
 struct HomeView: View {
     @EnvironmentObject private var store: AppStore
+    @State private var showQuickAdd = false
 
     var body: some View {
-        Group {
-            if store.settings.posterWallEnabled {
+        ZStack {
+            if store.configs.isEmpty {
+                firstLaunch
+            } else if store.settings.posterWallEnabled {
                 PosterWallHomeView()
             } else {
                 ClassicHomeView()
             }
         }
+        .sheet(isPresented: $showQuickAdd) { QuickAddSourceSheet() }
+    }
+
+    private var firstLaunch: some View {
+        GeometryReader { geometry in
+            ScrollView {
+                VStack(spacing: 14) {
+                    Image("SplashIcon")
+                        .resizable()
+                        .scaledToFit()
+                        .frame(width: 64, height: 64)
+                        .clipShape(.rect(cornerRadius: 17))
+                        .accessibilityHidden(true)
+                    Text("你的片库")
+                        .font(.title2.weight(.bold))
+                    Text("用自己的配置链接开始观看。")
+                        .font(.subheadline)
+                        .foregroundStyle(AppTheme.secondary)
+                    Button {
+                        showQuickAdd = true
+                    } label: {
+                        Label("添加片源", systemImage: "plus")
+                            .font(.headline)
+                            .foregroundStyle(.black)
+                            .padding(.horizontal, 24)
+                            .frame(minHeight: 48)
+                            .frame(maxWidth: 260)
+                            .background(AppTheme.accent, in: .rect(cornerRadius: AppTheme.radiusControl))
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("onboarding-add-source")
+                    .padding(.top, 8)
+                }
+                .multilineTextAlignment(.center)
+                .padding(24)
+                .frame(maxWidth: .infinity, minHeight: geometry.size.height)
+            }
+            .defaultScrollAnchor(.center)
+            .scrollBounceBehavior(.basedOnSize)
+        }
+        .background(AppTheme.background.ignoresSafeArea())
+        .navigationTitle("影视")
+        .navigationBarTitleDisplayMode(.large)
     }
 }
 

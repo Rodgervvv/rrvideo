@@ -5,6 +5,7 @@ import Combine
 final class AppStore: ObservableObject {
     /// 仅复用已脱敏的值快照。包括嵌套站点在内的配置写入都会触发 didSet。
     private var persistedConfigs: [ConfigEntry]?
+    private var connectedPreview: (configID: UUID, site: Site, movies: [Movie])?
     @Published private(set) var configs: [ConfigEntry] {
         didSet { persistedConfigs = nil }
     }
@@ -31,7 +32,10 @@ final class AppStore: ObservableObject {
     init(fileStore: AppFileStore? = nil) {
         #if DEBUG
         let testArgs = ProcessInfo.processInfo.arguments
-        let isUITest = testArgs.contains("-offlinePosterWall") || testArgs.contains("-offlineClassic")
+        let onboardingTestID = testArgs.firstIndex(of: "-offlineOnboarding")
+            .flatMap { testArgs.dropFirst($0 + 1).first }
+            .flatMap(UUID.init(uuidString:))
+        let isUITest = onboardingTestID != nil || testArgs.contains("-offlinePosterWall") || testArgs.contains("-offlineClassic")
         #else
         let isUITest = false
         #endif
@@ -42,7 +46,7 @@ final class AppStore: ObservableObject {
         let offlineClassic = testArgs.contains("-offlineClassic")
         if isUITest {
             storage = AppFileStore(directory: FileManager.default.temporaryDirectory
-                .appendingPathComponent(UUID().uuidString))
+                .appendingPathComponent((onboardingTestID ?? UUID()).uuidString))
         }
         #endif
         self.fileStore = storage ?? AppFileStore()
@@ -87,8 +91,8 @@ final class AppStore: ObservableObject {
         }
         // UI 回归只读临时快照；海报墙/经典首页与假源注入彼此独立。
         let args = ProcessInfo.processInfo.arguments
-        if offlineWall {
-            settings.posterWallEnabled = true
+        if offlineWall || offlineClassic {
+            settings.posterWallEnabled = offlineWall
         }
         if args.contains("-offlineMockSource") {
             let site = Site.cms(key: "ui-mock", name: "本地假源",
@@ -111,6 +115,10 @@ final class AppStore: ObservableObject {
             configs = [config]
             activeConfigID = config.id
             activeSiteKey = sites[0].key
+        } else if offlineWall, configs.isEmpty {
+            let config = ConfigEntry(name: "目录回归", sites: [])
+            configs = [config]
+            activeConfigID = config.id
         }
         if !offlineWall, args.contains("-posterWallMock") {
             settings.posterWallEnabled = true
@@ -269,12 +277,13 @@ final class AppStore: ObservableObject {
     /// 多仓导入：抓全部仓 → 排序 → 只激活最优单仓 + 合并前 `mergeRepoLimit` 个。
     /// 只**构建**配置条目，不落库（导入与「编辑配置 → 换订阅地址」共用）。
     private func makeMultiRepoEntry(_ repos: [ConfigRepo], displayName: String,
-                                    entryURL: String) async throws -> (ConfigEntry, [RepoImportReport]) {
+                                    entryURL: String, probe: Bool) async throws -> (ConfigEntry, [RepoImportReport]) {
         let coordinator = ImportCoordinator()
         let outcome = await coordinator.importAll(repos: repos,
-                                                  probe: settings.sourceProbeOnImport,
+                                                  probe: probe,
                                                   mergeLimit: settings.mergeRepoLimit,
                                                   settings: settings)
+        try Task.checkCancellation()
         guard let active = outcome.reports.first(where: { $0.isActive }) else {
             throw RRVideoError.unsupported("多仓里的仓库都不可用（共尝试 \(outcome.reports.count) 个）")
         }
@@ -335,15 +344,112 @@ final class AppStore: ObservableObject {
         return .imported(entry.name)
     }
 
+    func connectTVBox(urlString: String) async throws {
+        let (entry, _) = try await makeTVBoxEntry(urlString: urlString, displayName: "", quick: true)
+        try await connectAndSave(entry)
+    }
+
+    func connectCMS(urlString: String, name: String) async throws {
+        try await connectAndSave(makeCMSEntry(name: name, apiURL: urlString))
+    }
+
+    private func connectAndSave(_ entry: ConfigEntry) async throws {
+        let candidates = entry.playableSites.filter { SourceCapabilityResolver.resolve($0).playable }
+        guard !candidates.isEmpty else { throw RRVideoError.unsupported("配置里没有支持的片源。") }
+        let connected = await firstReachableLibrary(candidates)
+        try Task.checkCancellation()
+        guard let (site, page) = connected else {
+            throw RRVideoError.unsupported("暂时读不到片库，请检查网络或更换配置链接。")
+        }
+
+        var updated = makeSnapshot()
+        updated.configs.insert(entry, at: 0)
+        updated.activeConfigID = entry.id
+        updated.activeSiteKey = site.key
+        try fileStore.save(updated)
+
+        connectedPreview = (entry.id, site, Array(page.list.filter { !$0.name.isEmpty }.prefix(6)))
+        RLog.onboarding.info("Quick connect published \(entry.id, privacy: .public), site \(site.key, privacy: .public), preview \(self.connectedPreview?.movies.count ?? 0, privacy: .public)")
+        activateNewConfig(entry, siteKey: site.key)
+    }
+
+    func takeConnectedPreview(configID: UUID, site: Site) -> [Movie]? {
+        guard let preview = connectedPreview, preview.configID == configID, preview.site == site else {
+            RLog.onboarding.info("Quick preview unavailable for \(configID, privacy: .public)")
+            return nil
+        }
+        connectedPreview = nil
+        RLog.onboarding.info("Quick preview consumed \(preview.movies.count, privacy: .public) movies")
+        return preview.movies
+    }
+
+    private enum LibraryCheck: Sendable {
+        case response(Site, VideoPage)
+        case unavailable
+        case deadline
+    }
+
+    private func firstReachableLibrary(_ candidates: [Site]) async -> (Site, VideoPage)? {
+        let service = sourceService
+        let check: @Sendable (Site) async -> LibraryCheck = { site in
+            guard let page = try? await service.list(site: site, typeID: "", page: 1, fresh: true) else {
+                return .unavailable
+            }
+            if page.list.contains(where: { !$0.name.isEmpty }) {
+                return .response(site, page)
+            }
+            if let category = page.classes.first(where: { !$0.typeId.isEmpty }),
+               let categoryPage = try? await service.list(site: site, typeID: category.typeId, page: 1, fresh: true),
+               categoryPage.list.contains(where: { !$0.name.isEmpty }) {
+                return .response(site, categoryPage)
+            }
+            return .unavailable
+        }
+
+        return await withTaskGroup(of: LibraryCheck.self) { group in
+            defer { group.cancelAll() }
+            group.addTask {
+                try? await Task.sleep(for: .seconds(10))
+                return .deadline
+            }
+            let concurrency = min(3, candidates.count)
+            for site in candidates.prefix(concurrency) {
+                group.addTask { await check(site) }
+            }
+            var remaining = concurrency
+            var pending = candidates.dropFirst(concurrency).makeIterator()
+
+            for await result in group {
+                guard !Task.isCancelled else { return nil }
+                switch result {
+                case .deadline:
+                    return nil
+                case .response(let site, let page):
+                    return (site, page)
+                case .unavailable:
+                    break
+                }
+                if let next = pending.next() {
+                    group.addTask { await check(next) }
+                } else {
+                    remaining -= 1
+                    if remaining == 0 { return nil }
+                }
+            }
+            return nil
+        }
+    }
+
     /// 构建 TVBox 配置条目（不落库）。导入与「编辑配置」共用同一条解析链。
-    private func makeTVBoxEntry(urlString: String,
-                                displayName: String) async throws -> (ConfigEntry, [RepoImportReport]?) {
+    private func makeTVBoxEntry(urlString: String, displayName: String,
+                                quick: Bool = false) async throws -> (ConfigEntry, [RepoImportReport]?) {
         let normalized = normalizeHTTPURL(urlString)
         guard !normalized.isEmpty else { throw RRVideoError.invalidURL("请填写配置地址") }
-        let text = try await NetworkClient.shared.fetchText(urlString: normalized, timeout: 25)
+        let text = try await NetworkClient.shared.fetchText(urlString: normalized, timeout: quick ? 12 : 25)
         if let repos = try? ConfigParser.extractRepos(text, baseURL: normalized), !repos.isEmpty {
             let (entry, reports) = try await makeMultiRepoEntry(repos, displayName: displayName,
-                                                                entryURL: normalized)
+                                                                entryURL: normalized,
+                                                                probe: !quick && settings.sourceProbeOnImport)
             return (entry, reports)
         }
         if Self.looksLikeHTML(text) {
@@ -535,6 +641,10 @@ final class AppStore: ObservableObject {
     }
 
     func addCMSSource(name: String, apiURL: String) throws {
+        addConfig(try makeCMSEntry(name: name, apiURL: apiURL))
+    }
+
+    private func makeCMSEntry(name: String, apiURL: String) throws -> ConfigEntry {
         let normalized = normalizeHTTPURL(apiURL)
         guard let components = URLComponents(string: normalized), let host = components.host else {
             throw RRVideoError.invalidURL(apiURL)
@@ -545,9 +655,8 @@ final class AppStore: ObservableObject {
         let site = Site.cms(key: key,
                             name: name.trimmingCharacters(in: .whitespaces).isEmpty ? fallbackName : name,
                             api: normalized)
-        let entry = ConfigEntry(name: name.isEmpty ? fallbackName : name, kind: .cms,
-                                sourceURL: normalized, sites: [site])
-        addConfig(entry)
+        return ConfigEntry(name: name.isEmpty ? fallbackName : name, kind: .cms,
+                           sourceURL: normalized, sites: [site])
     }
 
     func addEmby(name: String, host: String, account: String, password: String,
@@ -560,6 +669,7 @@ final class AppStore: ObservableObject {
         let deviceID = embyDeviceID(host: normalized, account: account, override: deviceIDOverride)
         let result = await sourceService.emby.login(host: normalized, account: account,
                                                     pass: password, deviceID: deviceID)
+        try Task.checkCancellation()
         guard result.ok else {
             throw RRVideoError.http(403, result.error.isEmpty ? "Emby 登录失败" : result.error)
         }
@@ -582,15 +692,20 @@ final class AppStore: ObservableObject {
         var value = input.trimmingCharacters(in: .whitespacesAndNewlines)
         if value.isEmpty { return "" }
         if !value.contains("://") { value = "https://\(value)" }
-        guard let url = URL(string: value), url.host != nil else { return "" }
+        guard let url = URL(string: value), url.host != nil,
+              let scheme = url.scheme?.lowercased(), scheme == "https" || scheme == "http" else { return "" }
         return value
     }
 
     private func addConfig(_ entry: ConfigEntry) {
+        activateNewConfig(entry, siteKey: entry.playableSites.first?.key ?? entry.sites.first?.key)
+        persist()
+    }
+
+    private func activateNewConfig(_ entry: ConfigEntry, siteKey: String?) {
         configs.insert(entry, at: 0)
         activeConfigID = entry.id
-        activeSiteKey = entry.playableSites.first?.key ?? entry.sites.first?.key
-        persist()
+        activeSiteKey = siteKey
     }
 
     private func addConfig(_ entry: ConfigEntry, repos: [ConfigRepo]) {
@@ -1047,14 +1162,17 @@ final class AppStore: ObservableObject {
         return sanitizedConfigs
     }
 
+    private func makeSnapshot() -> AppSnapshot {
+        AppSnapshot(configs: snapshotConfigs(), activeConfigID: activeConfigID,
+                    activeSiteKey: activeSiteKey, favorites: favorites,
+                    history: history, resumes: resumes, settings: settings,
+                    watchlist: watchlist, playlistBookmarks: playlistBookmarks,
+                    watchHistory: watchHistory)
+    }
+
     private func persist() {
-        let snapshot = AppSnapshot(configs: snapshotConfigs(), activeConfigID: activeConfigID,
-                                   activeSiteKey: activeSiteKey, favorites: favorites,
-                                   history: history, resumes: resumes, settings: settings,
-                                   watchlist: watchlist, playlistBookmarks: playlistBookmarks,
-                                   watchHistory: watchHistory)
         do {
-            try fileStore.save(snapshot)
+            try fileStore.save(makeSnapshot())
         } catch {
             lastError = "本地数据保存失败：\(error.localizedDescription)"
         }
@@ -1074,9 +1192,9 @@ final class AppStore: ObservableObject {
         #endif
     }
 
-    /// 导入随包的私有源配置（BuiltinSources.json 不入公开仓库）。
-    /// 旧版本只写入了一个“内置源”配置；这里会原地升级它，避免重装后还要手工找源。
+    /// 迁移本机已有的内置片源配置。
     func bootstrapIfNeeded() {
+        guard !configs.isEmpty else { return }
         let candidates = ["BuiltinSources", "sources.local"]
         for name in candidates {
             guard let url = Bundle.main.url(forResource: name, withExtension: "json") else {
@@ -1128,9 +1246,6 @@ final class AppStore: ObservableObject {
                     touched = true
                 }
                 if touched { persist() }
-            } else if configs.isEmpty {
-                addConfig(ConfigEntry(name: parsed.configName, kind: .tvbox, sourceURL: marker,
-                                      sites: unique, parseRules: parsed.parseRules))
             }
             return
         }

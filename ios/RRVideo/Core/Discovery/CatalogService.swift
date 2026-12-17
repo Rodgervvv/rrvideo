@@ -30,6 +30,7 @@ actor CatalogService {
     func playlist(_ playlist: CatalogPlaylist, offset: Int, limit: Int, cursor: String? = nil,
                   forceRefresh: Bool = false) async -> CatalogPage {
         #if DEBUG
+        if ProcessInfo.processInfo.arguments.contains("-offlineOnboarding") { return .empty }
         // 固定本地目录用于 UI 回归。绕开真实 provider 及持久缓存，保留原本的在线 mock 路径。
         if ProcessInfo.processInfo.arguments.contains("-offlinePosterWall") {
             if ProcessInfo.processInfo.arguments.contains("-offlinePlaylistPagination"), playlist.id == "douban.showing" {

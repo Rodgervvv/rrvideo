@@ -111,7 +111,7 @@ struct LooseSnapshot: Decodable {
             settings.includeDemotedInSearch = (try? c.decodeIfPresent(Bool.self, forKey: .includeDemotedInSearch)) ?? false
             settings.autoSourceFallback = (try? c.decodeIfPresent(Bool.self, forKey: .autoSourceFallback)) ?? true
             settings.probeOnWiFiOnly = (try? c.decodeIfPresent(Bool.self, forKey: .probeOnWiFiOnly)) ?? false
-            settings.posterWallEnabled = (try? c.decodeIfPresent(Bool.self, forKey: .posterWallEnabled)) ?? false
+            settings.posterWallEnabled = (try? c.decodeIfPresent(Bool.self, forKey: .posterWallEnabled)) ?? settings.posterWallEnabled
             settings.tasteProfile = (try? c.decodeIfPresent(TasteProfile.self, forKey: .tasteProfile)) ?? TasteProfile()
             settings.imdbChartsEnabled = (try? c.decodeIfPresent(Bool.self, forKey: .imdbChartsEnabled)) ?? true
             settings.aniListEnabled = (try? c.decodeIfPresent(Bool.self, forKey: .aniListEnabled)) ?? true

@@ -16,10 +16,13 @@
 import json
 import os
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from threading import Lock
 from urllib.parse import urlparse, parse_qs
 
 PORT = 8799
 HERE = os.path.dirname(os.path.abspath(__file__))
+RETRIED_CONFIGS = set()
+RETRY_LOCK = Lock()
 
 CLASSES = [
     ("1", "电影"), ("2", "连续剧"), ("3", "动漫"), ("4", "综艺"),
@@ -93,6 +96,20 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         parsed = urlparse(self.path)
         query = parse_qs(parsed.query)
+
+        if parsed.path == "/onboarding/unavailable":
+            self.send_error(503)
+            return
+        if parsed.path.startswith("/onboarding/") and parsed.path.endswith(("/tvbox.json", "/retry.json")):
+            endpoint = "/api.php/provide/vod/"
+            if parsed.path.endswith("/retry.json"):
+                with RETRY_LOCK:
+                    if parsed.path not in RETRIED_CONFIGS:
+                        RETRIED_CONFIGS.add(parsed.path)
+                        endpoint = "/onboarding/unavailable"
+            self._json({"sites": [{"key": "rrmock-onboarding", "name": "本地测试片库", "type": 1,
+                                   "api": f"http://127.0.0.1:{PORT}{endpoint}"}]})
+            return
 
         if parsed.path.startswith("/posters/"):
             name = os.path.basename(parsed.path)
