@@ -12,8 +12,10 @@ struct RouteDestination: View {
                 CategoryView(route: info)
             case .detail(let movie):
                 DetailView(movie: movie)
+                    .id("detail-movie-\(movie.id)")
             case .catalogDetail(let work):
                 DetailView(work: work)
+                    .id("detail-catalog-\(work.id)")
             case .search:
                 SearchView()
             case .mine:
