@@ -1,0 +1,2258 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>RR影视 · 上手体验蓝图</title>
+  <style>
+    :root {
+      --bg: #08090b;
+      --bg-soft: #0d0e11;
+      --panel: #121318;
+      --panel-2: #181a20;
+      --panel-3: #20222a;
+      --line: rgba(255,255,255,.09);
+      --line-strong: rgba(255,255,255,.16);
+      --text: #f4f2ed;
+      --muted: #aaa8a4;
+      --dim: #706f74;
+      --accent: #ff6a00;
+      --accent-2: #ffb15a;
+      --accent-soft: rgba(255,106,0,.14);
+      --green: #61c88a;
+      --green-soft: rgba(97,200,138,.12);
+      --blue: #77a0ee;
+      --blue-soft: rgba(119,160,238,.12);
+      --yellow: #e7b957;
+      --red: #ff7373;
+      --radius: 24px;
+      --mono: "SFMono-Regular", "Cascadia Code", "Roboto Mono", Consolas, monospace;
+      --sans: -apple-system, BlinkMacSystemFont, "SF Pro Display", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+    }
+
+    * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; }
+    section[id] { scroll-margin-top: 64px; }
+    body {
+      margin: 0;
+      color: var(--text);
+      background:
+        radial-gradient(900px 520px at 76% -4%, rgba(255,106,0,.16), transparent 66%),
+        radial-gradient(700px 420px at -6% 26%, rgba(119,160,238,.07), transparent 65%),
+        var(--bg);
+      font-family: var(--sans);
+      -webkit-font-smoothing: antialiased;
+      line-height: 1.6;
+    }
+    a { color: inherit; }
+    button, input { font: inherit; }
+    button { color: inherit; }
+    ::selection { background: rgba(255,106,0,.35); color: #fff; }
+    .wrap { width: min(1220px, calc(100% - 48px)); margin: 0 auto; }
+    .mono { font-family: var(--mono); }
+    .muted { color: var(--muted); }
+    .dim { color: var(--dim); }
+    .accent { color: var(--accent-2); }
+    .nowrap { white-space: nowrap; }
+
+    /* Header */
+    .topbar {
+      position: sticky;
+      top: 0;
+      z-index: 50;
+      border-bottom: 1px solid var(--line);
+      background: rgba(8,9,11,.82);
+      backdrop-filter: blur(20px) saturate(140%);
+      -webkit-backdrop-filter: blur(20px) saturate(140%);
+    }
+    .topbar-inner {
+      min-height: 64px;
+      display: flex;
+      align-items: center;
+      gap: 24px;
+    }
+    .brand {
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+      flex: none;
+      font-size: 14px;
+      font-weight: 700;
+      letter-spacing: .02em;
+    }
+    .brand-mark {
+      width: 30px;
+      height: 30px;
+      border-radius: 9px;
+      position: relative;
+      background: linear-gradient(145deg, #ffb54f 0%, #ff761a 45%, #ff4d35 100%);
+      box-shadow: 0 8px 24px rgba(255,106,0,.32), inset 0 1px 0 rgba(255,255,255,.34);
+      overflow: hidden;
+      flex: none;
+    }
+    .brand-mark::before {
+      content: "";
+      position: absolute;
+      left: 11px;
+      top: 8px;
+      width: 0;
+      height: 0;
+      border-top: 7px solid transparent;
+      border-bottom: 7px solid transparent;
+      border-left: 10px solid rgba(255,255,255,.9);
+      filter: drop-shadow(0 1px 2px rgba(100,20,0,.25));
+    }
+    .brand-sub {
+      color: var(--dim);
+      font-family: var(--mono);
+      font-size: 10px;
+      font-weight: 500;
+      letter-spacing: .08em;
+    }
+    .navlinks {
+      margin-left: auto;
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      overflow-x: auto;
+      scrollbar-width: none;
+    }
+    .navlinks::-webkit-scrollbar { display: none; }
+    .navlinks a {
+      text-decoration: none;
+      color: var(--muted);
+      font-size: 12px;
+      padding: 8px 11px;
+      border-radius: 999px;
+      white-space: nowrap;
+      transition: .2s ease;
+    }
+    .navlinks a:hover { color: var(--text); background: rgba(255,255,255,.06); }
+
+    /* Hero */
+    .hero { padding: 76px 0 62px; position: relative; }
+    .eyebrow {
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+      color: var(--accent-2);
+      font-family: var(--mono);
+      font-size: 11px;
+      letter-spacing: .14em;
+      text-transform: uppercase;
+    }
+    .eyebrow::before {
+      content: "";
+      width: 24px;
+      height: 1px;
+      background: var(--accent);
+    }
+    h1 {
+      margin: 22px 0 24px;
+      max-width: 970px;
+      font-size: clamp(42px, 5.5vw, 72px);
+      line-height: 1.06;
+      letter-spacing: -.055em;
+      font-weight: 760;
+    }
+    h1 .thin { color: #95938f; font-weight: 520; white-space: nowrap; }
+    .hero-grid {
+      display: grid;
+      grid-template-columns: minmax(0, 1.55fr) minmax(270px, .45fr);
+      gap: 48px;
+      align-items: end;
+    }
+    .hero-grid > *, .audit-grid > *, .split-grid > *, .test-grid > *, .schema > * { min-width: 0; }
+    .hero-copy {
+      max-width: 720px;
+      color: var(--muted);
+      font-size: 16px;
+      line-height: 1.85;
+      margin: 0;
+    }
+    .hero-tags { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 28px; }
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      padding: 6px 11px;
+      border-radius: 999px;
+      border: 1px solid var(--line);
+      background: rgba(255,255,255,.025);
+      color: #c8c5c0;
+      font-size: 11px;
+      line-height: 1.2;
+    }
+    .pill .dot { width: 5px; height: 5px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 10px var(--accent); }
+    .hero-note {
+      padding: 24px;
+      border-radius: var(--radius);
+      border: 1px solid rgba(255,106,0,.22);
+      background: linear-gradient(160deg, rgba(255,106,0,.1), rgba(255,255,255,.025) 56%);
+    }
+    .hero-note small {
+      display: block;
+      font-family: var(--mono);
+      font-size: 10px;
+      letter-spacing: .12em;
+      color: var(--accent-2);
+      margin-bottom: 9px;
+    }
+    .hero-note p { margin: 0; font-size: 14px; line-height: 1.75; color: #dedbd5; }
+    .hero-note strong { color: #fff; }
+    .route-ribbon {
+      display: grid;
+      grid-template-columns: repeat(5, 1fr);
+      margin-top: 50px;
+      border: 1px solid var(--line);
+      border-radius: 18px;
+      overflow: hidden;
+      background: rgba(18,19,24,.72);
+    }
+    .route-step {
+      position: relative;
+      padding: 17px 18px;
+      min-width: 0;
+    }
+    .route-step + .route-step { border-left: 1px solid var(--line); }
+    .route-step span {
+      display: block;
+      color: var(--dim);
+      font-family: var(--mono);
+      font-size: 9px;
+      letter-spacing: .1em;
+      margin-bottom: 4px;
+    }
+    .route-step b { font-size: 13px; font-weight: 600; }
+    .route-step.hot b { color: var(--accent-2); }
+
+    /* Sections */
+    section { padding: 76px 0; border-top: 1px solid var(--line); }
+    .section-head {
+      display: grid;
+      grid-template-columns: 110px minmax(0, 1fr) minmax(260px, .55fr);
+      gap: 26px;
+      align-items: start;
+      margin-bottom: 40px;
+    }
+    .section-num {
+      color: var(--accent);
+      font-family: var(--mono);
+      font-size: 12px;
+      letter-spacing: .12em;
+      padding-top: 8px;
+    }
+    h2 {
+      margin: 0;
+      font-size: clamp(28px, 3.4vw, 44px);
+      line-height: 1.2;
+      letter-spacing: -.035em;
+      font-weight: 690;
+    }
+    h3 { margin: 0; font-size: 18px; line-height: 1.35; letter-spacing: -.01em; }
+    .section-lead { color: var(--muted); font-size: 14px; line-height: 1.8; margin: 4px 0 0; }
+    .surface {
+      border: 1px solid var(--line);
+      border-radius: var(--radius);
+      background: linear-gradient(180deg, rgba(24,26,32,.85), rgba(16,17,21,.92));
+    }
+    .callout {
+      display: flex;
+      align-items: flex-start;
+      gap: 16px;
+      padding: 22px 24px;
+      border-radius: 20px;
+      border: 1px solid rgba(255,106,0,.22);
+      background: var(--accent-soft);
+      color: #e8dfd6;
+      font-size: 14px;
+      line-height: 1.75;
+    }
+    .callout b { color: #fff; }
+    .callout-mark {
+      flex: none;
+      width: 28px;
+      height: 28px;
+      border-radius: 9px;
+      display: grid;
+      place-items: center;
+      background: var(--accent);
+      color: #fff;
+      font-family: var(--mono);
+      font-size: 12px;
+      font-weight: 700;
+    }
+
+    /* Audit */
+    .audit-grid {
+      display: grid;
+      grid-template-columns: 1.05fr .95fr;
+      gap: 22px;
+    }
+    .audit-card { padding: 26px; }
+    .card-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 14px;
+      margin-bottom: 22px;
+    }
+    .tag {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 8px;
+      border-radius: 6px;
+      background: rgba(255,255,255,.06);
+      color: var(--muted);
+      font-family: var(--mono);
+      font-size: 9px;
+      line-height: 1.3;
+      letter-spacing: .07em;
+      text-transform: uppercase;
+    }
+    .tag.orange { color: var(--accent-2); background: var(--accent-soft); }
+    .tag.green { color: var(--green); background: var(--green-soft); }
+    .tag.blue { color: var(--blue); background: var(--blue-soft); }
+    .tag.yellow { color: var(--yellow); background: rgba(231,185,87,.11); }
+    .timeline { display: grid; gap: 0; }
+    .timeline-item {
+      display: grid;
+      grid-template-columns: 26px 1fr;
+      gap: 13px;
+      padding-bottom: 20px;
+      position: relative;
+    }
+    .timeline-item:last-child { padding-bottom: 0; }
+    .timeline-item::before {
+      content: "";
+      position: absolute;
+      left: 7px;
+      top: 17px;
+      bottom: -2px;
+      width: 1px;
+      background: var(--line-strong);
+    }
+    .timeline-item:last-child::before { display: none; }
+    .timeline-dot {
+      width: 15px;
+      height: 15px;
+      border-radius: 50%;
+      border: 1px solid #666;
+      background: var(--panel);
+      margin-top: 4px;
+      position: relative;
+      z-index: 1;
+    }
+    .timeline-item.bad .timeline-dot { border-color: var(--red); background: rgba(255,115,115,.15); }
+    .timeline-item.good .timeline-dot { border-color: var(--green); background: rgba(97,200,138,.15); }
+    .timeline-item b { display: block; font-size: 14px; margin-bottom: 3px; }
+    .timeline-item p { margin: 0; color: var(--muted); font-size: 12.5px; line-height: 1.65; }
+    .problem-list { display: grid; gap: 0; }
+    .problem {
+      display: grid;
+      grid-template-columns: 32px 1fr;
+      gap: 14px;
+      padding: 16px 0;
+      border-top: 1px solid var(--line);
+    }
+    .problem:first-child { border-top: 0; padding-top: 0; }
+    .problem:last-child { padding-bottom: 0; }
+    .problem-index { color: var(--accent); font-family: var(--mono); font-size: 11px; padding-top: 3px; }
+    .problem b { display: block; font-size: 14px; }
+    .problem p { margin: 4px 0 0; color: var(--muted); font-size: 12.5px; line-height: 1.7; }
+    .quote-line {
+      margin-top: 24px;
+      padding: 22px 24px;
+      border-left: 2px solid var(--accent);
+      color: #e6e2dc;
+      font-size: 17px;
+      line-height: 1.65;
+      letter-spacing: -.01em;
+      background: linear-gradient(90deg, rgba(255,106,0,.08), transparent 70%);
+    }
+
+    /* Principles */
+    .state-grid {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 14px;
+      margin-bottom: 22px;
+    }
+    .state-card { padding: 23px; }
+    .state-icon {
+      width: 36px;
+      height: 36px;
+      border-radius: 11px;
+      display: grid;
+      place-items: center;
+      background: rgba(255,255,255,.06);
+      color: var(--accent-2);
+      margin-bottom: 18px;
+    }
+    .state-card h3 { margin-bottom: 7px; }
+    .state-card p { margin: 0; color: var(--muted); font-size: 12.5px; line-height: 1.7; }
+    .state-card .when {
+      display: block;
+      margin-top: 14px;
+      padding-top: 12px;
+      border-top: 1px solid var(--line);
+      font-size: 11px;
+      color: var(--dim);
+    }
+    .rules-grid { display: grid; grid-template-columns: repeat(5, 1fr); gap: 10px; }
+    .rule {
+      padding: 16px;
+      border: 1px solid var(--line);
+      border-radius: 16px;
+      background: rgba(255,255,255,.025);
+    }
+    .rule span { display: block; color: var(--accent-2); font-family: var(--mono); font-size: 10px; margin-bottom: 8px; }
+    .rule b { display: block; font-size: 13px; margin-bottom: 5px; }
+    .rule p { margin: 0; color: var(--muted); font-size: 11.5px; line-height: 1.6; }
+
+    /* Interactive storyboard */
+    #storyboard { padding-top: 64px; }
+    .scene {
+      display: grid;
+      grid-template-columns: 390px minmax(0, 1fr);
+      gap: 56px;
+      align-items: start;
+    }
+    .phone-stack {
+      position: sticky;
+      top: 92px;
+      width: 390px;
+    }
+    .scene-tabs {
+      display: grid;
+      grid-template-columns: repeat(6, 1fr);
+      gap: 5px;
+      margin-bottom: 14px;
+    }
+    .scene-tab {
+      border: 1px solid var(--line);
+      background: rgba(255,255,255,.025);
+      border-radius: 9px;
+      padding: 8px 3px;
+      cursor: pointer;
+      color: var(--dim);
+      font-size: 10px;
+      line-height: 1.2;
+      transition: .18s ease;
+    }
+    .scene-tab:hover { color: var(--text); border-color: var(--line-strong); }
+    .scene-tab.active { color: #fff; background: var(--accent-soft); border-color: rgba(255,106,0,.42); }
+    .phone {
+      width: 372px;
+      height: 760px;
+      margin: 0 auto;
+      border-radius: 49px;
+      position: relative;
+      overflow: hidden;
+      background: #000;
+      border: 1px solid #44464d;
+      box-shadow: 0 34px 90px rgba(0,0,0,.62), 0 0 0 7px #0c0d10, 0 0 0 8px #2a2c32;
+      color: #ededf2;
+      isolation: isolate;
+    }
+    .phone::after {
+      content: "";
+      position: absolute;
+      z-index: 80;
+      left: 50%;
+      bottom: 8px;
+      width: 122px;
+      height: 4px;
+      border-radius: 999px;
+      transform: translateX(-50%);
+      background: rgba(255,255,255,.7);
+      pointer-events: none;
+    }
+    .phone-screen {
+      height: 100%;
+      display: flex;
+      flex-direction: column;
+      position: relative;
+      overflow: hidden;
+      background: #000;
+    }
+    .p-status {
+      height: 52px;
+      padding: 16px 24px 0;
+      display: grid;
+      grid-template-columns: 1fr auto 1fr;
+      align-items: center;
+      flex: none;
+      position: relative;
+      z-index: 20;
+      font-size: 11px;
+      font-weight: 650;
+      letter-spacing: .01em;
+    }
+    .p-island {
+      width: 92px;
+      height: 26px;
+      background: #000;
+      border-radius: 20px;
+      margin-top: -4px;
+    }
+    .p-status-right { justify-self: end; display: flex; align-items: center; gap: 5px; font-size: 9px; }
+    .p-battery { width: 19px; height: 9px; border: 1px solid rgba(255,255,255,.7); border-radius: 3px; position: relative; padding: 1px; }
+    .p-battery::after { content: ""; position: absolute; right: -3px; top: 2px; width: 2px; height: 3px; background: rgba(255,255,255,.7); border-radius: 0 1px 1px 0; }
+    .p-battery i { display: block; width: 78%; height: 100%; background: #fff; border-radius: 1px; }
+    .p-scroll {
+      flex: 1;
+      min-height: 0;
+      overflow-y: auto;
+      overflow-x: hidden;
+      padding: 0 22px 26px;
+      scrollbar-width: none;
+    }
+    .p-scroll::-webkit-scrollbar { display: none; }
+    .p-topline {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      min-height: 34px;
+      margin-bottom: 8px;
+    }
+    .p-back {
+      width: 32px;
+      height: 32px;
+      margin-left: -8px;
+      border: 0;
+      border-radius: 50%;
+      background: transparent;
+      display: grid;
+      place-items: center;
+      cursor: pointer;
+      color: #fff;
+    }
+    .p-back:hover { background: rgba(255,255,255,.08); }
+    .p-kicker { color: #777780; font-size: 10px; letter-spacing: .12em; text-transform: uppercase; font-family: var(--mono); }
+    .p-step { color: #777780; font-size: 10px; font-family: var(--mono); }
+    .p-progress { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; margin-bottom: 24px; }
+    .p-progress i { height: 2px; border-radius: 2px; background: rgba(255,255,255,.12); }
+    .p-progress i.on { background: #ff7416; }
+    .p-h1 { margin: 0 0 9px; font-size: 28px; line-height: 1.14; letter-spacing: -.035em; font-weight: 750; }
+    .p-h1.small { font-size: 24px; }
+    .p-lead { margin: 0; color: #93939d; font-size: 12.5px; line-height: 1.65; }
+    .p-section-label { margin: 22px 0 9px; color: #777780; font-size: 10px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; }
+    .p-primary, .p-secondary, .p-plain {
+      width: 100%;
+      border: 0;
+      cursor: pointer;
+      text-align: center;
+      transition: transform .12s ease, opacity .12s ease;
+    }
+    .p-primary:active, .p-secondary:active, .p-plain:active { transform: scale(.985); }
+    .p-primary {
+      min-height: 48px;
+      border-radius: 14px;
+      padding: 12px 16px;
+      color: #17100a;
+      background: linear-gradient(180deg, #ff8a32, #ff6a00);
+      font-size: 14px;
+      font-weight: 720;
+      box-shadow: 0 9px 24px rgba(255,106,0,.22), inset 0 1px 0 rgba(255,255,255,.28);
+    }
+    .p-secondary {
+      min-height: 44px;
+      border-radius: 13px;
+      padding: 10px 14px;
+      color: #e4e4eb;
+      background: #1c1c1e;
+      border: 1px solid rgba(255,255,255,.08);
+      font-size: 13px;
+      font-weight: 600;
+    }
+    .p-plain {
+      min-height: 38px;
+      background: transparent;
+      color: #ff9b4c;
+      font-size: 12px;
+      font-weight: 600;
+      padding: 8px;
+    }
+    .p-actions { display: grid; gap: 9px; margin-top: 22px; }
+    .p-fine { color: #696972; font-size: 10px; line-height: 1.55; text-align: center; }
+    .p-homebar {
+      position: absolute;
+      z-index: 40;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      height: 69px;
+      padding: 7px 32px 18px;
+      background: linear-gradient(180deg, rgba(15,15,17,.86), #111113 62%);
+      border-top: 1px solid rgba(255,255,255,.06);
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      align-items: center;
+      text-align: center;
+      color: #666670;
+      font-size: 8px;
+    }
+    .p-homebar .active { color: #ff7b24; }
+    .p-homebar b { display: block; font-size: 15px; line-height: 1; margin-bottom: 4px; font-weight: 500; }
+    .p-homebar span { display: block; }
+    .with-homebar { padding-bottom: 86px !important; }
+    .ico { width: 20px; height: 20px; display: inline-block; vertical-align: middle; flex: none; }
+    .ico.sm { width: 15px; height: 15px; }
+    .ico.xs { width: 13px; height: 13px; }
+
+    /* Phone screen: welcome */
+    .welcome-screen {
+      height: 100%;
+      display: flex;
+      flex-direction: column;
+      padding: 0 26px 26px;
+      position: relative;
+      overflow: hidden;
+      background:
+        radial-gradient(300px 250px at 50% 20%, rgba(255,106,0,.18), transparent 68%),
+        linear-gradient(180deg, #0b0b0d 0%, #050506 60%, #08080a 100%);
+    }
+    .welcome-glow {
+      position: absolute;
+      width: 360px;
+      height: 360px;
+      border-radius: 50%;
+      border: 1px solid rgba(255,130,45,.1);
+      left: 50%;
+      top: 80px;
+      transform: translateX(-50%);
+      pointer-events: none;
+    }
+    .welcome-glow::before, .welcome-glow::after { content: ""; position: absolute; inset: 40px; border: 1px solid rgba(255,130,45,.07); border-radius: 50%; }
+    .welcome-glow::after { inset: 82px; }
+    .welcome-main { flex: 1; display: flex; flex-direction: column; justify-content: center; position: relative; z-index: 1; padding-top: 8px; }
+    .welcome-mark {
+      width: 74px;
+      height: 74px;
+      border-radius: 21px;
+      position: relative;
+      margin-bottom: 25px;
+      background: linear-gradient(145deg, #ffb34e 0%, #ff761a 48%, #ff4437 100%);
+      box-shadow: 0 22px 44px rgba(255,90,0,.32), inset 0 2px 0 rgba(255,255,255,.36);
+    }
+    .welcome-mark::before {
+      content: "";
+      position: absolute;
+      left: 27px;
+      top: 20px;
+      border-top: 17px solid transparent;
+      border-bottom: 17px solid transparent;
+      border-left: 25px solid rgba(255,255,255,.92);
+      filter: drop-shadow(0 2px 5px rgba(90,20,0,.25));
+    }
+    .welcome-card {
+      margin-top: 27px;
+      padding: 15px;
+      border-radius: 17px;
+      border: 1px solid rgba(255,255,255,.08);
+      background: rgba(255,255,255,.045);
+      backdrop-filter: blur(10px);
+      display: grid;
+      gap: 10px;
+    }
+    .welcome-proof { display: flex; align-items: center; gap: 10px; color: #c7c7cf; font-size: 11.5px; }
+    .welcome-proof i { width: 25px; height: 25px; border-radius: 8px; display: grid; place-items: center; background: rgba(255,255,255,.06); color: #ffa156; }
+    .welcome-bottom { position: relative; z-index: 1; }
+
+    /* Phone screen: method */
+    .method-card {
+      width: 100%;
+      display: grid;
+      grid-template-columns: 39px 1fr 18px;
+      gap: 12px;
+      align-items: center;
+      padding: 13px 12px;
+      margin-bottom: 9px;
+      text-align: left;
+      background: #141417;
+      border: 1px solid rgba(255,255,255,.07);
+      border-radius: 15px;
+      cursor: pointer;
+      color: #ececf0;
+    }
+    .method-card:hover { border-color: rgba(255,122,34,.4); background: #18181c; }
+    .method-card.recommended { border-color: rgba(255,106,0,.3); background: linear-gradient(135deg, rgba(255,106,0,.094), #141417 56%); }
+    .method-icon { width: 39px; height: 39px; border-radius: 11px; display: grid; place-items: center; background: rgba(255,255,255,.055); color: #ff9b4c; }
+    .method-card b { display: block; font-size: 13px; margin-bottom: 2px; }
+    .method-card small { display: block; color: #7f7f89; font-size: 10.5px; line-height: 1.4; }
+    .method-card .chev { color: #575760; text-align: right; }
+    .recommend-badge { display: inline-block; margin-left: 6px; color: #ff9b4c; background: rgba(255,106,0,.14); border-radius: 5px; padding: 1px 5px; font-size: 8px; vertical-align: 1px; }
+
+    /* Phone screen: configure */
+    .field-label { display: flex; align-items: center; justify-content: space-between; color: #b8b8c0; font-size: 11px; margin: 16px 2px 7px; }
+    .field-label span { color: #63636c; font-size: 9px; }
+    .p-input {
+      width: 100%;
+      height: 46px;
+      border-radius: 12px;
+      border: 1px solid rgba(255,255,255,.11);
+      background: #151518;
+      color: #eeeeF2;
+      outline: none;
+      padding: 0 13px;
+      font-size: 12px;
+      font-family: var(--mono);
+    }
+    .p-input:focus { border-color: rgba(255,117,29,.75); box-shadow: 0 0 0 3px rgba(255,106,0,.12); }
+    .p-input::placeholder { color: #55555e; }
+    .input-tools { display: flex; gap: 8px; margin-top: 8px; }
+    .mini-btn {
+      flex: 1;
+      min-height: 34px;
+      border: 1px solid rgba(255,255,255,.08);
+      background: #18181c;
+      border-radius: 10px;
+      color: #c0c0c8;
+      font-size: 10.5px;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 5px;
+    }
+    .mini-btn:hover { color: #fff; border-color: rgba(255,255,255,.16); }
+    .info-strip {
+      display: flex;
+      align-items: flex-start;
+      gap: 9px;
+      margin-top: 14px;
+      padding: 11px 12px;
+      border-radius: 12px;
+      background: rgba(255,255,255,.035);
+      color: #85858e;
+      font-size: 10.5px;
+      line-height: 1.55;
+    }
+    .info-strip .ico { color: #92929c; margin-top: 1px; }
+    .info-strip strong { color: #c8c8cf; font-weight: 600; }
+    .check-list {
+      margin-top: 18px;
+      border: 1px solid rgba(255,255,255,.08);
+      background: #111114;
+      border-radius: 15px;
+      padding: 4px 13px;
+    }
+    .check-row {
+      display: grid;
+      grid-template-columns: 21px 1fr auto;
+      gap: 9px;
+      align-items: center;
+      min-height: 45px;
+      border-top: 1px solid rgba(255,255,255,.06);
+      font-size: 11.5px;
+      color: #7e7e87;
+    }
+    .check-row:first-child { border-top: 0; }
+    .check-row.active { color: #f1f1f4; }
+    .check-row.done { color: #b6d4c2; }
+    .check-row.fail { color: #ffadad; }
+    .check-symbol { width: 19px; height: 19px; border-radius: 50%; border: 1px solid #3d3d45; display: grid; place-items: center; font-size: 9px; }
+    .check-row.done .check-symbol { background: rgba(97,200,138,.15); border-color: rgba(97,200,138,.42); color: #71d39a; }
+    .check-row.active .check-symbol { border-color: #ff7a24; color: #ff8d42; }
+    .check-row.fail .check-symbol { border-color: rgba(255,115,115,.45); color: #ff7c7c; }
+    .check-side { font-size: 9.5px; color: #6f6f78; font-family: var(--mono); }
+    .spinner { width: 11px; height: 11px; border: 1.5px solid rgba(255,136,60,.28); border-top-color: #ff8a32; border-radius: 50%; animation: spin .8s linear infinite; }
+    @keyframes spin { to { transform: rotate(360deg); } }
+    .result-badge {
+      width: 55px;
+      height: 55px;
+      border-radius: 18px;
+      display: grid;
+      place-items: center;
+      background: rgba(97,200,138,.12);
+      border: 1px solid rgba(97,200,138,.25);
+      color: #71d39a;
+      margin-bottom: 18px;
+    }
+    .result-badge.warn { background: rgba(231,185,87,.1); border-color: rgba(231,185,87,.25); color: #e7b957; }
+    .result-badge.fail { background: rgba(255,115,115,.1); border-color: rgba(255,115,115,.25); color: #ff7c7c; }
+    .repo-card {
+      width: 100%;
+      display: grid;
+      grid-template-columns: 28px 1fr auto;
+      align-items: center;
+      gap: 10px;
+      text-align: left;
+      padding: 12px 11px;
+      margin-top: 8px;
+      border-radius: 14px;
+      border: 1px solid rgba(255,255,255,.08);
+      background: #131316;
+      cursor: pointer;
+    }
+    .repo-card.selected { border-color: rgba(255,112,22,.46); background: rgba(255,106,0,.075); }
+    .radio { width: 18px; height: 18px; border-radius: 50%; border: 1px solid #55555e; display: grid; place-items: center; }
+    .repo-card.selected .radio { border-color: #ff7d28; background: #ff7d28; box-shadow: inset 0 0 0 4px #1a140e; }
+    .repo-card b { display: block; font-size: 12px; }
+    .repo-card small { display: block; margin-top: 2px; color: #777780; font-size: 9.5px; }
+    .repo-card .latency { color: #8fcaa8; font-family: var(--mono); font-size: 9.5px; }
+    .inline-note { margin-top: 12px; color: #7c7c85; font-size: 10.5px; line-height: 1.55; padding: 10px 12px; border-radius: 11px; background: rgba(255,255,255,.035); }
+    .inline-note.warn { color: #d4bd88; background: rgba(231,185,87,.07); }
+    .phone-overlay {
+      position: absolute;
+      inset: 0;
+      z-index: 70;
+      display: flex;
+      align-items: flex-end;
+      padding: 18px 12px 26px;
+      background: rgba(0,0,0,.58);
+      backdrop-filter: blur(5px);
+    }
+    .phone-sheet {
+      width: 100%;
+      background: #1b1b1f;
+      border: 1px solid rgba(255,255,255,.1);
+      border-radius: 23px;
+      padding: 22px 18px 18px;
+      text-align: center;
+    }
+    .sheet-icon { width: 48px; height: 48px; border-radius: 14px; display: grid; place-items: center; background: rgba(255,106,0,.12); color: #ff9a4c; margin: 0 auto 13px; }
+    .phone-sheet b { display: block; font-size: 16px; margin-bottom: 6px; }
+    .phone-sheet p { margin: 0 auto 16px; color: #95959f; font-size: 11px; line-height: 1.55; max-width: 260px; }
+    .sheet-actions { display: grid; gap: 8px; }
+
+    /* Phone screen: ready */
+    .ready-hero { text-align: center; padding: 9px 0 18px; }
+    .ready-ring {
+      width: 66px;
+      height: 66px;
+      border-radius: 50%;
+      margin: 0 auto 17px;
+      display: grid;
+      place-items: center;
+      color: #70d49a;
+      background: radial-gradient(circle, rgba(97,200,138,.19), rgba(97,200,138,.06));
+      border: 1px solid rgba(97,200,138,.28);
+      box-shadow: 0 0 38px rgba(97,200,138,.1);
+    }
+    .style-card {
+      width: 100%;
+      display: grid;
+      grid-template-columns: 64px 1fr 20px;
+      gap: 11px;
+      align-items: center;
+      text-align: left;
+      padding: 10px;
+      margin-top: 9px;
+      border: 1px solid rgba(255,255,255,.08);
+      border-radius: 16px;
+      background: #131316;
+      cursor: pointer;
+    }
+    .style-card.selected { border-color: rgba(255,111,22,.5); background: rgba(255,106,0,.07); }
+    .style-prev { width: 64px; height: 66px; border-radius: 10px; background: #09090b; border: 1px solid rgba(255,255,255,.08); padding: 6px; overflow: hidden; position: relative; }
+    .style-prev.classic .pv-hero { height: 28px; border-radius: 5px; background: linear-gradient(135deg, #263345, #b1532a); margin-bottom: 5px; }
+    .style-prev.classic .pv-row { display: flex; gap: 3px; }
+    .style-prev.classic .pv-row i { width: 13px; height: 19px; border-radius: 2px; background: #30323a; }
+    .style-prev.wall { display: flex; flex-wrap: wrap; gap: 3px; align-content: flex-start; }
+    .style-prev.wall i { width: 15px; height: 23px; border-radius: 2px; background: #34343c; }
+    .style-prev.wall i:nth-child(2) { background: #57372d; }
+    .style-prev.wall i:nth-child(4) { background: #293c52; }
+    .style-card b { display: block; font-size: 12.5px; margin-bottom: 3px; }
+    .style-card small { display: block; color: #7f7f88; font-size: 9.5px; line-height: 1.45; }
+    .style-card .check-dot { width: 18px; height: 18px; border-radius: 50%; border: 1px solid #575760; display: grid; place-items: center; }
+    .style-card.selected .check-dot { background: #ff781f; border-color: #ff781f; color: #1e1107; }
+
+    /* Phone screen: home */
+    .home-top { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 2px 0 13px; }
+    .home-title { font-size: 24px; font-weight: 760; letter-spacing: -.03em; }
+    .source-chip { display: inline-flex; align-items: center; gap: 5px; max-width: 160px; padding: 5px 8px; border-radius: 999px; border: 1px solid rgba(255,255,255,.09); background: #17171a; color: #c4c4cb; font-size: 9.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .source-chip i { width: 5px; height: 5px; border-radius: 50%; background: #61c88a; box-shadow: 0 0 6px rgba(97,200,138,.7); flex: none; }
+    .coach-card {
+      border: 1px solid rgba(255,106,0,.27);
+      background: linear-gradient(135deg, rgba(255,106,0,.11), rgba(255,106,0,.025));
+      border-radius: 15px;
+      padding: 12px 12px 11px;
+      margin-bottom: 13px;
+      position: relative;
+    }
+    .coach-card .coach-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; font-size: 11.5px; font-weight: 650; color: #f5e4d6; }
+    .coach-close { border: 0; background: transparent; color: #9e8371; padding: 2px; cursor: pointer; display: grid; place-items: center; }
+    .coach-steps { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+    .coach-step { background: rgba(0,0,0,.18); border-radius: 9px; padding: 7px 6px; color: #c9b8aa; font-size: 9px; line-height: 1.35; }
+    .coach-step b { display: block; color: #ff9f59; font-family: var(--mono); font-size: 8px; margin-bottom: 2px; }
+    .hero-poster { height: 158px; border-radius: 16px; padding: 15px; position: relative; overflow: hidden; display: flex; align-items: flex-end; background: linear-gradient(120deg, #14212c, #5e4037 58%, #cc6c31); margin-bottom: 18px; }
+    .hero-poster::before { content: ""; position: absolute; width: 150px; height: 150px; border-radius: 50%; border: 30px solid rgba(255,255,255,.07); right: -38px; top: -48px; }
+    .hero-poster.wall { background: linear-gradient(120deg, #2b1b2e, #713346 52%, #dc7c38); }
+    .hero-poster .poster-cover { position: absolute; right: 15px; bottom: 14px; width: 67px; height: 96px; border-radius: 7px; background: linear-gradient(160deg, #f0ba71, #9d4229 55%, #211a2e); box-shadow: 0 8px 22px rgba(0,0,0,.35); transform: rotate(4deg); border: 1px solid rgba(255,255,255,.18); }
+    .hero-poster .poster-cover::after { content: "海"; position: absolute; left: 0; right: 0; top: 35px; text-align: center; font-size: 20px; font-weight: 800; color: rgba(255,255,255,.92); }
+    .hero-copy { position: relative; z-index: 1; max-width: 170px; }
+    .demo-badge { display: inline-block; color: #ffe1c6; background: rgba(0,0,0,.26); border-radius: 5px; padding: 2px 5px; font-size: 8px; margin-bottom: 6px; }
+    .hero-copy b { display: block; font-size: 18px; line-height: 1.15; margin-bottom: 5px; }
+    .hero-copy small { color: rgba(255,255,255,.7); font-size: 9.5px; }
+    .pill-row { display: flex; gap: 6px; margin: 0 0 16px; overflow: hidden; }
+    .pill-row span { padding: 5px 9px; border-radius: 999px; background: #17171b; color: #8e8e98; font-size: 9.5px; white-space: nowrap; }
+    .pill-row span.on { background: #ff7a22; color: #1c1008; font-weight: 700; }
+    .shelf-head { display: flex; align-items: baseline; justify-content: space-between; margin-bottom: 9px; }
+    .shelf-head b { font-size: 14px; }
+    .shelf-head span { color: #ff924a; font-size: 9px; }
+    .poster-row { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-bottom: 16px; }
+    .mini-poster { height: 104px; border-radius: 8px; position: relative; overflow: hidden; padding: 7px; display: flex; align-items: flex-end; color: #fff; font-size: 9px; font-weight: 650; line-height: 1.25; }
+    .mini-poster::after { content: ""; position: absolute; inset: 0; background: linear-gradient(180deg, transparent 35%, rgba(0,0,0,.68)); }
+    .mini-poster span { position: relative; z-index: 1; }
+    .p1 { background: linear-gradient(150deg, #d4964d, #59281d); }
+    .p2 { background: linear-gradient(150deg, #426c8d, #14202e); }
+    .p3 { background: linear-gradient(150deg, #b5566f, #321b3f); }
+    .p4 { background: linear-gradient(150deg, #6d8d6c, #1d2c2b); }
+    .empty-home { min-height: 440px; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; padding: 10px 18px 20px; }
+    .empty-icon { width: 62px; height: 62px; border-radius: 19px; display: grid; place-items: center; background: rgba(255,106,0,.1); color: #ff9a4c; border: 1px solid rgba(255,106,0,.2); margin-bottom: 19px; }
+    .empty-home b { font-size: 19px; margin-bottom: 7px; }
+    .empty-home p { color: #85858e; font-size: 11.5px; line-height: 1.6; margin: 0 0 20px; max-width: 250px; }
+    .empty-home .p-actions { width: 100%; max-width: 260px; }
+
+    /* Phone screen: detail/player */
+    .detail-screen { height: 100%; display: flex; flex-direction: column; position: relative; background: #09090b; }
+    .detail-visual { height: 260px; flex: none; position: relative; background: linear-gradient(155deg, #142b3a 0%, #4f3a34 55%, #a55d35 100%); overflow: hidden; }
+    .detail-visual::before { content: ""; position: absolute; width: 220px; height: 220px; border-radius: 50%; background: radial-gradient(circle, rgba(255,193,113,.35), transparent 68%); right: -20px; top: 10px; }
+    .detail-visual::after { content: ""; position: absolute; inset: 0; background: linear-gradient(180deg, rgba(0,0,0,.24), transparent 35%, #09090b 100%); }
+    .detail-visual .sun { position: absolute; width: 140px; height: 140px; border-radius: 50%; background: linear-gradient(180deg, #ffc775, #c56938); right: 38px; top: 55px; box-shadow: 0 0 70px rgba(255,155,76,.45); }
+    .detail-visual .wave { position: absolute; bottom: 45px; left: -20px; right: -20px; height: 60px; background: repeating-linear-gradient(175deg, transparent 0 10px, rgba(12,29,43,.8) 11px 15px); transform: rotate(-3deg); }
+    .detail-nav { position: absolute; z-index: 2; top: 0; left: 0; right: 0; padding: 54px 14px 0; display: flex; justify-content: space-between; }
+    .glass-btn { width: 34px; height: 34px; border-radius: 50%; border: 1px solid rgba(255,255,255,.12); background: rgba(0,0,0,.28); backdrop-filter: blur(14px); display: grid; place-items: center; color: #fff; cursor: pointer; }
+    .detail-body { flex: 1; padding: 0 20px 22px; margin-top: -56px; position: relative; z-index: 3; overflow-y: auto; scrollbar-width: none; }
+    .detail-body::-webkit-scrollbar { display: none; }
+    .detail-body .demo-badge { background: rgba(255,255,255,.1); color: #d8d8df; }
+    .detail-title { font-size: 27px; font-weight: 780; letter-spacing: -.035em; line-height: 1.1; margin: 7px 0 6px; }
+    .detail-meta { color: #8e8e98; font-size: 10.5px; margin-bottom: 11px; }
+    .score-row { display: flex; align-items: center; gap: 7px; margin-bottom: 16px; font-size: 10px; color: #e2e2e7; }
+    .score { color: #ffbd67; font-weight: 700; }
+    .resolve-card { border: 1px solid rgba(255,255,255,.08); border-radius: 15px; background: #121215; padding: 13px; margin-bottom: 14px; }
+    .resolve-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 9px; }
+    .resolve-head b { font-size: 12px; }
+    .resolve-head span { color: #6fca94; font-size: 9.5px; }
+    .source-line { display: grid; grid-template-columns: 25px 1fr auto; gap: 9px; align-items: center; padding: 10px 0; border-top: 1px solid rgba(255,255,255,.06); }
+    .source-line:first-of-type { border-top: 0; }
+    .source-line .line-icon { width: 25px; height: 25px; border-radius: 8px; background: rgba(255,106,0,.12); color: #ff9a4c; display: grid; place-items: center; }
+    .source-line b { display: block; font-size: 10.5px; }
+    .source-line small { display: block; color: #72727b; font-size: 9px; margin-top: 2px; }
+    .source-line .latency { color: #6fca94; font-family: var(--mono); font-size: 9px; }
+    .player-screen { height: 100%; position: relative; display: flex; flex-direction: column; color: #fff; overflow: hidden; background: #030304; }
+    .player-bg { position: absolute; inset: 0; background: radial-gradient(circle at 70% 26%, rgba(250,168,91,.46), transparent 24%), linear-gradient(160deg, #122734, #714332 55%, #151410); }
+    .player-bg::before { content: ""; position: absolute; left: 12%; bottom: 20%; width: 70%; height: 26%; background: rgba(4,14,21,.65); clip-path: polygon(0 65%, 20% 25%, 38% 50%, 61% 10%, 82% 48%, 100% 12%, 100% 100%, 0 100%); }
+    .player-bg::after { content: ""; position: absolute; inset: 0; background: linear-gradient(180deg, rgba(0,0,0,.5), transparent 32%, transparent 62%, rgba(0,0,0,.78)); }
+    .player-top { position: relative; z-index: 2; display: flex; align-items: center; justify-content: space-between; padding: 55px 16px 0; }
+    .player-name b { display: block; font-size: 12px; }
+    .player-name small { color: rgba(255,255,255,.62); font-size: 9px; }
+    .player-center { position: relative; z-index: 2; flex: 1; display: grid; place-items: center; }
+    .play-round { width: 60px; height: 60px; border-radius: 50%; display: grid; place-items: center; border: 1px solid rgba(255,255,255,.26); background: rgba(0,0,0,.32); backdrop-filter: blur(14px); cursor: pointer; }
+    .player-bottom { position: relative; z-index: 2; padding: 0 18px 71px; }
+    .player-tip { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 11px; border-radius: 12px; background: rgba(0,0,0,.48); border: 1px solid rgba(255,255,255,.12); backdrop-filter: blur(14px); color: #eeeaf2; font-size: 10px; margin-bottom: 18px; }
+    .player-tip button { width: 24px; height: 24px; border: 0; background: rgba(255,255,255,.09); color: #fff; border-radius: 50%; display: grid; place-items: center; cursor: pointer; flex: none; }
+    .progress-row { display: flex; align-items: center; gap: 9px; color: rgba(255,255,255,.7); font-family: var(--mono); font-size: 8.5px; }
+    .progress-line { height: 3px; flex: 1; border-radius: 3px; background: rgba(255,255,255,.22); position: relative; }
+    .progress-line::before { content: ""; position: absolute; width: 34%; height: 100%; border-radius: inherit; background: #ff7b24; }
+    .progress-line::after { content: ""; position: absolute; left: 34%; top: 50%; width: 8px; height: 8px; transform: translate(-50%,-50%); border-radius: 50%; background: #fff; }
+    .player-controls { display: flex; justify-content: space-between; margin-top: 14px; color: rgba(255,255,255,.85); font-size: 9px; }
+    .player-controls span { display: flex; align-items: center; gap: 4px; }
+
+    /* Annotation */
+    .annotation { min-height: 760px; padding-top: 16px; }
+    .ann-overline { display: flex; align-items: center; gap: 12px; margin-bottom: 18px; }
+    .ann-index { font-family: var(--mono); color: var(--accent); font-size: 12px; letter-spacing: .1em; }
+    .ann-line { width: 36px; height: 1px; background: var(--accent); }
+    .ann-label { color: var(--dim); font-family: var(--mono); font-size: 10px; letter-spacing: .1em; text-transform: uppercase; }
+    .annotation h3 { font-size: clamp(26px, 3vw, 39px); letter-spacing: -.035em; margin-bottom: 12px; line-height: 1.18; }
+    .ann-goal { color: var(--muted); font-size: 15px; line-height: 1.8; margin: 0 0 28px; max-width: 640px; }
+    .ann-block { padding: 22px 0; border-top: 1px solid var(--line); display: grid; grid-template-columns: 112px 1fr; gap: 20px; }
+    .ann-block-title { color: var(--dim); font-family: var(--mono); font-size: 10px; letter-spacing: .08em; padding-top: 3px; }
+    .ann-block ul { margin: 0; padding: 0; list-style: none; display: grid; gap: 10px; }
+    .ann-block li { position: relative; padding-left: 16px; color: #cfcdc7; font-size: 13px; line-height: 1.7; }
+    .ann-block li::before { content: ""; position: absolute; left: 0; top: .76em; width: 5px; height: 5px; border-radius: 50%; background: #55555d; }
+    .ann-block li strong { color: #fff; font-weight: 600; }
+    .ann-tech li { color: #babac1; }
+    .ann-tech li::before { background: var(--blue); opacity: .75; }
+    .accept {
+      display: flex;
+      align-items: flex-start;
+      gap: 12px;
+      padding: 16px 18px;
+      border-radius: 15px;
+      border: 1px solid rgba(97,200,138,.18);
+      background: var(--green-soft);
+      color: #c9e4d4;
+      font-size: 12.5px;
+      line-height: 1.65;
+      margin-top: 4px;
+    }
+    .accept b { color: #e8fff0; }
+    .scene-controls { display: flex; align-items: center; justify-content: space-between; margin-top: 22px; padding: 0 14px; }
+    .scene-dots { display: flex; gap: 6px; }
+    .scene-dots i { width: 5px; height: 5px; border-radius: 50%; background: #34343a; }
+    .scene-dots i.on { width: 17px; border-radius: 5px; background: var(--accent); }
+    .scene-arrow { border: 1px solid var(--line); background: rgba(255,255,255,.025); color: #bcbcc3; border-radius: 999px; padding: 6px 10px; font-size: 11px; cursor: pointer; }
+    .scene-arrow:hover { border-color: var(--line-strong); color: #fff; }
+
+    /* State machine */
+    .diagram-shell { padding: 26px; overflow-x: auto; }
+    .machine { min-width: 930px; }
+    .machine-top { display: grid; grid-template-columns: 1fr 36px 1.1fr 36px 1.1fr; align-items: stretch; gap: 0; }
+    .m-arrow { display: grid; place-items: center; color: #52525b; font-family: var(--mono); font-size: 18px; }
+    .m-node { border: 1px solid var(--line); background: #15161b; border-radius: 16px; padding: 17px; min-height: 104px; }
+    .m-node small { display: block; color: var(--dim); font-family: var(--mono); font-size: 9px; letter-spacing: .08em; margin-bottom: 8px; }
+    .m-node b { display: block; font-size: 14px; line-height: 1.4; margin-bottom: 5px; }
+    .m-node p { margin: 0; color: var(--muted); font-size: 11px; line-height: 1.55; }
+    .m-node.accent { border-color: rgba(255,106,0,.3); background: linear-gradient(160deg, rgba(255,106,0,.09), #15161b 65%); }
+    .machine-branches { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; margin-top: 20px; }
+    .branch { border: 1px solid var(--line); border-radius: 18px; padding: 20px; background: rgba(19,20,25,.72); position: relative; }
+    .branch::before { content: ""; position: absolute; top: -11px; left: 50%; width: 1px; height: 11px; background: var(--line-strong); }
+    .branch.good { border-top-color: rgba(97,200,138,.55); }
+    .branch.hot { border-top-color: rgba(255,106,0,.6); }
+    .branch-title { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 14px; }
+    .branch-title b { font-size: 15px; }
+    .branch-flow { display: grid; gap: 9px; }
+    .flow-item { display: grid; grid-template-columns: 84px 1fr; gap: 10px; align-items: start; padding: 11px 12px; border-radius: 12px; background: #111216; border: 1px solid rgba(255,255,255,.055); }
+    .flow-item em { font-style: normal; color: var(--dim); font-family: var(--mono); font-size: 9px; padding-top: 2px; }
+    .flow-item span { color: #c5c5cc; font-size: 11.5px; line-height: 1.55; }
+    .flow-item span b { color: #fff; }
+    .state-legend { display: flex; flex-wrap: wrap; gap: 9px; margin-top: 20px; }
+    .legend-item { display: inline-flex; align-items: center; gap: 7px; color: var(--muted); font-size: 11px; }
+    .legend-item i { width: 8px; height: 8px; border-radius: 2px; background: var(--accent); }
+    .legend-item.blue i { background: var(--blue); }
+    .legend-item.green i { background: var(--green); }
+
+    /* Settings / defaults */
+    .split-grid { display: grid; grid-template-columns: .9fr 1.1fr; gap: 22px; margin-top: 22px; }
+    .settings-demo { padding: 24px; }
+    .settings-list { border-radius: 16px; overflow: hidden; background: #111114; border: 1px solid var(--line); }
+    .settings-row { display: grid; grid-template-columns: 34px 1fr auto; align-items: center; gap: 10px; padding: 12px 13px; border-top: 1px solid var(--line); }
+    .settings-row:first-child { border-top: 0; }
+    .settings-row .s-ico { width: 30px; height: 30px; border-radius: 8px; display: grid; place-items: center; background: #1c1d22; color: #ff9a4c; }
+    .settings-row b { display: block; font-size: 12px; }
+    .settings-row small { display: block; color: var(--dim); font-size: 9.5px; margin-top: 2px; }
+    .settings-row .value { color: #777780; font-size: 9.5px; }
+    .status-dot { width: 6px; height: 6px; border-radius: 50%; display: inline-block; margin-right: 4px; background: var(--green); }
+    .status-dot.warn { background: var(--yellow); }
+    table { width: 100%; border-collapse: collapse; }
+    th { text-align: left; color: var(--dim); font-family: var(--mono); font-size: 9px; letter-spacing: .08em; text-transform: uppercase; padding: 0 12px 10px; font-weight: 500; }
+    td { padding: 12px; border-top: 1px solid var(--line); color: #bdbdc4; font-size: 11.5px; vertical-align: top; line-height: 1.55; }
+    td:first-child { color: #eeeef1; font-weight: 600; }
+    td code { color: var(--accent-2); font-size: 10.5px; }
+    .table-wrap { padding: 19px 12px 8px; overflow-x: auto; }
+    .table-wrap table { min-width: 620px; }
+
+    /* Architecture */
+    .arch { display: grid; gap: 12px; }
+    .arch-row { display: grid; grid-template-columns: 110px 1fr; gap: 14px; align-items: stretch; }
+    .arch-label { display: flex; align-items: center; color: var(--dim); font-family: var(--mono); font-size: 10px; letter-spacing: .08em; }
+    .arch-cards { display: grid; grid-template-columns: repeat(5, 1fr); gap: 9px; }
+    .arch-card { min-height: 106px; border: 1px solid var(--line); background: #14151a; border-radius: 14px; padding: 14px; }
+    .arch-card.hot { border-color: rgba(255,106,0,.28); background: linear-gradient(160deg, rgba(255,106,0,.075), #14151a 65%); }
+    .arch-card b { display: block; font-size: 12px; margin-bottom: 5px; }
+    .arch-card p { margin: 0; color: var(--muted); font-size: 10.5px; line-height: 1.55; }
+    .arch-card .filename { display: block; color: var(--blue); font-family: var(--mono); font-size: 9px; margin-bottom: 7px; }
+    .arch-arrow-row { display: grid; grid-template-columns: 110px 1fr; gap: 14px; align-items: center; height: 24px; }
+    .arch-arrow-row .down { color: #4f5058; text-align: center; font-family: var(--mono); font-size: 14px; letter-spacing: 4px; }
+    .dataflow { margin-top: 20px; padding: 20px; display: grid; grid-template-columns: 1.15fr 1fr; gap: 24px; }
+    .dataflow b { display: block; font-size: 13px; margin-bottom: 8px; }
+    .flow-code { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; }
+    .flow-code span { padding: 5px 8px; border-radius: 7px; background: #1b1c22; border: 1px solid var(--line); color: #d2d2d8; font-family: var(--mono); font-size: 9.5px; }
+    .flow-code i { color: #5d5e66; font-style: normal; }
+    .dataflow p { margin: 0; color: var(--muted); font-size: 11.5px; line-height: 1.7; }
+    .schema {
+      margin-top: 20px;
+      display: grid;
+      grid-template-columns: 1.05fr .95fr;
+      gap: 20px;
+    }
+    .codeblock { padding: 20px; border-radius: 18px; border: 1px solid var(--line); background: #0c0d10; overflow-x: auto; }
+    .codeblock pre { margin: 0; color: #c8ccd6; font-family: var(--mono); font-size: 10.5px; line-height: 1.72; }
+    .codeblock .key { color: #ff9a4c; }
+    .codeblock .type { color: #79a6ef; }
+    .codeblock .comment { color: #62646d; }
+    .decision-list { display: grid; gap: 10px; }
+    .decision { padding: 15px 16px; border-radius: 14px; border: 1px solid var(--line); background: #14151a; }
+    .decision b { display: block; font-size: 12px; margin-bottom: 4px; }
+    .decision p { margin: 0; color: var(--muted); font-size: 11px; line-height: 1.6; }
+    .decision strong { color: var(--accent-2); }
+
+    /* Roadmap */
+    .roadmap { display: grid; grid-template-columns: repeat(5, 1fr); gap: 10px; }
+    .phase { padding: 19px; border: 1px solid var(--line); border-radius: 17px; background: #131419; display: flex; flex-direction: column; min-height: 240px; }
+    .phase.p0 { border-color: rgba(255,106,0,.28); background: linear-gradient(170deg, rgba(255,106,0,.075), #131419 60%); }
+    .phase-top { display: flex; align-items: center; justify-content: space-between; margin-bottom: 28px; }
+    .phase-no { color: var(--accent); font-family: var(--mono); font-size: 11px; }
+    .phase h3 { font-size: 15px; margin-bottom: 8px; }
+    .phase p { margin: 0; color: var(--muted); font-size: 11.5px; line-height: 1.65; }
+    .phase .deliverable { margin-top: auto; padding-top: 14px; border-top: 1px solid var(--line); color: #d5d4d0; font-size: 10.5px; line-height: 1.55; }
+    .phase .deliverable span { color: var(--dim); display: block; font-family: var(--mono); font-size: 8.5px; letter-spacing: .06em; margin-bottom: 4px; }
+    .test-grid { display: grid; grid-template-columns: 1.1fr .9fr; gap: 22px; margin-top: 22px; }
+    .test-card { padding: 24px; }
+    .checklist { list-style: none; margin: 0; padding: 0; display: grid; gap: 9px; }
+    .checklist li { display: grid; grid-template-columns: 17px 1fr; gap: 8px; color: #c3c3ca; font-size: 12px; line-height: 1.55; }
+    .checklist li::before { content: "✓"; color: var(--green); font-size: 11px; }
+    .open-questions { display: grid; gap: 10px; }
+    .question { padding: 14px; background: #111216; border: 1px solid rgba(255,255,255,.06); border-radius: 13px; }
+    .question b { display: block; color: #f0f0f2; font-size: 12px; margin-bottom: 4px; }
+    .question p { margin: 0; color: var(--muted); font-size: 11px; line-height: 1.55; }
+    .question strong { color: var(--accent-2); font-weight: 600; }
+
+    .footer { padding: 36px 0 54px; border-top: 1px solid var(--line); color: var(--dim); font-size: 11px; }
+    .footer-inner { display: flex; justify-content: space-between; gap: 24px; flex-wrap: wrap; }
+    .footer b { color: #aaa8a4; font-weight: 600; }
+
+    @media (max-width: 1050px) {
+      .hero-grid, .audit-grid { grid-template-columns: 1fr; }
+      .hero-note { max-width: 560px; }
+      .section-head { grid-template-columns: 70px 1fr; }
+      .section-head .section-lead { grid-column: 2; margin-top: -12px; }
+      .rules-grid { grid-template-columns: repeat(3, 1fr); }
+      .scene { grid-template-columns: 360px minmax(0, 1fr); gap: 34px; }
+      .phone-stack { width: 360px; }
+      .phone { width: 348px; height: 720px; }
+      .annotation { min-height: 720px; }
+      .roadmap { grid-template-columns: repeat(3, 1fr); }
+      .arch-cards { grid-template-columns: repeat(3, 1fr); }
+    }
+    @media (max-width: 820px) {
+      .wrap { width: min(100% - 30px, 1220px); }
+      .brand-sub { display: none; }
+      .hero { padding-top: 50px; }
+      .route-ribbon { grid-template-columns: 1fr 1fr; }
+      .route-step:nth-child(3) { border-left: 0; border-top: 1px solid var(--line); }
+      .route-step:nth-child(n+4) { border-top: 1px solid var(--line); }
+      .state-grid, .split-grid, .test-grid, .schema, .dataflow, .machine-branches { grid-template-columns: 1fr; }
+      .rules-grid { grid-template-columns: repeat(2, 1fr); }
+      .scene { grid-template-columns: 1fr; }
+      .phone-stack { position: static; width: min(100%, 390px); margin: 0 auto; }
+      .annotation { min-height: 0; padding-top: 5px; }
+      .arch-row, .arch-arrow-row { grid-template-columns: 1fr; }
+      .arch-label { padding: 6px 0 2px; }
+      .arch-arrow-row { display: none; }
+      .arch-cards { grid-template-columns: repeat(2, 1fr); }
+      .section-head { grid-template-columns: 1fr; gap: 8px; }
+      .section-head .section-lead { grid-column: auto; margin-top: 0; }
+      .section-num { padding-top: 0; }
+    }
+    @media (max-width: 560px) {
+      .wrap { width: min(100% - 24px, 1220px); }
+      section { padding: 58px 0; }
+      .hero { padding: 44px 0 42px; }
+      h1 { font-size: clamp(38px, 11vw, 54px); text-wrap: balance; }
+      h1 .thin { white-space: normal; }
+      .hero-tags { margin-top: 20px; }
+      .hero-note { width: 100%; max-width: 100%; }
+      .route-ribbon { margin-top: 32px; }
+      .scene-tabs { gap: 3px; }
+      .scene-tab { font-size: 9px; padding: 7px 1px; }
+      .phone { transform: scale(.92); transform-origin: top center; margin-bottom: -58px; }
+      .phone-stack { width: 100%; }
+      .scene-controls { padding: 0; }
+      .rules-grid, .roadmap, .arch-cards { grid-template-columns: 1fr; }
+      .state-grid { gap: 9px; }
+      .phase { min-height: 0; }
+      .phase-top { margin-bottom: 18px; }
+      .ann-block { grid-template-columns: 1fr; gap: 9px; }
+      .ann-block-title { padding-top: 0; }
+      .diagram-shell { padding: 16px; }
+      .arch { overflow: hidden; }
+      .hero-note { padding: 19px; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      html { scroll-behavior: auto; }
+      *, *::before, *::after { animation-duration: .001ms !important; animation-iteration-count: 1 !important; transition-duration: .001ms !important; }
+    }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="wrap topbar-inner">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true"></span>
+        <span>RR影视 · 上手体验蓝图</span>
+        <span class="brand-sub">v0.1 / 2026.12.16</span>
+      </div>
+      <nav class="navlinks" aria-label="页面导航">
+        <a href="#audit">现状判断</a>
+        <a href="#principles">设计原则</a>
+        <a href="#storyboard">可点流程</a>
+        <a href="#machine">启动状态机</a>
+        <a href="#architecture">技术落地</a>
+        <a href="#roadmap">实施顺序</a>
+      </nav>
+    </div>
+  </header>
+
+  <main>
+    <div class="wrap hero">
+      <div class="eyebrow">RRVIDEO / ONBOARDING BLUEPRINT</div>
+      <div class="hero-grid">
+        <div>
+          <h1>把第一次播放，<br><span class="thin">变成一次短而确定的抵达。</span></h1>
+          <p class="hero-copy">不新增一套长期存在的“新手模式”。只补上一个轻量的启动闸门，和一段从“我手里有什么”走到“首页已经能用”的短流程。老用户不被打断，首次用户不再先经过设置后台。</p>
+          <div class="hero-tags">
+            <span class="pill"><i class="dot"></i>基于 v3.0.8 现状</span>
+            <span class="pill">不内置片源</span>
+            <span class="pill">数据仅存本机</span>
+            <span class="pill">iOS 17+ / SwiftUI</span>
+            <span class="pill">方案稿 · 未改业务代码</span>
+          </div>
+        </div>
+        <aside class="hero-note">
+          <small>一句话方案</small>
+          <p><strong>把“启用 App”从设置后台搬到首次启动。</strong>一次只做一个决定；片源一旦可用就立即进入内容，其余配置留在需要时再出现。</p>
+        </aside>
+      </div>
+      <div class="route-ribbon" aria-label="推荐主路径">
+        <div class="route-step"><span>01 / LAUNCH</span><b>原生启动 → 状态闸门</b></div>
+        <div class="route-step"><span>02 / INTENT</span><b>你手里有什么？</b></div>
+        <div class="route-step hot"><span>03 / READY</span><b>接入并验证一个可用线路</b></div>
+        <div class="route-step"><span>04 / HANDOFF</span><b>选首页，不选参数</b></div>
+        <div class="route-step"><span>05 / FIRST WIN</span><b>找到线路并开始播放</b></div>
+      </div>
+    </div>
+
+    <section id="audit">
+      <div class="wrap">
+        <div class="section-head">
+          <div class="section-num">01 / AUDIT</div>
+          <h2>不是功能不够，<br>是第一次上手时做的决定顺序不对。</h2>
+          <p class="section-lead">RR影视现在的能力已经覆盖“配置、找源、播放、恢复”。问题集中在第一公里：用户要先替产品分清片源类型、仓库、线路和选项，才看到一张海报。</p>
+        </div>
+        <div class="audit-grid">
+          <article class="surface audit-card">
+            <div class="card-head"><h3>现在的启动路径</h3><span class="tag">as-is</span></div>
+            <div class="timeline">
+              <div class="timeline-item bad"><span class="timeline-dot"></span><div><b>固定展示 1.35 秒启动页</b><p>无论是否有数据都展示同一套品牌动画；它没有告诉用户“接下来需要片源”。</p></div></div>
+              <div class="timeline-item bad"><span class="timeline-dot"></span><div><b>直接落到三 Tab 主界面</b><p>没有“首次用户 / 老用户 / 修复后用户”分流；空首页只给出一个“添加配置”按钮。</p></div></div>
+              <div class="timeline-item bad"><span class="timeline-dot"></span><div><b>跳转到设置 → 片源与配置 → 添加片源</b><p>四种接入方式与高级管理动作并列。用户需要理解 TVBox、CMS、Emby 的差别，才选得对。</p></div></div>
+              <div class="timeline-item bad"><span class="timeline-dot"></span><div><b>成功只等于“返回首页”</b><p>“配置已存在”“接口可调用”“网络已连通”“真的能播”是四件事，当前没有一个连续反馈把它们串起来。</p></div></div>
+              <div class="timeline-item bad"><span class="timeline-dot"></span><div><b>失败后退回设置文本</b><p>地址过期、网络不可达、JS 源不支持时，用户需要自己判断下一步去哪里改。</p></div></div>
+            </div>
+            <div class="quote-line">用户不是拒绝配置，而是不知道此刻该做哪个决定、做完之后算不算成功。</div>
+          </article>
+          <article class="surface audit-card">
+            <div class="card-head"><h3>四个具体摩擦点</h3><span class="tag orange">root causes</span></div>
+            <div class="problem-list">
+              <div class="problem"><span class="problem-index">01</span><div><b>外观像回访，任务却是首次启用</b><p>启动页承担了品牌展示，却没有承担“判断下一步”的职责。首次和老用户得到同一个第一屏。</p></div></div>
+              <div class="problem"><span class="problem-index">02</span><div><b>用内部模型给用户分类</b><p>“添加 TVBox / 添加 CMS / 添加 Emby”是系统的分类；用户手里的东西其实是链接、二维码、服务器账号或备份。</p></div></div>
+              <div class="problem"><span class="problem-index">03</span><div><b>等待与失败不可解释</b><p>多仓配置可能很慢，但 UI 没有把“已读配置 / 已发现仓库 / 已找到可用仓 / 正在抽样”拆成可理解的阶段。</p></div></div>
+              <div class="problem"><span class="problem-index">04</span><div><b>高级能力提前进入主路径</b><p>TMDB / Trakt 凭据、并发数、广告过滤、播放器偏好，都不应该成为看到第一张海报的前置条件。</p></div></div>
+              <div class="problem"><span class="problem-index">05</span><div><b>没有“可退出、可回来”的契约</b><p>跳过、扫码被拒、切到后台被杀进程、导入到一半失败，都应各有明确落点，而不是重走整段流程。</p></div></div>
+            </div>
+            <div class="callout" style="margin-top:24px">
+              <span class="callout-mark">→</span>
+              <span>保留现有信息架构和设置页作为<strong>“管理中心”</strong>；首次流程只负责把用户送到<strong>“可用状态”</strong>，不取代管理中心。</span>
+            </div>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section id="principles">
+      <div class="wrap">
+        <div class="section-head">
+          <div class="section-num">02 / MODEL</div>
+          <h2>先分清三种用户状态，<br>再决定该不该出现引导。</h2>
+          <p class="section-lead">引导不是“启动的第 2 页”，而是由持久状态和当前可用性共同推导出来的一次性任务。</p>
+        </div>
+        <div class="state-grid">
+          <article class="surface state-card">
+            <div class="state-icon" id="icon-user"></div>
+            <h3>首次用户</h3>
+            <p>还没有完成过当前版本的接入流程，也没有可继承的本地内容。需要被明确告知边界，并以最少决定完成首个片源接入。</p>
+            <span class="when">入口条件：无有效数据 + flow = notStarted</span>
+          </article>
+          <article class="surface state-card">
+            <div class="state-icon" id="icon-history"></div>
+            <h3>回访用户</h3>
+            <p>已有配置、收藏、历史或已完成引导。跳过欢迎与教学，直接回首页或上次中断处；只在源失效时给一行上下文提示。</p>
+            <span class="when">入口条件：有有效快照或 flow = completed</span>
+          </article>
+          <article class="surface state-card">
+            <div class="state-icon" id="icon-shield"></div>
+            <h3>恢复后用户</h3>
+            <p>启动时用过 .bak、宽松镜像，或刚从备份恢复。先进入内容，再用非阻塞通知解释“救回了什么”，不把恢复错误伪装成新手。</p>
+            <span class="when">入口条件：SnapshotLoadReport.repaired = true</span>
+          </article>
+        </div>
+        <div class="rules-grid">
+          <div class="rule"><span>01</span><b>一次只问一个决定</b><p>每屏只有一个主动作；次级路径降为文字或次要按钮。</p></div>
+          <div class="rule"><span>02</span><b>先可用，再完整</b><p>首个可用仓先提交；抽样验证前 3 条，其余后台完成。</p></div>
+          <div class="rule"><span>03</span><b>默认值就是好配置</b><p>经典首页、健康排序、自动换源、并发 8，不需要新用户理解。</p></div>
+          <div class="rule"><span>04</span><b>权限与理由同时出现</b><p>点扫码才请求相机；拒绝后留在原页，手动输入立即可用。</p></div>
+          <div class="rule"><span>05</span><b>成功立刻接回体验</b><p>完成配置不等于完成引导；进入首页、找到线路、播起来才算首胜。</p></div>
+        </div>
+      </div>
+    </section>
+
+    <section id="storyboard">
+      <div class="wrap">
+        <div class="section-head">
+          <div class="section-num">03 / STORYBOARD</div>
+          <h2>六幕上手分镜，<br>可以直接点着走一遍。</h2>
+          <p class="section-lead">左侧是按当前 App 视觉语言画的高保真界面草案；右侧每一幕都写了交互规则、现有代码复用点与可验收结果。界面的片名、地址和数据均为演示占位。</p>
+        </div>
+        <div class="scene">
+          <div class="phone-stack">
+            <div class="scene-tabs" role="tablist" aria-label="选择流程分镜">
+              <button class="scene-tab active" data-tab="0" role="tab">欢迎</button>
+              <button class="scene-tab" data-tab="1" role="tab">接入方式</button>
+              <button class="scene-tab" data-tab="2" role="tab">读取与验证</button>
+              <button class="scene-tab" data-tab="3" role="tab">准备就绪</button>
+              <button class="scene-tab" data-tab="4" role="tab">首页交接</button>
+              <button class="scene-tab" data-tab="5" role="tab">第一次播放</button>
+            </div>
+            <div class="phone" aria-label="RR影视上手流程交互原型">
+              <div class="phone-screen" id="phoneScreen"></div>
+            </div>
+            <div class="scene-controls">
+              <button class="scene-arrow" id="prevScene" aria-label="上一幕">← 上一幕</button>
+              <div class="scene-dots" id="sceneDots" aria-hidden="true"></div>
+              <button class="scene-arrow" id="nextScene" aria-label="下一幕">下一幕 →</button>
+            </div>
+          </div>
+          <aside class="annotation" id="annotation" aria-live="polite"></aside>
+        </div>
+      </div>
+    </section>
+
+    <section id="machine">
+      <div class="wrap">
+        <div class="section-head">
+          <div class="section-num">04 / STATE</div>
+          <h2>启动不是一张欢迎页，<br>是一棵有明确落点的状态机。</h2>
+          <p class="section-lead">把“什么时候显示引导”做成显式规则，而不是判断 configs.isEmpty。这样跳过、老用户升级、数据修复和后台中断都不会互相污染。</p>
+        </div>
+        <div class="surface diagram-shell">
+          <div class="machine">
+            <div class="machine-top">
+              <div class="m-node"><small>01 / COLD START</small><b>系统 Launch Screen</b><p>只负责从点击图标到首帧之间不闪白；不在这里塞假进度和长动画。</p></div>
+              <div class="m-arrow">→</div>
+              <div class="m-node"><small>02 / HYDRATE</small><b>读取并修复快照</b><p>沿用 AppFileStore 四级恢复：strict → backup → loose → empty，生成 SnapshotLoadReport。</p></div>
+              <div class="m-arrow">→</div>
+              <div class="m-node accent"><small>03 / DECIDE</small><b>LaunchPhase 判定</b><p>由“有效数据 + ExperienceState + 修复报告”一次性算出 .onboarding / .main / .mainWithNotice。</p></div>
+            </div>
+            <div class="machine-branches">
+              <div class="branch good">
+                <div class="branch-title"><b>有有效用户数据，或已完成当前引导</b><span class="tag green">returning</span></div>
+                <div class="branch-flow">
+                  <div class="flow-item"><em>正常</em><span><b>直接进主 Tab。</b>不展示全屏 Splash，不重放欢迎；首帧直接是用户上次熟悉的首页。</span></div>
+                  <div class="flow-item"><em>已修复</em><span><b>主界面 + 非阻塞通知。</b>“已从备份恢复 12 个收藏、3 条续播 · 查看详情”，跳到诊断页。</span></div>
+                  <div class="flow-item"><em>无可用源</em><span><b>首页内联 CTA。</b>“接入一个片源即可开始” → 打开同一套接入流程；不自动强弹。</span></div>
+                  <div class="flow-item"><em>源降级</em><span><b>一行健康横幅。</b>“当前线路暂不可用” → 重新检测 / 换线路 / 管理片源。</span></div>
+                </div>
+              </div>
+              <div class="branch hot">
+                <div class="branch-title"><b>无有效数据，且当前版本引导未完成</b><span class="tag orange">first run</span></div>
+                <div class="branch-flow">
+                  <div class="flow-item"><em>notStarted</em><span><b>显示欢迎页。</b>只说明“不内置片源 + 本机保存”，下一步进入接入方式。</span></div>
+                  <div class="flow-item"><em>active</em><span><b>自动恢复上次步骤。</b>已提交片源但未完成 → 回到验证/就绪；未提交表单 → 回输入页，不恢复明文 URL。</span></div>
+                  <div class="flow-item"><em>deferred</em><span><b>进主界面，不反复弹。</b>用户主动“先看看 / 稍后”后，本次版本不再自动进入欢迎；空首页保留主 CTA。</span></div>
+                  <div class="flow-item"><em>completed</em><span><b>永不主动重放。</b>设置 → 帮助与诊断中的“重新查看上手引导”只做只读回放，不改配置。</span></div>
+                </div>
+              </div>
+            </div>
+          </div>
+          <div class="state-legend">
+            <span class="legend-item"><i></i>持久状态：ExperienceState（存在快照中，跨启动保留）</span>
+            <span class="legend-item blue"><i></i>临时状态：当前输入 / 扫码面板 / 导入事件（只活在前台会话）</span>
+            <span class="legend-item green"><i></i>派生状态：EntryReadiness（由 configs、planner、health 计算，不重复落盘）</span>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="architecture">
+      <div class="wrap">
+        <div class="section-head">
+          <div class="section-num">05 / BUILD</div>
+          <h2>少造一层新系统，<br>把现有能力编排成首次会话。</h2>
+          <p class="section-lead">解析、导入、排序、健康检查、Keychain 与快照恢复都已经存在。真正需要新增的是流程协调、状态持久化、快验证策略和很少量的视图。</p>
+        </div>
+        <div class="surface" style="padding:26px">
+          <div class="arch">
+            <div class="arch-row">
+              <div class="arch-label">VIEW / 入口层</div>
+              <div class="arch-cards">
+                <div class="arch-card hot"><span class="filename">RootView</span><b>LaunchGateView</b><p>按 LaunchPhase 切换引导或现有 TabView；移除固定 1.35 秒等待。</p></div>
+                <div class="arch-card hot"><span class="filename">Onboarding/</span><b>OnboardingFlowView</b><p>欢迎、方式、配置、验证、就绪；只持有临时输入和展示状态。</p></div>
+                <div class="arch-card"><span class="filename">Onboarding/</span><b>ContextHintHost</b><p>首页 / 详情 / 播放器各一个上下文提示，不盖全屏遮罩。</p></div>
+                <div class="arch-card"><span class="filename">MineView.swift</span><b>SettingsHub</b><p>把片源状态、首页、数据、帮助按任务重排；高级开关降级。</p></div>
+                <div class="arch-card"><span class="filename">现有页面</span><b>Home / Detail / Player</b><p>复用现有首页风格、自动找源与播放器；只加 readiness 与提示钩子。</p></div>
+              </div>
+            </div>
+            <div class="arch-arrow-row"><div></div><div class="down">↓　事件与派生状态　↓</div></div>
+            <div class="arch-row">
+              <div class="arch-label">STATE / 协调层</div>
+              <div class="arch-cards">
+                <div class="arch-card hot"><span class="filename">OnboardingCoordinator</span><b>会话协调器</b><p>@MainActor ObservableObject；驱动步骤、取消、重试、跳过、完成后交接。</p></div>
+                <div class="arch-card hot"><span class="filename">Core/Onboarding</span><b>OnboardingPolicy</b><p>纯函数：由快照、数据与修复报告决定 LaunchPhase；可在无 UI 下测试。</p></div>
+                <div class="arch-card hot"><span class="filename">AppSnapshot</span><b>ExperienceState</b><p>新增可选字段：flow、step、version、tipsSeen；不存 URL / 密码。</p></div>
+                <div class="arch-card"><span class="filename">Core/Readiness</span><b>EntryReadiness</b><p>empty / added / reachable / unverified / degraded；由现有源数据推导。</p></div>
+                <div class="arch-card"><span class="filename">AppStore</span><b>唯一写入点</b><p>沿用 addTVBox / addEmby / addCMSSource / importBackup，提交后统一 persist。</p></div>
+              </div>
+            </div>
+            <div class="arch-arrow-row"><div></div><div class="down">↓　复用现有领域能力　↓</div></div>
+            <div class="arch-row">
+              <div class="arch-label">CORE / 能力层</div>
+              <div class="arch-cards">
+                <div class="arch-card"><span class="filename">ImportCoordinator.swift</span><b>逐仓进度事件</b><p>已有 onProgress；补 firstRun 策略：首批并发、首个可用即提交、其余不阻塞。</p></div>
+                <div class="arch-card"><span class="filename">SourcePlanner</span><b>排序与默认源</b><p>继续决定推荐仓与推荐线路；不在引导里另写一套排序规则。</p></div>
+                <div class="arch-card"><span class="filename">SourceProbe + HealthStore</span><b>抽样连通检查</b><p>只测前 3 个可运行候选，总预算 8 秒；区分“能力可播”与“本次已连通”。</p></div>
+                <div class="arch-card"><span class="filename">QRScannerView</span><b>扫码 / 相册能力</b><p>权限按需请求；拒绝时返回同一输入页，文本粘贴始终可用。</p></div>
+                <div class="arch-card"><span class="filename">AppFileStore + KeychainStore</span><b>快照与凭据</b><p>继续四级恢复、备份和 Keychain；体验状态随快照迁移与备份。</p></div>
+              </div>
+            </div>
+          </div>
+          <div class="schema">
+            <div class="codeblock">
+              <pre><span class="comment">// 建议新增在 Core/Onboarding/ 下的最小持久模型</span>
+<span class="key">struct</span> <span class="type">ExperienceState</span>: Codable, Sendable {
+  <span class="key">var</span> onboardingVersion: Int = 1
+  <span class="key">var</span> flow: FlowStatus = .notStarted  <span class="comment">// active / deferred / completed</span>
+  <span class="key">var</span> step: Step = .welcome         <span class="comment">// 只用于安全恢复，不存原始输入</span>
+  <span class="key">var</span> completedVersion: Int?
+  <span class="key">var</span> seenTips: Set&lt;TipID&gt; = []
+}
+
+<span class="comment">// AppSnapshot 新增可选字段；旧快照缺失时在迁移层推断：</span>
+<span class="comment">// 已有 configs / favorites / history → completed，否则 notStarted。</span>
+<span class="comment">// 备份恢复后强制 completed，避免“刚恢复数据又看欢迎页”。</span></pre>
+            </div>
+            <div class="decision-list">
+              <div class="decision"><b>为什么不把 onboarding 塞进 AppSettings？</b><p>设置是用户偏好，可被导入备份或重置；体验状态描述“这段生命周期走到哪”，必须和迁移、修复、备份恢复一起推理。</p></div>
+              <div class="decision"><b>为什么首轮导入要用 firstRun 策略？</b><p>现有 <code>importAll</code> 会并发读完全部仓库后再排序，适合管理片源，却可能让新用户为“全局最优”等上几十秒。首次只求尽快拿到一个可靠可用仓；退出引导后再做完整排序 / 后台刷新。</p></div>
+              <div class="decision"><b>“可播放”不要被写成“已经能播”。</b><p><code>SourceCapabilityResolver</code> 只能说明协议有能力；首次抽样只证明候选端点此刻响应。界面文案据此区分“可调用 / 已连通 / 未能验证”，不制造虚假确定性。</p></div>
+            </div>
+          </div>
+          <div class="callout" style="margin-top:20px">
+            <span class="callout-mark">!</span>
+            <span><strong>导入事务边界：</strong>只有解析出至少一个可运行源、且用户继续时，才调用 <code>AppStore</code> 落一份完整配置。失败、取消、权限拒绝都不写“半成品配置”；后台重开不会叠加重复片源。URL 可能携带令牌，因此不打印、不写 ExperienceState、不进备份摘要。</span>
+          </div>
+        </div>
+
+        <div class="split-grid">
+          <article class="surface settings-demo">
+            <div class="card-head"><h3>设置页：变成按任务找的“快捷配置中心”</h3><span class="tag blue">settings hub</span></div>
+            <div class="settings-list">
+              <div class="settings-row"><span class="s-ico" id="s-icon-1"></span><div><b>片源与状态</b><small><i class="status-dot"></i>已连通 · 星河线路</small></div><span class="value">管理 ›</span></div>
+              <div class="settings-row"><span class="s-ico" id="s-icon-2"></span><div><b>首页与偏好</b><small>经典首页 · 偏好与推荐</small></div><span class="value">修改 ›</span></div>
+              <div class="settings-row"><span class="s-ico" id="s-icon-3"></span><div><b>播放与显示</b><small>自动换源已开 · 默认偏好</small></div><span class="value">高级 ›</span></div>
+              <div class="settings-row"><span class="s-ico" id="s-icon-4"></span><div><b>备份与恢复</b><small>配置、收藏、历史与设置</small></div><span class="value">导出 / 导入 ›</span></div>
+              <div class="settings-row"><span class="s-ico" id="s-icon-5"></span><div><b>帮助、权限与诊断</b><small>重新查看引导 · 诊断日志 · 关于</small></div><span class="value">进入 ›</span></div>
+            </div>
+            <p class="ann-goal" style="font-size:12px;margin:16px 0 0">原来的所有开关都保留，只是不再挡在首次成功之前。真正的“快捷配置”不是少给控制权，而是让最常用的四件事一眼找到。</p>
+          </article>
+          <article class="surface table-wrap">
+            <table>
+              <thead><tr><th>配置项</th><th>默认 / 首次策略</th><th>何时让用户看到</th><th>之后在哪改</th></tr></thead>
+              <tbody>
+                <tr><td>片源连接</td><td>不内置；按手里已有的方式接入</td><td>首次入口，只展示一种主动作</td><td>设置 → 片源与状态</td></tr>
+                <tr><td>推荐线路</td><td>首轮 fastUsable；之后按健康与延迟排序</td><td>验证结果里展示，可换一条</td><td>片源列表 / 播放器选源</td></tr>
+                <tr><td>首页模式</td><td>经典首页；海报墙是显式可选项</td><td>片源就绪后的唯一偏好选择</td><td>设置 → 首页与偏好</td></tr>
+                <tr><td>内容偏好</td><td>不追问；未设置时按热度与新鲜度</td><td>第一次从“我的”进入或回首页后</td><td>我的 / 首页与偏好</td></tr>
+                <tr><td>TMDB / Trakt</td><td>不成为前置条件；缺省时豆瓣与基础栏目照常</td><td>用户主动进入数据源与凭据</td><td>数据源与凭据（高级）</td></tr>
+                <tr><td>并发 / 测速 / 广告过滤</td><td>保持现有稳妥默认值</td><td>不进入首次流程</td><td>设置 → 播放 / 片源高级</td></tr>
+                <tr><td>备份恢复</td><td>欢迎页次入口；先校验，再确认覆盖</td><td>有备份的用户主动选择</td><td>设置 → 备份与恢复</td></tr>
+              </tbody>
+            </table>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section id="roadmap">
+      <div class="wrap">
+        <div class="section-head">
+          <div class="section-num">06 / ROLLOUT</div>
+          <h2>按“最快得到可验证的首胜”切片，<br>每片都能单独交付。</h2>
+          <p class="section-lead">核心路径先收口，随后才补 Emby、备份、权限拒绝和回放。不要一开始就把所有设置搬进引导。</p>
+        </div>
+        <div class="roadmap">
+          <article class="phase p0">
+            <div class="phase-top"><span class="phase-no">01</span><span class="tag orange">P0 / foundation</span></div>
+            <h3>启动闸门与状态底座</h3>
+            <p>新增 ExperienceState、迁移推断、LaunchPhase 纯策略；RootView 从固定 Splash 改为状态路由；先不改变首页。</p>
+            <div class="deliverable"><span>可交付</span>老用户不可见地升级；首次安装只会多一个可测试的 phase。</div>
+          </article>
+          <article class="phase p0">
+            <div class="phase-top"><span class="phase-no">02</span><span class="tag orange">P0 / core</span></div>
+            <h3>TVBox 最短成功路径</h3>
+            <p>欢迎 → 链接 / 扫码 → 逐仓进度 → 首轮 fastUsable → 抽样验证 → 就绪；包含错误、重试、返回与跳过。</p>
+            <div class="deliverable"><span>可交付</span>用 rrmock 从空安装走到首页；不打开设置也能完成。</div>
+          </article>
+          <article class="phase">
+            <div class="phase-top"><span class="phase-no">03</span><span class="tag blue">P1 / handoff</span></div>
+            <h3>首页交接与快捷配置</h3>
+            <p>首页风格二选一、三步提示卡、片上源 chip；设置页按任务重排；“重新查看引导”只读回放。</p>
+            <div class="deliverable"><span>可交付</span>首次用户知道下一步点哪；回访用户仍然零额外步骤。</div>
+          </article>
+          <article class="phase">
+            <div class="phase-top"><span class="phase-no">04</span><span class="tag blue">P1 / breadth</span></div>
+            <h3>其余路径与异常收口</h3>
+            <p>Emby 登录、备份恢复、单个 CMS、权限拒绝、无可用仓、未连通降级；统一调用现有 Store API。</p>
+            <div class="deliverable"><span>可交付</span>每条入口都有返回、重试、稍后与成功落点，不留死胡同。</div>
+          </article>
+          <article class="phase">
+            <div class="phase-top"><span class="phase-no">05</span><span class="tag green">P0 / proof</span></div>
+            <h3>验证与本地成效</h3>
+            <p>纯状态单测、迁移回归、离线 UI E2E、真机权限与网络；只用本机匿名计数观察漏斗，不上传。</p>
+            <div class="deliverable"><span>可交付</span>能回答：多快看到首页、在哪一步退出、首播是否真的发生。</div>
+          </article>
+        </div>
+        <div class="test-grid">
+          <article class="surface test-card">
+            <div class="card-head"><h3>验收清单</h3><span class="tag green">must pass</span></div>
+            <ul class="checklist">
+              <li>清空安装：欢迎 → 配置 → 检测 → 就绪 → 首页 → 详情找源 → rrmock 24 秒 HLS 播放。</li>
+              <li>已有 v3.0.8 快照升级：收藏、历史、续播、设置逐项不变，且完全看不到首次欢迎页。</li>
+              <li>欢迎点“先看看界面”：本次版本不再自动弹回；首页空态 CTA 能重新打开流程。</li>
+              <li>导入中切后台再杀进程：已提交仓回验证 / 就绪，不重复写配置；未提交明文 URL 不恢复。</li>
+              <li>首批仓库全失败：不写半成品；区分“无法解析 / 网络不可达 / 无可运行源”，都有修改或重试。</li>
+              <li>扫码拒绝相机：留在输入页，粘贴地址可完成；相册权限只在点相册时请求。</li>
+              <li>选择海报墙：不弹 TMDB 凭据；未配 TMDB 仍可进入，经典首页无需额外网络。</li>
+              <li>快照从 .bak / loose 修复：进主界面而非欢迎页，并看到可关闭的恢复说明。</li>
+              <li>VoiceOver 能顺读每屏单一主按钮；动态字体、减弱动态效果、深色大字号不截断关键动作。</li>
+            </ul>
+          </article>
+          <article class="surface test-card">
+            <div class="card-head"><h3>落地前需要你拍板的三件事</h3><span class="tag yellow">decisions</span></div>
+            <div class="open-questions">
+              <div class="question"><b>1. 首次导入优先“快”还是“全局最优”？</b><p><strong>建议：首次优先快。</strong>首批并发找可用仓即放行；完整排序留给用户离开引导后或下次刷新。否则多仓配置会把欢迎流程变成等待页。</p></div>
+              <div class="question"><b>2. 用户主动“稍后”后，下次启动还弹吗？</b><p><strong>建议：不自动弹。</strong>只记录 deferred，不伪装成 completed；首页保留稳定的接入 CTA，设置里仍可随时重新进入。</p></div>
+              <div class="question"><b>3. 演示片源要不要出现在公开版？</b><p><strong>建议：不出现。</strong>公开包继续零内置内容；演示只用 DEBUG / UI Test / 作品集录屏的 rrmock 启动参数，并明确标注“演示内容”。</p></div>
+            </div>
+          </article>
+        </div>
+        <div class="callout" style="margin-top:22px">
+          <span class="callout-mark">✓</span>
+          <span><strong>建议从 01 + 02 两片开始：</strong>它们不改现有首页与设置架构，却能立刻验证最大价值——一个没有片源的新用户，能不能不迷路地拿到第一个可播放线路。03–05 在此之上逐步展开，失败时可回退到现有设置流程，不影响已结项的主功能。</span>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <div class="wrap footer-inner">
+      <div><b>RR影视 · 上手体验与技术蓝图</b>　方案稿 v0.1　2026-12-16</div>
+      <div>依据当前工作区 v3.0.8 的启动、设置、导入与快照实现整理；本页未修改任何业务代码。界面中的影片、地址与数据均为交互演示占位。</div>
+    </div>
+  </footer>
+
+  <script>
+    const ICONS = {
+      link: '<path d="M10 13a5 5 0 0 0 7.07 0l2.12-2.12a5 5 0 0 0-7.07-7.07L11 4.93"/><path d="M14 11a5 5 0 0 0-7.07 0L4.81 13.12a5 5 0 0 0 7.07 7.07L13 19.07"/>',
+      server: '<rect x="3" y="4" width="18" height="6" rx="2"/><rect x="3" y="14" width="18" height="6" rx="2"/><path d="M7 7h.01M7 17h.01M11 7h6M11 17h6"/>',
+      archive: '<path d="M4 7h16v13H4z"/><path d="M3 4h18v3H3zM9 11h6"/>',
+      code: '<path d="m8 9-3 3 3 3M16 9l3 3-3 3M14 5l-4 14"/>',
+      lock: '<rect x="5" y="10" width="14" height="10" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/>',
+      check: '<path d="m5 12 4 4 10-10"/>',
+      scan: '<path d="M4 9V5a1 1 0 0 1 1-1h4M15 4h4a1 1 0 0 1 1 1v4M20 15v4a1 1 0 0 1-1 1h-4M9 20H5a1 1 0 0 1-1-1v-4M7 12h10"/>',
+      clipboard: '<rect x="6" y="5" width="12" height="16" rx="2"/><path d="M9 5V3h6v2M9 10h6M9 14h6"/>',
+      back: '<path d="m15 18-6-6 6-6"/>',
+      chevron: '<path d="m9 18 6-6-6-6"/>',
+      close: '<path d="M6 6l12 12M18 6 6 18"/>',
+      film: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M7 5v14M17 5v14M3 9h4M17 9h4M3 15h4M17 15h4"/>',
+      spark: '<path d="m12 3 1.7 5.3L19 10l-5.3 1.7L12 17l-1.7-5.3L5 10l5.3-1.7L12 3ZM19 16l.7 2.3L22 19l-2.3.7L19 22l-.7-2.3L16 19l2.3-.7L19 16Z"/>',
+      shield: '<path d="M12 3 4.5 6v5.5c0 4.5 3.1 7.7 7.5 9.5 4.4-1.8 7.5-5 7.5-9.5V6L12 3Z"/><path d="m8.5 12 2.2 2.2 4.8-5"/>',
+      history: '<path d="M4 12a8 8 0 1 0 2.3-5.7L4 8.6"/><path d="M4 4v4.6h4.6M12 8v4l2.7 1.6"/>',
+      user: '<circle cx="12" cy="8" r="4"/><path d="M4.5 20a7.5 7.5 0 0 1 15 0"/>',
+      play: '<path d="m9 7 9 5-9 5V7Z"/>',
+      home: '<path d="m3 11 9-8 9 8"/><path d="M5 10v10h14V10M9 20v-6h6v6"/>',
+      search: '<circle cx="11" cy="11" r="6"/><path d="m16 16 4 4"/>',
+      pause: '<path d="M9 7v10M15 7v10"/>',
+      cast: '<path d="M4 18a2 2 0 0 1 2 2M4 14a6 6 0 0 1 6 6M4 10a10 10 0 0 1 10 10"/><rect x="3" y="5" width="18" height="14" rx="2"/>',
+      sliders: '<path d="M4 7h9M17 7h3M4 17h3M11 17h9M15 5v4M7 15v4"/>',
+      download: '<path d="M12 3v12M7 10l5 5 5-5M5 21h14"/>',
+      help: '<circle cx="12" cy="12" r="9"/><path d="M9.7 9a2.5 2.5 0 1 1 4.3 1.7c-1 .8-2 1.3-2 2.8M12 17h.01"/>',
+      alert: '<path d="M12 3 2.6 19h18.8L12 3Z"/><path d="M12 9v4M12 16.5h.01"/>',
+      refresh: '<path d="M20 6v5h-5M4 18v-5h5"/><path d="M6.1 9A7 7 0 0 1 18.6 7L20 11M4 13l1.4 4A7 7 0 0 0 17.9 15"/>',
+      playCircle: '<circle cx="12" cy="12" r="9"/><path d="m10 8 6 4-6 4V8Z"/>'
+    };
+
+    function icon(name, cls = '') {
+      return `<svg class="ico ${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[name] || ''}</svg>`;
+    }
+
+    document.getElementById('icon-user').innerHTML = icon('user');
+    document.getElementById('icon-history').innerHTML = icon('history');
+    document.getElementById('icon-shield').innerHTML = icon('shield');
+    ['sliders', 'film', 'playCircle', 'download', 'help'].forEach((name, i) => {
+      document.getElementById('s-icon-' + (i + 1)).innerHTML = icon(name, 'sm');
+    });
+
+    const ANNOTATIONS = [
+      {
+        title: '先用一句话说明边界，再邀请用户开始',
+        goal: '让用户在一屏内知道：这不是登录页；RR影视不内置片源；接入自己的配置后，数据只留在本机。然后把注意力交给一个主动作。',
+        rules: [
+          '<strong>品牌只负责定调。</strong>原生 Launch Screen 直接过渡到这里，不再叠一段固定 1.35 秒的动画。',
+          '<strong>主按钮只有一个目标：</strong>“接入我的片源”。备份恢复是次一级入口，“先看看界面”是文字级退路。',
+          '不出现 TVBox、CMS、TMDB、并发数、播放器内核等内部术语；法律与来源边界用一句正常中文说清。'
+        ],
+        tech: [
+          '把 RootView 拆成 <code>LaunchGateView</code> + phase switch：只有 <code>notStarted</code> 才渲染本页。',
+          '旧快照若已有有效数据，迁移层直接判定为 completed / main；老用户升级永远看不到这一屏。',
+          '跳过写入 <code>flow = deferred</code>，不是永久完成；首页仍可通过 CTA 重新进入。'
+        ],
+        accept: '首次安装一次点击开始接入；点“先看看界面”不丢数据、不报错，并能从首页空态回来。'
+      },
+      {
+        title: '按“手里已经有什么”分类，不按内部模型分类',
+        goal: '用户不需要先理解产品术语。链接 / 二维码是绝大多数人的入口；Emby、备份、单个 CMS 以清楚的意图并列，但视觉权重更低。',
+        rules: [
+          '<strong>把“配置地址 / 二维码”放在默认推荐位。</strong>复制来的订阅链接、现成二维码都从这里进，解析后再告诉用户识别成什么。',
+          'Emby 用“连接自己的服务器”表达；备份用“换机或重装后最快”表达；单个 CMS 明确标注为高级入口。',
+          '四个入口都只创建一个明确上下文，不在点卡片的瞬间写入任何空配置。'
+        ],
+        tech: [
+          '“接入方式”只驱动 Coordinator 的分支：TVBox 链接 / Emby 登录 / 备份导入 / 单个 CMS，不在 UI 里复制业务逻辑。',
+          '继续调用现有的 <code>importTVBox</code>、<code>addEmby</code>、<code>addCMSSource</code>、<code>importBackup</code>；返回结构由会话层统一成步骤事件。',
+          '入口选择不必长期落盘；若切后台，只恢复安全步骤，不恢复可能含令牌的临时文本。'
+        ],
+        accept: '四个入口都能返回上一步；取消不会留下“配置数 +1、片源数 0”的脏数据。'
+      },
+      {
+        title: '把等待拆成可解释的阶段，先可用就立即放行',
+        goal: '让用户知道系统正在做什么、为什么还没结束、失败后能改哪里。配置一旦产生可用仓就进入下一步，不为了完整排序等完所有仓库。',
+        rules: [
+          '输入页只有地址与两个替代输入：粘贴、扫码 / 相册。点扫码才请求相机；拒绝后仍留在原页，手动输入不中断。',
+          '进度只显示真实发生的事：读取配置、发现仓库、抽样检测。不要用假百分比或无限转圈。',
+          '首次检测只抽样最靠前的 3 条候选，总预算约 8 秒；其余交给后台健康检查。结果区分“已连通”和“可调用但未验证”。',
+          '失败分为“看不懂配置”和“看懂了但暂时连不上”。前者改地址，后者可重试、换仓或保存后稍后再试。'
+        ],
+        tech: [
+          '复用 <code>ImportCoordinator.importAll</code> 已有的逐仓 <code>onProgress</code>；新增 <code>ImportIntent.firstRun</code> 策略：首批最多 4 仓并发，首个可用仓即提交并取消其余等待。管理页刷新仍保留完整排序策略。',
+          '提交前只做内存态解析；确认后由 <code>AppStore</code> 一次落完整 <code>ConfigEntry</code>。健康验证只读 <code>SourceCapabilityResolver</code>、<code>SourceProbe</code> 与 health store，不另写判断。',
+          'Emby 的密码只用 SecureField 的临时状态，登录结果沿用 Keychain；任何导入事件与日志都不包含 URL 查询串或凭据。'
+        ],
+        accept: '首批仓库全失败时不写半成品；一个超时仓库不拖住已成功候选；中断后重开能回到验证 / 就绪，不重复叠加配置。'
+      },
+      {
+        title: '只问一个关于体验的选择：首页想怎么逛',
+        goal: '片源已经可用，不再把高级配置塞进成功页。经典首页适合一个源的轻量信息流；精选海报墙适合发现与浏览。默认选少依赖、最容易成功的那个。',
+        rules: [
+          '<strong>默认选经典首页。</strong>它不要求 TMDB / Trakt 凭据，也不增加首屏网络依赖；海报墙是明确的第二选项。',
+          '点海报墙只改 <code>posterWallEnabled</code>，不顺势弹凭据表单。说明“先用豆瓣，TMDB 可之后在数据源里补”即可。',
+          '页面只出现“已接入”与本次真正验证过的信息；不把“114 个片源可调用”包装成“114 个都已测通”。'
+        ],
+        tech: [
+          '经典 = 保留现有默认 <code>posterWallEnabled = false</code>；海报墙 = 设 true。两者都直接复用现有 HomeView / PosterWallHomeView。',
+          '<code>EntryReadiness</code> 由 configs、<code>SourcePlanner</code> 与 health 结果派生：empty / added / reachable / unverified / degraded；UI 不缓存第二份事实。',
+          '“已通过连通检查”只在本次抽样得到成功响应时显示；全部超时则显示“配置已保存，暂未验证连通”，仍允许用户继续，避免卡死在第三方源故障。'
+        ],
+        accept: '点海报墙不弹凭据表单；经典模式不需要额外网络；恢复数据后重新计算的结果与片源管理页一致。'
+      },
+      {
+        title: '把用户交给内容，不在首页再盖一层全屏教学',
+        goal: '用户已经完成最重的决定，现在应立刻看到内容与“当前用的是哪个片源”。只用一张可滚动离开、可关闭的三步提示卡，把下一步指出来。',
+        rules: [
+          '三步只说一件事：点海报 → 自动找线路 → 选一条播放。没有多页轮播，没有遮罩，不挡住 Tab、搜索或片源 chip。',
+          '当前片源 chip 是接入成功的持续反馈；用户知道刚才选的是哪条线路，也知道可以随时换。',
+          '跳过或稍后的用户不会再被自动弹欢迎页；空首页保留清楚的接入主 CTA 与“已有备份”次入口。',
+          '首页模式与刚才选择一致；若系统此时还没有内容，展示明确空态，而不是摆出静止的“教程假海报”。'
+        ],
+        tech: [
+          '提示用独立 TipID 存储（如 <code>home.firstPlay</code>），显示在滚动内容里，随内容滚走；关闭或完成首个动作才写 seen。',
+          '首次从“我的”进入偏好、或从首页上下文进入时，再展示偏好与推荐；不在欢迎阶段追问题材口味。',
+          '海报墙与经典首页只由现有开关选择，不新增第三套引导专用首页；演示海报只在 Debug / rrmock 测试环境出现。'
+        ],
+        accept: '首屏内容可见且可点；提示卡不阻塞交互、不遮挡安全区；重新启动不会重复出现已经看过的提示。'
+      },
+      {
+        title: '第一次播放成功，才算真正把流程闭上',
+        goal: '从首页点一张海报，看到系统自动跨源找线路，并以默认推荐线路进入播放器。用户同时知道：失败时有备用线路，不必回到设置。',
+        rules: [
+          '详情页把自动找源显示成进度与推荐结果；用户只决定“播不播”，不需要理解源、组和线路的内部模型。',
+          '播放器第一次只提示一个最常用的手势；倍速、画中画、投屏和 AirPlay 留在原控件，不抢首播。',
+          '首次播放失败时自动尝试一条健康备用线路；仍失败就留在详情页展示“换线路 / 重试”，不要踢回设置页。',
+          '本地网络、相册、相机等权限都在对应动作发生时再解释；AirPlay / DLNA 只在用户点投屏后触发系统流程。'
+        ],
+        tech: [
+          '复用详情页现有自动找源与 <code>autoSourceFallback</code>；会话层只把首次提示状态带进 <code>ContextHintHost</code>。',
+          '若需要成效数据，只保存本机匿名漏斗 <code>arrived → sourceCommitted → verified → homeShown → firstPlaybackStarted</code>；不记录片名、URL、账号，也不上传。',
+          '首播失败分支仍以现有播放错误与换源逻辑为准；引导不拦截播放器事件，不制造第二套恢复路径。'
+        ],
+        accept: '在隔离 UI 测试中，用 rrmock 从欢迎一路播到 24 秒 HLS，全程不进入设置；下一次冷启动直接回首页，无欢迎、无长 Splash。'
+      }
+    ];
+
+    const state = {
+      stage: 0,
+      method: 'link',
+      input: 'https://demo.rrvideo.invalid/tvbox.json',
+      embyHost: 'https://emby.example.invalid',
+      embyName: 'demo',
+      embyPass: 'demo-password',
+      cmsInput: 'https://demo.rrvideo.invalid/api.php/provide/vod/',
+      check: 'idle',
+      selectedRepo: 0,
+      failure: 'network',
+      style: 'classic',
+      restored: false,
+      skipped: false,
+      degraded: false,
+      tipHome: true,
+      playing: false,
+      permission: false,
+      tipPlayer: true,
+      toast: '',
+      toastTimer: null,
+      timers: []
+    };
+
+    const phoneScreen = document.getElementById('phoneScreen');
+    const annotation = document.getElementById('annotation');
+    const sceneDots = document.getElementById('sceneDots');
+    const tabs = [...document.querySelectorAll('.scene-tab')];
+
+    function statusBar(overlay = false) {
+      return `<div class="p-status"${overlay ? ' style="position:absolute;top:0;left:0;right:0;z-index:4"' : ''}>
+        <span>9:41</span><span class="p-island"></span>
+        <div class="p-status-right"><span>5G</span><span class="p-battery"><i></i></span></div>
+      </div>`;
+    }
+
+    function clearTimers() {
+      state.timers.forEach(clearTimeout);
+      state.timers = [];
+    }
+    function later(fn, ms) {
+      const id = setTimeout(fn, ms);
+      state.timers.push(id);
+      return id;
+    }
+    function showToast(text) {
+      state.toast = text;
+      clearTimeout(state.toastTimer);
+      state.toastTimer = setTimeout(() => {
+        state.toast = '';
+        render();
+      }, 2100);
+    }
+
+    function go(stage) {
+      clearTimers();
+      state.stage = Math.max(0, Math.min(5, stage));
+      if (state.stage !== 2) state.check = 'idle';
+      if (state.stage !== 5) state.playing = false;
+      state.permission = false;
+      render();
+    }
+
+    function beginCheck() {
+      clearTimers();
+      state.stage = 2;
+      state.check = 0;
+      state.permission = false;
+      render();
+      later(() => { state.check = 1; render(); }, 520);
+      later(() => { state.check = 2; render(); }, 1080);
+      later(() => {
+        state.check = 3;
+        render();
+        later(() => {
+          if (state.failure === 'simulate' || state.failure === 'network') {
+            state.check = 'fail';
+          } else {
+            state.check = 'result';
+            state.selectedRepo = 0;
+          }
+          render();
+        }, 650);
+      }, 1620);
+    }
+
+    function bottomHomebar() {
+      return `<div class="p-homebar">
+        <div class="active"><b>${icon('film', 'sm')}</b><span>影视</span></div>
+        <div><b>${icon('user', 'sm')}</b><span>我的</span></div>
+        <div><b>${icon('sliders', 'sm')}</b><span>设置</span></div>
+      </div>`;
+    }
+
+    function renderWelcome() {
+      return `<div class="welcome-screen">
+        ${statusBar()}
+        <div class="welcome-glow" aria-hidden="true"></div>
+        <div class="welcome-main">
+          <div class="welcome-mark" aria-hidden="true"></div>
+          <div class="p-kicker" style="color:#ff9b4c;margin-bottom:10px">RR影视 · 你的私人影院</div>
+          <div class="p-h1" style="font-size:30px">把想看的，<br>放回一块屏幕里。</div>
+          <p class="p-lead" style="max-width:278px">RR影视不内置片源。接入你自己的配置后，就能在这里找片、选线路、播放。</p>
+          <div class="welcome-card">
+            <div class="welcome-proof"><i>${icon('lock', 'sm')}</i><span>配置、收藏与观看记录只保存在这台 iPhone</span></div>
+            <div class="welcome-proof"><i>${icon('user', 'sm')}</i><span>不注册账号，不上传片库</span></div>
+            <div class="welcome-proof"><i>${icon('shield', 'sm')}</i><span>不附带任何片源或订阅地址</span></div>
+          </div>
+        </div>
+        <div class="welcome-bottom">
+          <div class="p-actions" style="margin-top:0">
+            <button class="p-primary" data-action="welcome-start">接入我的片源 →</button>
+            <button class="p-secondary" data-action="welcome-restore">${icon('archive', 'sm')}　已有备份？从备份恢复</button>
+            <button class="p-plain" data-action="welcome-skip">先看看界面</button>
+          </div>
+          <div class="p-fine" style="margin-top:7px">继续即表示你了解：片源由你自己提供</div>
+        </div>
+      </div>`;
+    }
+
+    function renderMethod() {
+      return `${statusBar()}
+      <div class="p-scroll">
+        <div class="p-topline"><button class="p-back" data-action="back-welcome" aria-label="返回">${icon('back')}</button><span class="p-step">1 / 4 · 接入片源</span></div>
+        <div class="p-progress"><i class="on"></i><i></i><i></i><i></i></div>
+        <div class="p-h1">片源从哪里来？</div>
+        <p class="p-lead">选一个你手头有的。之后可以在设置里继续添加或管理。</p>
+        <div class="p-section-label">最常见</div>
+        <button class="method-card recommended" data-action="method-link">
+          <span class="method-icon">${icon('link')}</span>
+          <span><b>配置地址 / 二维码 <span class="recommend-badge">推荐</span></b><small>TVBox 订阅或现成配置链接，自动识别格式</small></span>
+          <span class="chev">${icon('chevron', 'sm')}</span>
+        </button>
+        <div class="p-section-label" style="margin-top:18px">我手里已经有</div>
+        <button class="method-card" data-action="method-emby">
+          <span class="method-icon">${icon('server')}</span>
+          <span><b>Emby 服务器</b><small>用地址、账号与密码连接自己的媒体库</small></span>
+          <span class="chev">${icon('chevron', 'sm')}</span>
+        </button>
+        <button class="method-card" data-action="method-backup">
+          <span class="method-icon">${icon('archive')}</span>
+          <span><b>恢复 RR影视备份</b><small>换机或重装后最快，带回收藏与续播</small></span>
+          <span class="chev">${icon('chevron', 'sm')}</span>
+        </button>
+        <button class="method-card" data-action="method-cms">
+          <span class="method-icon">${icon('code')}</span>
+          <span><b>单个 CMS 接口</b><small>只添加一个 XML / JSON 采集接口</small></span>
+          <span class="chev">${icon('chevron', 'sm')}</span>
+        </button>
+        <div class="info-strip" style="margin-top:17px">${icon('shield', 'sm')}<span><strong>不用在这里决定高级选项。</strong> 片源健康排序、自动换源与并发数会使用稳妥的默认值。</span></div>
+      </div>`;
+    }
+
+    function renderEmbyForm() {
+      return `<div class="p-topline"><button class="p-back" data-action="back-method" aria-label="返回">${icon('back')}</button><span class="p-step">2 / 4 · 连接服务器</span></div>
+        <div class="p-progress"><i class="on"></i><i class="on"></i><i></i><i></i></div>
+        <div class="p-h1 small">连接你的 Emby</div>
+        <p class="p-lead">凭据只保存在本机 Keychain。成功登录后会再确认服务器是否可达。</p>
+        <div class="field-label">服务器地址 <span>HTTP / HTTPS</span></div>
+        <input class="p-input" id="embyHost" value="${state.embyHost}" aria-label="Emby 服务器地址" spellcheck="false">
+        <div class="field-label">账号</div>
+        <input class="p-input" id="embyName" value="${state.embyName}" aria-label="Emby 账号" autocomplete="off">
+        <div class="field-label">密码</div>
+        <input class="p-input" id="embyPass" type="password" value="${state.embyPass}" aria-label="Emby 密码">
+        <div class="info-strip">${icon('lock', 'sm')}<span>仅在点“登录并检测”时发起连接。密码不写入体验状态、日志或备份。</span></div>
+        <div class="p-actions"><button class="p-primary" data-action="begin-check">登录并检测</button><button class="p-plain" data-action="back-method">换一种接入方式</button></div>`;
+    }
+
+    function renderCMSForm() {
+      return `<div class="p-topline"><button class="p-back" data-action="back-method" aria-label="返回">${icon('back')}</button><span class="p-step">2 / 4 · 单个接口</span></div>
+        <div class="p-progress"><i class="on"></i><i class="on"></i><i></i><i></i></div>
+        <div class="p-h1 small">添加单个 CMS 接口</div>
+        <p class="p-lead">适合你已经有一个可直接访问的 XML / JSON 采集接口；它不会创建多仓订阅。</p>
+        <div class="field-label">接口地址 <span>通常以 /provide/vod/ 结尾</span></div>
+        <input class="p-input" id="cmsInput" value="${state.cmsInput}" aria-label="CMS 接口地址" spellcheck="false">
+        <div class="info-strip">${icon('code', 'sm')}<span>名称会自动取接口域名，之后可以在片源管理里重命名。</span></div>
+        <div class="p-actions"><button class="p-primary" data-action="begin-check">读取并检测</button><button class="p-plain" data-action="back-method">返回选择其他方式</button></div>`;
+    }
+
+    function renderLinkForm() {
+      return `<div class="p-topline"><button class="p-back" data-action="back-method" aria-label="返回">${icon('back')}</button><span class="p-step">2 / 4 · 配置地址</span></div>
+        <div class="p-progress"><i class="on"></i><i class="on"></i><i></i><i></i></div>
+        <div class="p-h1 small">粘贴配置地址</div>
+        <p class="p-lead">支持 TVBox 订阅与常见加密配置；多仓配置会自动识别。读取后再确认实际内容。</p>
+        <div class="field-label">配置链接 <span>演示占位地址</span></div>
+        <input class="p-input" id="configInput" value="${state.input}" aria-label="配置地址" spellcheck="false" autocomplete="off">
+        <div class="input-tools">
+          <button class="mini-btn" data-action="simulate-paste">${icon('clipboard', 'xs')} 从剪贴板粘贴</button>
+          <button class="mini-btn" data-action="open-permission">${icon('scan', 'xs')} 扫码 / 相册</button>
+        </div>
+        <div class="info-strip">${icon('link', 'sm')}<span><strong>不知道是哪一种？</strong> 只要是你拿到的订阅链接，就先从这里粘贴；失败时我们会保留地址并给出原因。</span></div>
+        <div class="p-section-label">接下来会发生什么</div>
+        <div class="check-list" style="margin-top:0">
+          <div class="check-row"><span class="check-symbol">1</span><span>连接并读取配置</span><span class="check-side">不发账号</span></div>
+          <div class="check-row"><span class="check-symbol">2</span><span>识别仓库与可用片源</span><span class="check-side">只看候选</span></div>
+          <div class="check-row"><span class="check-symbol">3</span><span>抽样确认一条线路连通</span><span class="check-side">约 8 秒内</span></div>
+        </div>
+        <div class="p-actions"><button class="p-primary" data-action="begin-check">读取并检测</button><button class="p-plain" data-action="back-method">换一种接入方式</button></div>
+        <div class="p-fine" style="margin-top:10px">配置地址可能含访问令牌，RR影视不会写入日志</div>`;
+    }
+
+    function renderConfigure() {
+      const form = state.method === 'emby' ? renderEmbyForm() : state.method === 'cms' ? renderCMSForm() : renderLinkForm();
+      const permission = state.permission ? `<div class="phone-overlay" role="dialog" aria-modal="true" aria-label="相机权限说明">
+        <div class="phone-sheet">
+          <div class="sheet-icon">${icon('scan')}</div>
+          <b>允许 RR影视访问相机？</b>
+          <p>只用于扫描你提供的配置二维码。不扫码也可以继续粘贴链接。</p>
+          <div class="sheet-actions">
+            <button class="p-primary" data-action="permission-allow">允许并打开扫码</button>
+            <button class="p-secondary" data-action="permission-deny">暂不授权，手动输入</button>
+          </div>
+        </div>
+      </div>` : '';
+      return `${statusBar()}<div class="p-scroll">${form}</div>${permission}`;
+    }
+
+    function renderChecking() {
+      const phase = Number(state.check);
+      const methodLabel = state.method === 'emby' ? '登录 Emby 并读取媒体库' : state.method === 'cms' ? '读取 CMS 接口' : '读取 TVBox 配置';
+      const rows = [
+        { label: methodLabel, active: '正在连接…', done: phase >= 1 ? '已读取' : '', doneText: phase >= 1 ? '完成' : '' },
+        { label: state.method === 'emby' ? '确认账号与服务器响应' : '发现配置里的仓库', active: '读取中…', done: phase >= 2 ? '识别完成' : '', doneText: phase >= 2 ? '2 个仓库' : '' },
+        { label: '抽样检测最靠前的候选线路', active: '检测中…', done: phase >= 3 ? '已通过' : '', doneText: phase >= 3 ? '86 ms' : '' }
+      ];
+      const rowsHTML = rows.map((row, i) => {
+        const status = i < phase ? 'done' : i === phase ? 'active' : '';
+        const symbol = i < phase ? '✓' : i === phase ? '<span class="spinner"></span>' : String(i + 1);
+        const side = i < phase ? row.doneText : i === phase ? (row.active || '等待') : '等待';
+        return `<div class="check-row ${status}"><span class="check-symbol">${symbol}</span><span>${row.label}</span><span class="check-side">${side}</span></div>`;
+      }).join('');
+      const message = phase === 0 ? '正在读取配置。地址只用于这次请求。' :
+        phase === 1 ? '已读到配置，正在确认哪些仓库能运行。' :
+        phase === 2 ? '已发现可用仓库，只抽样前 3 条候选。' :
+        '正在确认第一条候选是否真的响应。';
+      return `${statusBar()}
+        <div class="p-scroll">
+          <div class="p-topline"><button class="p-back" data-action="cancel-check" aria-label="取消">${icon('back')}</button><span class="p-step">3 / 4 · 验证中</span></div>
+          <div class="p-progress"><i class="on"></i><i class="on"></i><i class="on"></i><i></i></div>
+          <div class="p-h1 small">正在确认能不能用</div>
+          <p class="p-lead">只抽样前 3 条，其余会在后台继续检测。你不用在这里等全部完成。</p>
+          <div class="check-list">${rowsHTML}</div>
+          <div class="info-strip">${icon('shield', 'sm')}<span>${message}</span></div>
+          <div class="p-actions"><button class="p-plain" data-action="cancel-check">取消这次检测</button></div>
+          ${state.failure === 'simulate' ? '<button class="p-plain" data-action="force-fail" style="color:#777780">（原型控制）这次改走失败态</button>' : '<button class="p-plain" data-action="force-network-fail" style="color:#777780">（原型控制）模拟线路超时</button>'}
+        </div>`;
+    }
+
+    function renderResult() {
+      const isEmby = state.method === 'emby';
+      const isCMS = state.method === 'cms';
+      const title = isEmby ? 'Emby 已连接' : isCMS ? '接口可以使用' : '已找到可用片源';
+      const lead = isEmby ? '账号有效，媒体库已读取。下面这条线路已通过本次连通检查。' : isCMS ? '接口返回了可运行数据，并已通过本次抽样检查。' : '从配置里优先选了响应更快的线路。其余仓库已保留，之后可以随时切换。';
+      const first = state.selectedRepo === 0;
+      return `${statusBar()}
+        <div class="p-scroll">
+          <div class="p-topline"><button class="p-back" data-action="cancel-check" aria-label="返回修改">${icon('back')}</button><span class="p-step">3 / 4 · 验证完成</span></div>
+          <div class="p-progress"><i class="on"></i><i class="on"></i><i class="on"></i><i></i></div>
+          <div class="result-badge">${icon('check')}</div>
+          <div class="p-h1 small">${title}</div>
+          <p class="p-lead">${lead}</p>
+          <div class="p-section-label">选择接下来使用的线路</div>
+          ${isCMS ? `<button class="repo-card selected" data-action="select-repo" data-repo="0">
+            <span class="radio"></span><span><b>当前 CMS 接口</b><small>1 个接口 · 已通过连通检查</small></span><span class="latency">86 ms</span>
+          </button>` : `<button class="repo-card ${first ? 'selected' : ''}" data-action="select-repo" data-repo="0">
+            <span class="radio"></span><span><b>${isEmby ? '家庭媒体库' : '星河线路'} ${first ? '<span class="recommend-badge">推荐</span>' : ''}</b><small>${isEmby ? 'Movies · TV Shows · 本次已连通' : '114 个片源可调用 · 本次已连通'}</small></span><span class="latency">86 ms</span>
+          </button>
+          <button class="repo-card ${!first ? 'selected' : ''}" data-action="select-repo" data-repo="1">
+            <span class="radio"></span><span><b>${isEmby ? '备用媒体库地址' : '备用线路'} ${!first ? '<span class="recommend-badge">已选</span>' : ''}</b><small>${isEmby ? '同一服务器 · 另一个入口' : '48 个片源可调用 · 未参与本次抽样'}</small></span><span class="latency">152 ms</span>
+          </button>`}
+          <div class="inline-note">${isEmby ? '凭据已存入本机 Keychain；后续登录状态会比密码更常用。' : '“本次已连通”来自刚才的抽样响应；“可调用”来自配置能力判断。其余候选会在后台继续复检。'}</div>
+          <div class="p-actions">
+            <button class="p-primary" data-action="commit-result">使用这条线路 · 继续</button>
+            <button class="p-plain" data-action="cancel-check">换一个地址 / 方式</button>
+          </div>
+          <div class="p-fine">确认后才会写入配置；现在返回不会留下半成品</div>
+        </div>`;
+    }
+
+    function renderFailure() {
+      const network = state.failure === 'network' || state.failure === 'simulate';
+      const title = network ? '配置读到了，但暂时连不上' : '这份配置无法识别';
+      const lead = network ? '可能是当前网络访问不到站点，或线路暂时不可达。你的地址还保留在这里，其他本地数据没有变化。' : '返回内容不是 RR影视支持的 TVBox / CMS 配置。可以检查是否少了协议头，或换一个地址再试。';
+      return `${statusBar()}
+        <div class="p-scroll">
+          <div class="p-topline"><button class="p-back" data-action="cancel-check" aria-label="返回修改">${icon('back')}</button><span class="p-step">3 / 4 · 还需要一步</span></div>
+          <div class="p-progress"><i class="on"></i><i class="on"></i><i class="on" style="background:#e7b957"></i><i></i></div>
+          <div class="result-badge ${network ? 'warn' : 'fail'}">${icon('alert')}</div>
+          <div class="p-h1 small">${title}</div>
+          <p class="p-lead">${lead}</p>
+          <div class="inline-note warn">${network ? '<b>没有写入这份配置。</b> 可以先重试；如果站点长期不可用，也可以保存为“待验证”，之后在片源页重新检测。' : '<b>没有写入这份配置。</b> 建议回到上一页修改地址；不确定格式时，可选择“配置地址 / 二维码”由 App 自动识别。'}</div>
+          <div class="p-actions">
+            <button class="p-primary" data-action="retry-check">${network ? '重新检测' : '重新读取'}</button>
+            <button class="p-secondary" data-action="cancel-check">返回修改地址</button>
+            ${network ? '<button class="p-plain" data-action="save-unverified">先保存，稍后再试</button>' : ''}
+          </div>
+          <div class="p-fine" style="margin-top:12px">技术细节已留在诊断日志；这里只显示可行动的原因</div>
+        </div>`;
+    }
+
+    function renderVerify() {
+      if (Number.isInteger(state.check)) return renderChecking();
+      if (state.check === 'result') return renderResult();
+      if (state.check === 'fail') return renderFailure();
+      return renderConfigure();
+    }
+
+    function renderReady() {
+      const restored = state.restored;
+      const warn = state.degraded;
+      return `${statusBar()}
+        <div class="p-scroll">
+          <div class="p-topline"><button class="p-back" data-action="ready-back" aria-label="返回">${icon('back')}</button><span class="p-step">4 / 4 · 最后一步</span></div>
+          <div class="p-progress"><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i></div>
+          <div class="ready-hero">
+            <div class="ready-ring" style="${warn ? 'color:#e7b957;border-color:rgba(231,185,87,.28);background:rgba(231,185,87,.08);box-shadow:none' : ''}">${icon(warn ? 'alert' : 'check')}</div>
+            <div class="p-h1 small" style="margin-bottom:7px">${restored ? '备份已恢复' : warn ? '配置已保存，稍后再验证' : '片源已接入'}</div>
+            <p class="p-lead">${restored ? '收藏、观看记录与设置已经回到本机。若有未包含凭据的 Emby，之后登录一次即可。' : warn ? '这次没等到线路响应，可能是网络或站点暂时不可用。进入首页后还能重新检测和换源。' : '推荐线路已通过本次连通检查。剩下的，只差决定首页怎么逛。'}</p>
+          </div>
+          <div class="p-section-label">首页想怎么逛？<span style="text-transform:none;letter-spacing:0;float:right;color:#5e5e67">之后可在设置修改</span></div>
+          <button class="style-card ${state.style === 'classic' ? 'selected' : ''}" data-action="style-classic">
+            <span class="style-prev classic"><span class="pv-hero"></span><span class="pv-row"><i></i><i></i><i></i><i></i></span></span>
+            <span><b>经典首页 <span class="recommend-badge">推荐</span></b><small>打开就看一个片源的轻量信息流，少依赖、更快到达内容。</small></span>
+            <span class="check-dot">${state.style === 'classic' ? icon('check', 'xs') : ''}</span>
+          </button>
+          <button class="style-card ${state.style === 'poster' ? 'selected' : ''}" data-action="style-poster">
+            <span class="style-prev wall"><i></i><i></i><i></i><i></i><i></i><i></i></span>
+            <span><b>精选海报墙</b><small>豆瓣、TMDB、IMDb 等组成的推荐页，适合逛榜单和发现作品。</small></span>
+            <span class="check-dot">${state.style === 'poster' ? icon('check', 'xs') : ''}</span>
+          </button>
+          ${state.style === 'poster' && !restored ? '<div class="inline-note">先以豆瓣内容为主。TMDB / Trakt 凭据之后可在“数据源与凭据”补充，不是进入首页的前提。</div>' : ''}
+          ${restored ? '<div class="inline-note">备份恢复属于覆盖当前数据；若在已有内容的设备上操作，会先展示覆盖确认。</div>' : ''}
+          <div class="p-actions">
+            <button class="p-primary" data-action="finish-ready">进入首页 · 开始找片</button>
+          </div>
+          <div class="p-fine"><button class="p-plain" data-action="finish-ready" style="min-height:26px;padding:3px">先用默认，稍后再选</button></div>
+        </div>`;
+    }
+
+    function coachCard() {
+      return `<div class="coach-card">
+        <div class="coach-head"><span>第一次进来，从一张海报开始</span><button class="coach-close" data-action="dismiss-tip" aria-label="关闭提示">${icon('close', 'sm')}</button></div>
+        <div class="coach-steps">
+          <div class="coach-step"><b>01</b>点开一张海报</div>
+          <div class="coach-step"><b>02</b>自动跨源找线路</div>
+          <div class="coach-step"><b>03</b>选一条开始播放</div>
+        </div>
+      </div>`;
+    }
+
+    function renderHomeMock(wall) {
+      return `${statusBar()}
+      <div class="p-scroll with-homebar">
+        <div class="home-top">
+          <span class="home-title">${wall ? '发现' : '影视'}</span>
+          <span class="source-chip"><i></i>${state.degraded ? '待验证线路' : wall ? '星河线路' : '星河TVBox'}</span>
+        </div>
+        ${state.tipHome ? coachCard() : ''}
+        ${state.degraded ? `<div class="inline-note warn" style="margin:0 0 12px">当前线路暂未验证连通。<b>重新检测</b> 或 <b>换一条线路</b>，不用重走引导。</div>` : ''}
+        ${wall ? `<div class="pill-row"><span class="on">精选</span><span>电影</span><span>剧集</span><span>动漫</span></div>` : `<div class="pill-row"><span class="on">推荐</span><span>电影</span><span>电视剧</span><span>动漫</span></div>`}
+        <div class="hero-poster ${wall ? 'wall' : ''}" data-action="open-detail" role="button" tabindex="0" aria-label="打开演示影片《海边的放映机》">
+          <div class="hero-copy"><span class="demo-badge">演示内容 · 非真实片库</span><b>海边的放映机</b><small>${wall ? '豆瓣 8.7 · 2026 · 剧情 / 冒险' : '2026 · 剧情 · 本周推荐'}</small></div>
+          <div class="poster-cover"></div>
+        </div>
+        <div class="shelf-head"><b>${wall ? '正在热映' : '最近热门'}</b><span>查看全部 ›</span></div>
+        <div class="poster-row">
+          <div class="mini-poster p1" data-action="open-detail" role="button" tabindex="0"><span>零点<br>航线</span></div>
+          <div class="mini-poster p2" data-action="open-detail" role="button" tabindex="0"><span>雾城<br>来信</span></div>
+          <div class="mini-poster p3" data-action="open-detail" role="button" tabindex="0"><span>夏日<br>终章</span></div>
+          <div class="mini-poster p4" data-action="open-detail" role="button" tabindex="0"><span>星尘<br>邮局</span></div>
+        </div>
+        <div class="shelf-head"><b>${wall ? '一周口碑榜' : '继续探索'}</b><span>换一批 ↻</span></div>
+        <div class="poster-row">
+          <div class="mini-poster p2"><span>第七<br>码头</span></div>
+          <div class="mini-poster p3"><span>玻璃<br>花园</span></div>
+          <div class="mini-poster p1"><span>北方<br>慢车</span></div>
+          <div class="mini-poster p4"><span>潮汐<br>之后</span></div>
+        </div>
+        <div class="p-fine">片名为界面演示占位，不代表 App 内置内容</div>
+      </div>${bottomHomebar()}`;
+    }
+
+    function renderEmptyHome() {
+      return `${statusBar()}
+      <div class="p-scroll with-homebar">
+        <div class="home-top"><span class="home-title">影视</span><span class="source-chip"><i style="background:#777780;box-shadow:none"></i>添加片源</span></div>
+        <div class="empty-home">
+          <div class="empty-icon">${icon('film')}</div>
+          <b>先接入一个片源</b>
+          <p>RR影视不附带内容。接入你自己的配置后，海报和播放线路会出现在这里。</p>
+          <div class="p-actions" style="margin-top:0">
+            <button class="p-primary" data-action="empty-start">接入我的片源</button>
+            <button class="p-secondary" data-action="welcome-restore">已有备份？恢复</button>
+          </div>
+        </div>
+      </div>${bottomHomebar()}`;
+    }
+
+    function renderHome() {
+      if (state.skipped || (state.restored && state.degraded)) return renderEmptyHome();
+      return renderHomeMock(state.style === 'poster');
+    }
+
+    function renderDetail() {
+      if (state.playing) return renderPlayer();
+      return `<div class="detail-screen">
+        <div class="detail-visual">
+          <div class="sun"></div><div class="wave"></div>
+          <div class="detail-nav">
+            <button class="glass-btn" data-action="back-home" aria-label="返回首页">${icon('back', 'sm')}</button>
+            <button class="glass-btn" data-action="noop" aria-label="收藏">${icon('spark', 'sm')}</button>
+          </div>
+        </div>
+        ${statusBar(true)}
+        <div class="detail-body">
+          <span class="demo-badge">演示内容 · 非真实片库</span>
+          <div class="detail-title">海边的放映机</div>
+          <div class="detail-meta">2026 · 剧情 / 冒险 · 全 12 集</div>
+          <div class="score-row"><span class="score">豆瓣 8.7</span><span>·</span><span>本周口碑榜</span></div>
+          <div class="resolve-card">
+            <div class="resolve-head"><b>已为你找到播放线路</b><span>3 条可选</span></div>
+            <div class="source-line"><span class="line-icon">${icon('play', 'sm')}</span><span><b>星河线路 · 推荐</b><small>1080P · 第 1 集</small></span><span class="latency">86 ms</span></div>
+            <div class="source-line"><span class="line-icon" style="background:rgba(255,255,255,.06);color:#a5a5ae">${icon('play', 'sm')}</span><span><b>备用线路</b><small>720P · 第 1 集</small></span><span class="latency" style="color:#8a8a93">已备好</span></div>
+          </div>
+          <button class="p-primary" data-action="start-play">${icon('play', 'sm')}　播放 · 第 1 集</button>
+          <p class="p-fine" style="margin:11px 0 0">若这条线路失败，会自动尝试一条健康备用线路</p>
+          <div class="info-strip">${icon('shield', 'sm')}<span>自动找源仍由现有详情页逻辑完成；引导只负责说明“现在在做什么”。</span></div>
+        </div>
+      </div>`;
+    }
+
+    function renderPlayer() {
+      return `<div class="player-screen">
+        <div class="player-bg"></div>
+        ${statusBar(true)}
+        <div class="player-top">
+          <button class="glass-btn" data-action="stop-play" aria-label="返回详情">${icon('back', 'sm')}</button>
+          <div class="player-name" style="text-align:center"><b>海边的放映机</b><small>第 1 集 · 星河线路 · 演示播放</small></div>
+          <span style="width:34px"></span>
+        </div>
+        <div class="player-center"><button class="play-round" data-action="noop" aria-label="暂停或继续">${icon('pause')}</button></div>
+        <div class="player-bottom">
+          ${state.tipPlayer ? `<div class="player-tip"><span>${icon('spark', 'xs')}　双击快进 10 秒 · 长按 2× 倍速</span><button data-action="dismiss-tip" aria-label="关闭播放手势提示">${icon('close', 'xs')}</button></div>` : ''}
+          <div class="progress-row"><span>00:08</span><div class="progress-line"></div><span>01:40</span></div>
+          <div class="player-controls"><span>${icon('sliders', 'xs')} 播放设置</span><span>1×　${icon('cast', 'xs')} 投屏</span></div>
+        </div>
+      </div>`;
+    }
+
+    function renderPhone() {
+      switch (state.stage) {
+        case 0: return renderWelcome();
+        case 1: return renderMethod();
+        case 2: return renderVerify();
+        case 3: return renderReady();
+        case 4: return renderHome();
+        case 5: return renderDetail();
+        default: return renderWelcome();
+      }
+    }
+
+    function renderAnnotation() {
+      const a = ANNOTATIONS[state.stage];
+      annotation.innerHTML = `
+        <div class="ann-overline"><span class="ann-index">SCENE ${String(state.stage + 1).padStart(2, '0')}</span><span class="ann-line"></span><span class="ann-label">${['Welcome', 'Intent', 'Connect + Verify', 'Ready', 'Handoff', 'First Win'][state.stage]}</span></div>
+        <h3>${a.title}</h3>
+        <p class="ann-goal">${a.goal}</p>
+        <div class="ann-block">
+          <div class="ann-block-title">交互规则 / UX</div>
+          <ul>${a.rules.map(x => `<li>${x}</li>`).join('')}</ul>
+        </div>
+        <div class="ann-block ann-tech">
+          <div class="ann-block-title">技术钩子 / IOS</div>
+          <ul>${a.tech.map(x => `<li>${x}</li>`).join('')}</ul>
+        </div>
+        <div class="accept"><span>${icon('check', 'sm')}</span><span><b>验收信号：</b>${a.accept}</span></div>
+      `;
+    }
+
+    function render() {
+      phoneScreen.innerHTML = renderPhone();
+      tabs.forEach((tab, i) => {
+        const active = i === state.stage;
+        tab.classList.toggle('active', active);
+        tab.setAttribute('aria-selected', active ? 'true' : 'false');
+      });
+      sceneDots.innerHTML = Array.from({ length: 6 }, (_, i) => `<i class="${i === state.stage ? 'on' : ''}"></i>`).join('');
+      renderAnnotation();
+      if (state.toast) {
+        let toast = phoneScreen.querySelector('.proto-toast');
+        if (!toast) {
+          toast = document.createElement('div');
+          toast.className = 'proto-toast';
+          toast.style.cssText = 'position:absolute;z-index:95;left:50%;bottom:84px;transform:translateX(-50%);white-space:nowrap;padding:9px 13px;border-radius:999px;background:rgba(34,34,40,.96);border:1px solid rgba(255,255,255,.14);color:#f4f4f6;font-size:10.5px;box-shadow:0 12px 28px rgba(0,0,0,.45)';
+          phoneScreen.appendChild(toast);
+        }
+        toast.textContent = state.toast;
+      }
+    }
+
+    function readInputs() {
+      const configInput = document.getElementById('configInput');
+      if (configInput) state.input = configInput.value;
+      const cmsInput = document.getElementById('cmsInput');
+      if (cmsInput) state.cmsInput = cmsInput.value;
+      const embyHost = document.getElementById('embyHost');
+      if (embyHost) state.embyHost = embyHost.value;
+      const embyName = document.getElementById('embyName');
+      if (embyName) state.embyName = embyName.value;
+      const embyPass = document.getElementById('embyPass');
+      if (embyPass) state.embyPass = embyPass.value;
+    }
+
+    phoneScreen.addEventListener('click', (event) => {
+      const el = event.target.closest('[data-action]');
+      if (!el) return;
+      const action = el.dataset.action;
+      if (action === 'noop') return;
+      readInputs();
+      if (action === 'welcome-start') { state.skipped = false; state.restored = false; go(1); return; }
+      if (action === 'welcome-restore') { state.restored = true; state.degraded = false; state.skipped = false; state.style = 'classic'; go(3); return; }
+      if (action === 'welcome-skip') { state.skipped = true; state.tipHome = false; state.playing = false; go(4); return; }
+      if (action === 'empty-start') { state.skipped = false; state.restored = false; go(0); return; }
+      if (action === 'back-welcome') { go(0); return; }
+      if (action === 'method-link') { state.method = 'link'; state.check = 'idle'; go(2); return; }
+      if (action === 'method-emby') { state.method = 'emby'; state.check = 'idle'; go(2); return; }
+      if (action === 'method-cms') { state.method = 'cms'; state.check = 'idle'; go(2); return; }
+      if (action === 'method-backup') { state.restored = true; state.skipped = false; state.degraded = false; state.style = 'classic'; go(3); return; }
+      if (action === 'back-method') { state.check = 'idle'; state.permission = false; go(1); return; }
+      if (action === 'simulate-paste') { state.input = 'https://demo.rrvideo.invalid/tvbox.json'; render(); showToast('已粘贴演示配置地址'); return; }
+      if (action === 'open-permission') { state.permission = true; render(); return; }
+      if (action === 'permission-allow') { state.permission = false; render(); showToast('扫码结果：已填入演示配置地址'); return; }
+      if (action === 'permission-deny') { state.permission = false; render(); showToast('未授权相机，仍可手动粘贴'); return; }
+      if (action === 'begin-check') { state.failure = 'none'; beginCheck(); return; }
+      if (action === 'cancel-check') { clearTimers(); state.check = 'idle'; state.stage = 2; state.permission = false; render(); return; }
+      if (action === 'force-fail') { state.failure = 'simulate'; render(); return; }
+      if (action === 'force-network-fail') { state.failure = 'network'; render(); return; }
+      if (action === 'retry-check' || action === 'cancel-check' && state.check === 'fail') { state.failure = 'none'; beginCheck(); return; }
+      if (action === 'select-repo') { state.selectedRepo = Number(el.dataset.repo); render(); return; }
+      if (action === 'commit-result') { state.restored = false; state.degraded = false; go(3); return; }
+      if (action === 'save-unverified') { state.restored = false; state.degraded = true; state.style = 'classic'; go(3); return; }
+      if (action === 'style-classic') { state.style = 'classic'; render(); return; }
+      if (action === 'style-poster') { state.style = 'poster'; render(); return; }
+      if (action === 'ready-back') { go(2); return; }
+      if (action === 'finish-ready') { state.tipHome = true; state.skipped = false; go(4); return; }
+      if (action === 'dismiss-tip') { if (state.stage === 5) state.tipPlayer = false; else state.tipHome = false; render(); return; }
+      if (action === 'open-detail') { state.playing = false; go(5); return; }
+      if (action === 'back-home') { go(4); return; }
+      if (action === 'start-play') { state.playing = true; state.tipPlayer = true; render(); return; }
+      if (action === 'stop-play') { state.playing = false; render(); return; }
+    });
+
+    phoneScreen.addEventListener('keydown', (event) => {
+      if ((event.key === 'Enter' || event.key === ' ') && event.target.matches('[role="button"][data-action]')) {
+        event.preventDefault();
+        event.target.click();
+      }
+    });
+
+    tabs.forEach(tab => tab.addEventListener('click', () => {
+      clearTimers();
+      state.stage = Number(tab.dataset.tab);
+      state.check = 'idle';
+      state.permission = false;
+      state.playing = false;
+      state.toast = '';
+      if (state.stage === 4) { state.skipped = false; state.restored = false; state.degraded = false; state.tipHome = true; }
+      if (state.stage === 3) { state.restored = false; state.degraded = false; }
+      render();
+    }));
+    document.getElementById('prevScene').addEventListener('click', () => {
+      clearTimers(); state.toast = ''; state.stage = Math.max(0, state.stage - 1); state.check = 'idle'; state.playing = false; render();
+    });
+    document.getElementById('nextScene').addEventListener('click', () => {
+      clearTimers(); state.toast = ''; state.stage = Math.min(5, state.stage + 1); state.check = 'idle'; state.playing = false; render();
+    });
+
+    render();
+  </script>
+</body>
+</html>
