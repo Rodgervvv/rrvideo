@@ -325,8 +325,7 @@ struct AppSettings: Codable, Hashable, Sendable {
     var preferredGenres: [String] = []
 
     // MARK: - 海报墙（2026-12-05 v2）
-    /// 新版首页开关（默认关；关闭时使用经典单源首页）。
-    var posterWallEnabled: Bool = false
+    var posterWallEnabled: Bool = true
     /// 海报墙口味：内容形态 / 题材 / 年代 / 地区 / 不想看。
     var tasteProfile: TasteProfile = TasteProfile()
     /// 海报墙数据源开关。
@@ -387,7 +386,7 @@ struct AppSettings: Codable, Hashable, Sendable {
         autoSourceFallback = (try? container.decodeIfPresent(Bool.self, forKey: .autoSourceFallback)) ?? true
         probeOnWiFiOnly = (try? container.decodeIfPresent(Bool.self, forKey: .probeOnWiFiOnly)) ?? false
         preferredGenres = (try? container.decodeIfPresent([String].self, forKey: .preferredGenres)) ?? []
-        posterWallEnabled = (try? container.decodeIfPresent(Bool.self, forKey: .posterWallEnabled)) ?? false
+        posterWallEnabled = (try? container.decodeIfPresent(Bool.self, forKey: .posterWallEnabled)) ?? true
         tasteProfile = (try? container.decodeIfPresent(TasteProfile.self, forKey: .tasteProfile)) ?? TasteProfile()
         imdbChartsEnabled = (try? container.decodeIfPresent(Bool.self, forKey: .imdbChartsEnabled)) ?? true
         aniListEnabled = (try? container.decodeIfPresent(Bool.self, forKey: .aniListEnabled)) ?? true

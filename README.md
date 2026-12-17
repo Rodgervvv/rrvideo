@@ -11,7 +11,7 @@
 
 [![iOS 17+](https://img.shields.io/badge/iOS-17%2B-FF6A00?style=flat-square&logo=apple&logoColor=white)](https://developer.apple.com/ios/)
 [![SwiftUI](https://img.shields.io/badge/SwiftUI-FF6A00?style=flat-square&logo=swift&logoColor=white)](https://developer.apple.com/xcode/swiftui/)
-[![Version](https://img.shields.io/badge/v3.0.8-build%2013-FF6A00?style=flat-square)](ios/RRVideo/Resources/Info.plist)
+[![Version](https://img.shields.io/badge/v3.1.0-build%2014-FF6A00?style=flat-square)](ios/RRVideo/Resources/Info.plist)
 [![Portfolio project](https://img.shields.io/badge/Portfolio%20project-1F6FEB?style=flat-square)](#项目定位)
 [![Built-in sources](https://img.shields.io/badge/built--in%20sources-0-2EA043?style=flat-square)](#支持的配置)
 [![License](https://img.shields.io/badge/license-MIT-3DA639?style=flat-square)](LICENSE)
@@ -37,7 +37,7 @@ RR影视是一个**作品集项目**：把分散在多个采集站里的内容�
 
 ## 功能亮点
 
-- **海报墙与经典首页** — 默认是轻量的经典单源首页；在设置里开启「新版首页」后，切换为豆瓣 / TMDB / IMDb / AniList 组成的精选海报墙。
+- **海报墙与经典首页** — 默认开启新版首页，顶部可直接浏览自己的片库，下方是豆瓣 / TMDB / IMDb / AniList 推荐。可在设置切换经典单源首页。
 - **多源聚合与健康排序** — 一份 TVBox 配置可以带多个采集站；导入时解析、测速，失效源自动降权，播放失败时按健康度换源。
 - **全源搜索与详情找源** — 首页右上角搜索会跨源聚合结果；点开影片后详情页自动寻找可播放线路，也可以手动选源。
 - **原生播放与投屏** — AVPlayer / VLC 双内核，支持续播、自动连播、倍速；AirPlay 与 DLNA 两种投屏方式，手机可以当遥控器。
@@ -48,8 +48,8 @@ RR影视是一个**作品集项目**：把分散在多个采集站里的内容�
 
 | 模式 | 入口 | 适合谁 |
 | --- | --- | --- |
-| **经典首页（默认）** | 启动后直接看到 | 只想快速看一个片源的信息流，功能更轻 |
-| **新版海报墙** | 设置 → 内容与推荐 → 新版首页 | 想逛榜单、按口味发现作品；首页图展示的是这个模式 |
+| **新版海报墙（默认）** | 添加片源后直接看到 | 从自己的片库播放，也能逛榜单和发现作品 |
+| **经典首页** | 设置 → 内容与推荐 → 关闭「新版首页」 | 只看当前片源的单源信息流 |
 
 海报墙的编辑栏目由 `HomeCatalog` 编排，当前包括一周口碑榜、正在热映、年度 / 近期高分、
 剧集与综艺推荐、IMDb 热门、TMDB 趋势、当季新番、豆瓣 Top 250 等；具体行数会随数据源开关和可用内容变化。
@@ -79,15 +79,11 @@ open RRVideo.xcodeproj
 
 ### 2 · 接入你自己的片源
 
-打开 App，进入 **设置 → 片源与配置 → 添加片源**，按你的配置类型选择：
+复制你的 TVBox 配置链接，打开 App，依次点 **添加片源 → 粘贴**（系统粘贴按钮）。
+点「粘贴」后会自动连接，成功即打开片库；失败会保留链接，可以直接重试或修改。
 
-- **TVBox 订阅**：粘贴配置地址，自动解析多仓和采集站；
-- **CMS 接口**：添加单个 JSON / XML 采集接口；
-- **Emby 服务器**：填服务器地址、账号和密码；
-- **扫码添加**：扫描或从相册识别配置二维码。
-
-导入后，App 会拉取配置、枚举采集站并做健康检查，默认源会按可用性和速度排序。
-配置和 Emby 凭据仅保存在本机。
+你也可以手动输入链接、扫码，或在 **其他方式** 中接入 CMS、Emby 或恢复备份。
+之后可以在 **设置 → 片源与配置** 中继续添加和管理。配置和 Emby 凭据仅保存在本机。
 
 ### 3 · 找到线路并开始播放
 

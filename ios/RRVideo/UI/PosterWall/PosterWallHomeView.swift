@@ -12,6 +12,7 @@ struct PosterWallHomeView: View {
     @EnvironmentObject private var store: AppStore
     @EnvironmentObject private var router: AppRouter
     @EnvironmentObject private var dialogs: DialogCenter
+    @State private var libraryRefresh = 0
     // ★与「为你推荐」详情页共用同一个模型（推荐池与排序在那里定义）。
     @ObservedObject private var model = PosterWallModel.shared
 
@@ -27,7 +28,10 @@ struct PosterWallHomeView: View {
                 .padding(.vertical, 12)
                 .padding(.bottom, 28)
             }
-            .refreshable { await model.refreshFeatured(settings: store.settings, key: featuredTaskKey) }
+            .refreshable {
+                libraryRefresh += 1
+                await model.refreshFeatured(settings: store.settings, key: featuredTaskKey)
+            }
         }
         .navigationTitle("发现")
         .navigationBarTitleDisplayMode(.inline)
@@ -76,6 +80,10 @@ struct PosterWallHomeView: View {
 
     private var featuredContent: some View {
         VStack(alignment: .leading, spacing: 16) {
+            if let configID = store.activeConfigID, let site = store.activeSite, site.isPlayableSource {
+                let selection = SourceLibraryShelf.Selection(configID: configID, site: site)
+                SourceLibraryShelf(selection: selection, refresh: libraryRefresh).id(selection)
+            }
             if let hero = model.heroWork {
                 heroCard(hero)
             }
@@ -211,5 +219,90 @@ struct PosterWallHomeView: View {
     /// 点海报：直接进目录详情页，由详情页自己搜索可播放源。
     private func open(_ work: CatalogWork) {
         router.push(.catalogDetail(work))
+    }
+}
+
+private struct SourceLibraryShelf: View {
+    struct Selection: Hashable {
+        let configID: UUID
+        let site: Site
+    }
+
+    let selection: Selection
+    let refresh: Int
+    @EnvironmentObject private var store: AppStore
+    @EnvironmentObject private var router: AppRouter
+    @State private var movies: [Movie]?
+    @State private var failed = false
+    @State private var retry = 0
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("我的片库").font(.headline)
+                        .accessibilityIdentifier("source-library-title")
+                    Text(selection.site.presentableName)
+                        .font(.caption)
+                        .foregroundStyle(AppTheme.secondary)
+                        .lineLimit(1)
+                }
+                Spacer()
+                Button("全部", systemImage: "chevron.right") {
+                    router.push(.category(CategoryRoute(siteKey: selection.site.key, typeId: "", title: "我的片库")))
+                }
+                .font(.subheadline)
+            }
+            .padding(.horizontal, AppTheme.horizontalPadding)
+
+            if let movies, !movies.isEmpty {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    LazyHStack(alignment: .top, spacing: 10) {
+                        ForEach(movies) { movie in
+                            PosterCard(movie: movie, width: 92) {
+                                var selected = movie
+                                selected.originConfigID = selection.configID
+                                router.push(.detail(selected))
+                            }
+                            .accessibilityIdentifier("library-poster-\(movie.vodId)")
+                        }
+                    }
+                    .padding(.horizontal, AppTheme.horizontalPadding)
+                }
+            } else if failed {
+                Button("重新加载片库", systemImage: "arrow.clockwise") { retry += 1 }
+                    .padding(.horizontal, AppTheme.horizontalPadding)
+            } else if movies != nil {
+                Text("片库暂无影片")
+                    .font(.subheadline)
+                    .foregroundStyle(AppTheme.secondary)
+                    .padding(.horizontal, AppTheme.horizontalPadding)
+            } else {
+                ProgressView()
+                    .frame(maxWidth: .infinity, minHeight: 70)
+            }
+        }
+        .task(id: refresh + retry) { await load() }
+    }
+
+    private func load() async {
+        failed = false
+        do {
+            let entries: [Movie]
+            if let preview = store.takeConnectedPreview(configID: selection.configID, site: selection.site) {
+                entries = preview
+                RLog.onboarding.info("Library shelf rendered quick preview \(entries.count, privacy: .public), cancelled \(Task.isCancelled, privacy: .public)")
+            } else {
+                let page = try await store.sourceService.list(site: selection.site, typeID: "", page: 1,
+                                                              fresh: refresh > 0 || retry > 0)
+                entries = page.list
+                RLog.onboarding.info("Library shelf loaded \(page.list.count, privacy: .public) movies")
+            }
+            guard !Task.isCancelled else { return }
+            var seen = Set<String>()
+            movies = Array(entries.filter { !$0.name.isEmpty && seen.insert($0.id).inserted }.prefix(6))
+        } catch {
+            if !Task.isCancelled { failed = true }
+        }
     }
 }

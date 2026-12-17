@@ -2,6 +2,46 @@ import XCTest
 @testable import RRVideo
 
 final class IOSRegressionTests: XCTestCase {
+    @MainActor
+    func testQuickConnectPublishesNonemptyPreviewAndPersistsConfig() async throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("rrvideo-quick-connect-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        do {
+            _ = try await NetworkClient.shared.fetchText(
+                urlString: "http://127.0.0.1:8799/api.php/provide/vod/",
+                timeout: 1
+            )
+        } catch {
+            throw XCTSkip("需要先启动 ios/scripts/rrmock/server.py")
+        }
+        let store = AppStore(fileStore: AppFileStore(directory: directory))
+        let path = "http://127.0.0.1:8799/onboarding/unit-\(UUID().uuidString)/tvbox.json"
+        try await store.connectTVBox(urlString: path)
+
+        let config = try XCTUnwrap(store.activeConfig)
+        let site = try XCTUnwrap(store.activeSite)
+        XCTAssertEqual(config.sourceURL, path)
+        XCTAssertEqual(site.name, "本地测试片库")
+        let preview = try XCTUnwrap(store.takeConnectedPreview(configID: config.id, site: site))
+        XCTAssertEqual(preview.first?.vodId, "h01")
+        let reloaded = AppFileStore(directory: directory).load()
+        XCTAssertEqual(reloaded.configs.first?.id, config.id)
+        XCTAssertEqual(reloaded.activeSiteKey, site.key)
+    }
+
+    func testPosterWallIsDefaultAndExplicitClassicPreferenceSurvivesLoading() throws {
+        let missing = Data("{}".utf8)
+        let classic = Data(#"{"posterWallEnabled":false}"#.utf8)
+        let decoder = JSONDecoder()
+
+        XCTAssertTrue(AppSettings().posterWallEnabled)
+        XCTAssertTrue(try decoder.decode(AppSettings.self, from: missing).posterWallEnabled)
+        XCTAssertTrue(try decoder.decode(LooseSnapshot.LooseSettings.self, from: missing).settings.posterWallEnabled)
+        XCTAssertFalse(try decoder.decode(AppSettings.self, from: classic).posterWallEnabled)
+        XCTAssertFalse(try decoder.decode(LooseSnapshot.LooseSettings.self, from: classic).settings.posterWallEnabled)
+    }
+
     private func work(_ name: String, _ id: String, year: Int? = 2025,
                       kind: CatalogKind = .movie) -> CatalogWork {
         CatalogMerger.single(CatalogRecord(source: .douban, sourceID: id, title: name,

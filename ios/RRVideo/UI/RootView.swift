@@ -6,48 +6,36 @@ struct RootView: View {
     @EnvironmentObject private var dialogs: DialogCenter
     @EnvironmentObject private var playback: PlaybackHost
 
-    @State private var showSplash = true
-
     /// 只有一级页显示 Tab 栏；推入二级页时收起，返回时弹回。
     private var showTabBar: Bool {
         router.path(for: router.tab).isEmpty
     }
 
     var body: some View {
-        ZStack {
-            TabView(selection: $router.tab) {
-                NavigationStack(path: router.binding(for: .home)) {
-                    HomeView()
-                        .navigationDestination(for: Route.self) { RouteDestination(route: $0) }
-                }
-                .tabItem { Label("影视", systemImage: "film.fill") }
-                .tag(AppRouter.Tab.home)
-
-                NavigationStack(path: router.binding(for: .mine)) {
-                    MineView()
-                        .navigationDestination(for: Route.self) { RouteDestination(route: $0) }
-                }
-                .tabItem { Label("我的", systemImage: "person.crop.circle") }
-                .tag(AppRouter.Tab.mine)
-
-                NavigationStack(path: router.binding(for: .settings)) {
-                    SettingsView()
-                        .navigationDestination(for: Route.self) { RouteDestination(route: $0) }
-                }
-                .tabItem { Label("设置", systemImage: "gearshape.fill") }
-                .tag(AppRouter.Tab.settings)
+        TabView(selection: $router.tab) {
+            NavigationStack(path: router.binding(for: .home)) {
+                HomeView()
+                    .navigationDestination(for: Route.self) { RouteDestination(route: $0) }
             }
-            .tint(AppTheme.accent)
-            .background(
-                TabBarAnimator(isVisible: showTabBar).frame(width: 0, height: 0)
-            )
+            .tabItem { Label("影视", systemImage: "film.fill") }
+            .tag(AppRouter.Tab.home)
 
-            if showSplash {
-                SplashView()
-                    .transition(.opacity)
-                    .zIndex(10)
+            NavigationStack(path: router.binding(for: .mine)) {
+                MineView()
+                    .navigationDestination(for: Route.self) { RouteDestination(route: $0) }
             }
+            .tabItem { Label("我的", systemImage: "person.crop.circle") }
+            .tag(AppRouter.Tab.mine)
+
+            NavigationStack(path: router.binding(for: .settings)) {
+                SettingsView()
+                    .navigationDestination(for: Route.self) { RouteDestination(route: $0) }
+            }
+            .tabItem { Label("设置", systemImage: "gearshape.fill") }
+            .tag(AppRouter.Tab.settings)
         }
+        .tint(AppTheme.accent)
+        .background(TabBarAnimator(isVisible: showTabBar).frame(width: 0, height: 0))
         .overlay(DialogOverlay())
         .overlay {
             if playback.isPlayerTransitioning {
@@ -59,10 +47,6 @@ struct RootView: View {
             guard let error else { return }
             dialogs.showAlert(title: "无法进入播放器", message: error)
             playback.consumePresentationError()
-        }
-        .task {
-            try? await Task.sleep(nanoseconds: 1_350_000_000)
-            withAnimation(.easeInOut(duration: 0.45)) { showSplash = false }
         }
         #if DEBUG
         .task {

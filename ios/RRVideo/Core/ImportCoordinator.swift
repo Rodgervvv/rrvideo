@@ -58,7 +58,7 @@ final class ImportCoordinator: @unchecked Sendable {
         var pending = repos
 
         while !pending.isEmpty {
-            if isCancelled?() == true { break }
+            if Task.isCancelled || isCancelled?() == true { break }
             let batch = Array(pending.prefix(Self.maxConcurrency))
             pending.removeFirst(batch.count)
             let batchReports = await withTaskGroup(of: RepoImportReport.self) { group in

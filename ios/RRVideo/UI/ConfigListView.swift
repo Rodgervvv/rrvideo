@@ -1,4 +1,6 @@
 import SwiftUI
+import UniformTypeIdentifiers
+import UIKit
 
 struct ConfigListView: View {
     @EnvironmentObject private var store: AppStore
@@ -239,6 +241,273 @@ struct ConfigListView: View {
     }
 }
 
+struct QuickAddSourceSheet: View {
+    private enum Alternative: String, Identifiable {
+        case cms, emby
+
+        var id: Self { self }
+    }
+
+    @EnvironmentObject private var store: AppStore
+    @Environment(\.dismiss) private var dismiss
+    @FocusState private var addressFocused: Bool
+    @State private var address = ""
+    @State private var errorText: String?
+    @State private var submission: Task<Void, Never>?
+    @State private var pasteRequest: UUID?
+    @State private var showScanner = false
+    @State private var alternative: Alternative?
+    @State private var alternativeConnected = false
+    @State private var showBackupPicker = false
+    @State private var backup: Data?
+
+    private var isConnecting: Bool { submission != nil || pasteRequest != nil }
+    private var hasAddress: Bool { !address.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 12) {
+                    Text("配置链接")
+                        .font(.subheadline.weight(.medium))
+                    ZStack(alignment: .leading) {
+                        if address.isEmpty {
+                            Text("https://")
+                                .foregroundStyle(AppTheme.tertiary)
+                                .font(.system(size: AppTheme.fsSubtitle))
+                        }
+                        TextField("", text: Binding(
+                            get: { address },
+                            set: { value in
+                                address = value
+                                errorText = nil
+                            }
+                        ))
+                    }
+                    .focused($addressFocused)
+                    .keyboardType(.URL)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .textContentType(.URL)
+                    .submitLabel(.go)
+                    .onSubmit { connect(address) }
+                    .accessibilityLabel("配置链接")
+                    .accessibilityIdentifier("onboarding-address")
+                    .padding(.horizontal, 12)
+                    .frame(minHeight: 46)
+                    .background(AppTheme.surfaceRaised, in: .rect(cornerRadius: AppTheme.radiusControl))
+                    .disabled(isConnecting)
+
+                    if let errorText {
+                        FormErrorBanner(text: errorText)
+                            .accessibilityElement(children: .combine)
+                            .accessibilityIdentifier("onboarding-error")
+                    }
+
+                    connectionButton
+                    alternativeActions
+                }
+                .padding(.horizontal, 20)
+                .padding(.vertical, 12)
+            }
+            .scrollDismissesKeyboard(.interactively)
+            .navigationTitle("添加片源")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("关闭", systemImage: "xmark") {
+                        cancelConnection()
+                        dismiss()
+                    }
+                    .labelStyle(.iconOnly)
+                }
+            }
+        }
+        .presentationDetents([.medium, .large])
+        .presentationDragIndicator(.visible)
+        .onDisappear(perform: cancelConnection)
+        .fullScreenCover(isPresented: $showScanner) {
+            QRScannerScreen { code in
+                if let link = ConfigListView.urlInside(text: code) {
+                    address = link
+                    errorText = nil
+                } else {
+                    errorText = "没有识别到配置链接，可以粘贴或手动输入。"
+                }
+            }
+        }
+        .sheet(item: $alternative, onDismiss: {
+            if alternativeConnected { dismiss() }
+        }) { method in
+            switch method {
+            case .cms: CMSConfigSheet(onAdded: { alternativeConnected = true })
+            case .emby: EmbyConfigSheet(onAdded: { alternativeConnected = true })
+            }
+        }
+        .fileImporter(isPresented: $showBackupPicker, allowedContentTypes: [.json], onCompletion: readBackup)
+        .alert("恢复备份", isPresented: Binding(get: { backup != nil }, set: { if !$0 { backup = nil } })) {
+            Button("恢复", role: .destructive) { restoreBackup() }
+            Button("取消", role: .cancel) { backup = nil }
+        } message: {
+            Text("备份会替换本机的片源、收藏、历史与设置。")
+        }
+    }
+
+    @ViewBuilder
+    private var connectionButton: some View {
+        if isConnecting {
+            HStack(spacing: 8) {
+                ProgressView().tint(.black)
+                Text("正在连接…")
+            }
+            .modifier(QuickConnectionButtonChrome())
+            .accessibilityElement(children: .combine)
+            .accessibilityIdentifier("onboarding-connecting")
+        } else if hasAddress {
+            Button {
+                connect(address)
+            } label: {
+                Text(errorText == nil ? "连接片源" : "重试连接")
+                    .modifier(QuickConnectionButtonChrome())
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("onboarding-connect")
+        } else {
+            PasteButton(supportedContentTypes: [.url, .plainText], payloadAction: loadPaste)
+                .labelStyle(QuickPasteLabelStyle())
+                .buttonBorderShape(.roundedRectangle(radius: AppTheme.radiusControl))
+                .tint(AppTheme.accent)
+                .controlSize(.large)
+                .frame(maxWidth: .infinity, minHeight: 48)
+                .accessibilityLabel("粘贴并连接")
+                .accessibilityIdentifier("onboarding-paste-connect")
+        }
+    }
+
+    private var alternativeActions: some View {
+        HStack(spacing: 24) {
+            Button("扫码", systemImage: "qrcode.viewfinder") { showScanner = true }
+            Menu("其他方式") {
+                Button("Emby 服务器", systemImage: "server.rack") { alternative = .emby }
+                Button("CMS 接口", systemImage: "curlybraces") { alternative = .cms }
+                Button("恢复备份", systemImage: "arrow.down.doc") { showBackupPicker = true }
+            }
+        }
+        .font(.subheadline.weight(.medium))
+        .tint(AppTheme.accent)
+        .frame(maxWidth: .infinity, minHeight: 44)
+        .disabled(isConnecting)
+    }
+
+    private func loadPaste(_ providers: [NSItemProvider]) {
+        guard !isConnecting, let provider = providers.first else { return }
+        let request = UUID()
+        pasteRequest = request
+        addressFocused = false
+        let receive: (String?) -> Void = { value in
+            Task { @MainActor in
+                guard pasteRequest == request else { return }
+                pasteRequest = nil
+                let delivered = value?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                let pasted = delivered.isEmpty
+                    ? UIPasteboard.general.url?.absoluteString ?? UIPasteboard.general.string ?? ""
+                    : delivered
+                guard !pasted.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                    errorText = "剪贴板里没有配置链接。"
+                    return
+                }
+                connect(ConfigListView.urlInside(text: pasted) ?? pasted)
+            }
+        }
+        if provider.canLoadObject(ofClass: URL.self) {
+            _ = provider.loadObject(ofClass: URL.self) { link, _ in receive(link?.absoluteString) }
+        } else {
+            _ = provider.loadObject(ofClass: String.self) { text, _ in receive(text) }
+        }
+    }
+
+    private func connect(_ input: String) {
+        guard !isConnecting else { return }
+        let link = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !link.isEmpty else { return }
+        address = link
+        addressFocused = false
+        errorText = nil
+        submission = Task {
+            defer { submission = nil }
+            do {
+                try await store.connectTVBox(urlString: link)
+                guard !Task.isCancelled else { return }
+                dismiss()
+            } catch {
+                guard !Task.isCancelled else { return }
+                errorText = connectionMessage(error)
+            }
+        }
+    }
+
+    private func cancelConnection() {
+        pasteRequest = nil
+        submission?.cancel()
+    }
+
+    private func connectionMessage(_ error: Error) -> String {
+        guard let issue = error as? RRVideoError else { return "无法保存片源，请重试。" }
+        switch issue {
+        case .invalidURL: return "链接格式有误，请重新检查。"
+        case .transport(let code, _) where code == NSURLErrorTimedOut: return "连接超时，可以重试或修改链接。"
+        case .transport: return "连接失败，请检查网络后重试。"
+        case .http(let code, _): return "配置暂时无法访问（HTTP \(code)），请重试。"
+        case .parse, .emptyResponse: return "未能识别配置，请检查链接。"
+        default: return issue.localizedDescription
+        }
+    }
+
+    private func readBackup(_ result: Result<URL, Error>) {
+        do {
+            let url = try result.get()
+            let scoped = url.startAccessingSecurityScopedResource()
+            defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+            backup = try Data(contentsOf: url)
+        } catch let error as CocoaError where error.code == .userCancelled {
+        } catch {
+            errorText = "无法读取备份，请重新选择。"
+        }
+    }
+
+    private func restoreBackup() {
+        guard let backup else { return }
+        self.backup = nil
+        do {
+            try store.importBackup(backup)
+            dismiss()
+        } catch {
+            errorText = "无法恢复备份，请选择有效的 RR影视备份文件。"
+        }
+    }
+}
+
+private struct QuickConnectionButtonChrome: ViewModifier {
+    func body(content: Content) -> some View {
+        content
+            .font(.headline)
+            .foregroundStyle(.black)
+            .padding(.horizontal, 12)
+            .frame(maxWidth: .infinity, minHeight: 48)
+            .background(AppTheme.accent, in: .rect(cornerRadius: AppTheme.radiusControl))
+    }
+}
+
+private struct QuickPasteLabelStyle: LabelStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        HStack(spacing: 8) {
+            configuration.icon
+            Text("粘贴并连接")
+        }
+        .frame(maxWidth: .infinity)
+    }
+}
+
 // MARK: - 表单基座
 
 private struct ConfigFormShell<Content: View>: View {
@@ -404,6 +673,7 @@ private struct TVBoxConfigSheet: View {
 }
 
 private struct CMSConfigSheet: View {
+    var onAdded: (() -> Void)?
     @EnvironmentObject private var store: AppStore
     @EnvironmentObject private var dialogs: DialogCenter
     @Environment(\.dismiss) private var dismiss
@@ -411,27 +681,42 @@ private struct CMSConfigSheet: View {
     @State private var name = ""
     @State private var url = ""
     @State private var errorText = ""
+    @State private var submission: Task<Void, Never>?
 
     var body: some View {
         ConfigFormShell(title: "CMS 接口") {
             FormField(label: "接口地址", placeholder: "https://example.com/api.php/provide/vod", text: $url)
             FormField(label: "名称", placeholder: "例如：某某资源", text: $name)
-            SubmitButton(title: "添加", loading: false,
+            SubmitButton(title: errorText.isEmpty || onAdded == nil ? "添加" : "重试连接", loading: submission != nil,
                          enabled: !url.trimmingCharacters(in: .whitespaces).isEmpty) {
-                do {
-                    try store.addCMSSource(name: name, apiURL: url)
-                    dismiss()
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
-                        dialogs.showToast("片源已添加", icon: "checkmark.circle")
-                    }
-                } catch {
-                    errorText = error.localizedDescription
-                }
+                guard submission == nil else { return }
+                submission = Task { await submit() }
             }
             if !errorText.isEmpty { FormErrorBanner(text: errorText) }
             Text("自动识别 JSON / XML 接口；若接口需要特殊请求头，可在添加后于配置中调整。")
                 .font(.system(size: AppTheme.fsCaption))
                 .foregroundStyle(AppTheme.tertiary)
+        }
+        .onDisappear { submission?.cancel() }
+    }
+
+    private func submit() async {
+        defer { submission = nil }
+        errorText = ""
+        do {
+            if let onAdded {
+                try await store.connectCMS(urlString: url, name: name)
+                guard !Task.isCancelled else { return }
+                onAdded()
+            } else {
+                try store.addCMSSource(name: name, apiURL: url)
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
+                    dialogs.showToast("片源已添加", icon: "checkmark.circle")
+                }
+            }
+            dismiss()
+        } catch {
+            if !Task.isCancelled { errorText = error.localizedDescription }
         }
     }
 }
@@ -579,6 +864,7 @@ private struct EditConfigSheet: View {
 // MARK: - Emby 表单
 
 private struct EmbyConfigSheet: View {
+    var onAdded: (() -> Void)?
     @EnvironmentObject private var store: AppStore
     @EnvironmentObject private var dialogs: DialogCenter
     @Environment(\.dismiss) private var dismiss
@@ -588,7 +874,7 @@ private struct EmbyConfigSheet: View {
     @State private var account = ""
     @State private var password = ""
     @State private var deviceID = ""
-    @State private var loading = false
+    @State private var submission: Task<Void, Never>?
     @State private var errorText = ""
 
     var body: some View {
@@ -596,31 +882,39 @@ private struct EmbyConfigSheet: View {
             FormField(label: "服务器地址", placeholder: "https://emby.example.com:8920", text: $host)
             FormField(label: "用户名", placeholder: "账号", text: $account)
             FormField(label: "密码", placeholder: "密码", text: $password, secure: true)
-            FormField(label: "设备 ID（可选）", placeholder: "留空自动生成并保持稳定", text: $deviceID)
-            FormField(label: "备注名称（可选）", placeholder: "例如：家庭影院", text: $name)
-            SubmitButton(title: "登录并添加", loading: loading,
+            if onAdded == nil {
+                FormField(label: "设备 ID（可选）", placeholder: "留空自动生成并保持稳定", text: $deviceID)
+                FormField(label: "备注名称（可选）", placeholder: "例如：家庭影院", text: $name)
+            }
+            SubmitButton(title: "登录并添加", loading: submission != nil,
                          enabled: !host.isEmpty && !account.isEmpty) {
-                Task { await submit() }
+                guard submission == nil else { return }
+                submission = Task { await submit() }
             }
             if !errorText.isEmpty { FormErrorBanner(text: errorText) }
             Text("Emby 密码仅保存在本机 Keychain。播放使用服务器返回的 DirectStreamUrl，不做转码。")
                 .font(.system(size: AppTheme.fsCaption))
                 .foregroundStyle(AppTheme.tertiary)
         }
+        .onDisappear { submission?.cancel() }
     }
 
     private func submit() async {
-        loading = true
-        defer { loading = false }
+        defer { submission = nil }
+        errorText = ""
         do {
             try await store.addEmby(name: name, host: host, account: account,
                                     password: password, deviceIDOverride: deviceID)
+            guard !Task.isCancelled else { return }
+            onAdded?()
             dismiss()
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
-                dialogs.showToast("Emby 已连接", icon: "checkmark.circle")
+            if onAdded == nil {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
+                    dialogs.showToast("Emby 已连接", icon: "checkmark.circle")
+                }
             }
         } catch {
-            errorText = error.localizedDescription
+            if !Task.isCancelled { errorText = error.localizedDescription }
         }
     }
 }

@@ -1,4 +1,101 @@
 import XCTest
+import UIKit
+
+final class OnboardingUITests: XCTestCase {
+    @MainActor
+    func testFirstLaunchPasteToPlaybackAndRelaunch() throws {
+        let profile = UUID()
+        let app = launch(profile: profile)
+        openConnection(app: app, url: try mockURL(profile: profile, path: "tvbox.json"))
+
+        let movie = app.buttons["library-poster-h01"]
+        XCTAssertTrue(movie.waitForExistence(timeout: 12))
+        XCTAssertTrue(app.navigationBars["发现"].exists)
+        XCTAssertFalse(app.buttons["onboarding-add-source"].exists)
+        screenshot(app, name: "03-library")
+        movie.tap()
+
+        let play = app.buttons.matching(NSPredicate(format: "label BEGINSWITH '播放' OR label BEGINSWITH '继续播放'")).firstMatch
+        XCTAssertTrue(play.waitForExistence(timeout: 12))
+        play.tap()
+
+        let progress = app.sliders["播放进度"]
+        XCTAssertTrue(progress.waitForExistence(timeout: 15))
+        let initial = elapsedSeconds(progress)
+        let advanced = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            progress.exists && self.elapsedSeconds(progress) >= max(initial + 1, 2)
+        }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [advanced], timeout: 7), .completed)
+        print("[onboarding] 本地 HLS 进度从 \(initial)s 前进至 \(elapsedSeconds(progress))s")
+        screenshot(app, name: "04-hls-playing")
+
+        app.terminate()
+        app.launch()
+        XCTAssertTrue(app.navigationBars["发现"].waitForExistence(timeout: 8))
+        XCTAssertTrue(movie.waitForExistence(timeout: 8))
+        XCTAssertFalse(app.buttons["onboarding-add-source"].exists)
+        screenshot(app, name: "05-configured-relaunch")
+    }
+
+    @MainActor
+    func testFailedLibraryConnectionKeepsLinkForRetry() throws {
+        let profile = UUID()
+        let app = launch(profile: profile)
+        let url = try mockURL(profile: profile, path: "retry.json")
+        openConnection(app: app, url: url)
+
+        let error = app.descendants(matching: .any)["onboarding-error"].firstMatch
+        XCTAssertTrue(error.waitForExistence(timeout: 12))
+        XCTAssertEqual(app.textFields["onboarding-address"].value as? String, url.absoluteString)
+        XCTAssertFalse(app.buttons["library-poster-h01"].exists)
+        screenshot(app, name: "03-retry-same-link")
+        let retry = app.buttons["onboarding-connect"]
+        XCTAssertEqual(retry.label, "重试连接")
+        retry.tap()
+        XCTAssertTrue(app.buttons["library-poster-h01"].waitForExistence(timeout: 12))
+        XCTAssertFalse(error.exists)
+    }
+
+    @MainActor
+    private func launch(profile: UUID) -> XCUIApplication {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-offlineOnboarding", profile.uuidString, "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
+        app.launch()
+        return app
+    }
+
+    @MainActor
+    private func openConnection(app: XCUIApplication, url: URL) {
+        let addSource = app.buttons["onboarding-add-source"]
+        XCTAssertTrue(addSource.waitForExistence(timeout: 8))
+        screenshot(app, name: "01-first-launch")
+        UIPasteboard.general.url = url
+        addSource.tap()
+
+        let paste = app.buttons["onboarding-paste-connect"]
+        XCTAssertTrue(paste.waitForExistence(timeout: 5))
+        XCTAssertTrue(paste.wait(for: \.isEnabled, toEqual: true, timeout: 5))
+        screenshot(app, name: "02-paste-and-connect")
+        paste.tap()
+    }
+
+    private func mockURL(profile: UUID, path: String) throws -> URL {
+        try XCTUnwrap(URL(string: "http://127.0.0.1:8799/onboarding/\(profile.uuidString)/\(path)"))
+    }
+
+    private func elapsedSeconds(_ progress: XCUIElement) -> Int {
+        guard let value = progress.value as? String, let elapsed = value.split(separator: "，").first else { return 0 }
+        return elapsed.split(separator: ":").compactMap { Int($0) }.reduce(0) { $0 * 60 + $1 }
+    }
+
+    private func screenshot(_ app: XCUIApplication, name: String) {
+        let attachment = XCTAttachment(screenshot: app.screenshot())
+        attachment.name = name
+        attachment.lifetime = .keepAlways
+        add(attachment)
+    }
+}
 
 /// 无 GUI 模拟器下的交互回归：跑一遍首页 → 三个 Tab → 类型页 → 详情页，逐帧截图存档。
 /// 本机 Xcode 27 没有 Simulator.app，鼠标点不了模拟器，只能靠 XCUITest 驱动。
