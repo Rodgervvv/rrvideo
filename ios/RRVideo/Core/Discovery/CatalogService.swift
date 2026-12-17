@@ -30,10 +30,26 @@ actor CatalogService {
     func playlist(_ playlist: CatalogPlaylist, offset: Int, limit: Int, cursor: String? = nil,
                   forceRefresh: Bool = false) async -> CatalogPage {
         #if DEBUG
-        if ProcessInfo.processInfo.arguments.contains("-offlineOnboarding") { return .empty }
+        let arguments = ProcessInfo.processInfo.arguments
+        if arguments.contains("-offlineOnboarding") {
+            let rowIndex = HomeCatalog.rows.firstIndex { $0.id == playlist.id } ?? 0
+            let works = (0..<min(6, limit)).map { index in
+                let catalogNumber = ((rowIndex + offset + index) % 14) + 1
+                return CatalogMerger.single(CatalogRecord(
+                    source: .douban,
+                    sourceID: "onboarding-\(playlist.id)-\(offset + index)",
+                    title: String(format: "首页新片·%02d", catalogNumber),
+                    year: 2026,
+                    rating: 8.5,
+                    kind: .movie,
+                    genres: ["剧情"]
+                ))
+            }
+            return CatalogPage(works: works, hasMore: false, total: works.count)
+        }
         // 固定本地目录用于 UI 回归。绕开真实 provider 及持久缓存，保留原本的在线 mock 路径。
-        if ProcessInfo.processInfo.arguments.contains("-offlinePosterWall") {
-            if ProcessInfo.processInfo.arguments.contains("-offlinePlaylistPagination"), playlist.id == "douban.showing" {
+        if arguments.contains("-offlinePosterWall") {
+            if arguments.contains("-offlinePlaylistPagination"), playlist.id == "douban.showing" {
                 return offlinePaginatedPlaylist(playlist, offset: offset)
             }
             let works = (0..<min(6, limit)).map { i in

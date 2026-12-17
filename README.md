@@ -11,7 +11,7 @@
 
 [![iOS 17+](https://img.shields.io/badge/iOS-17%2B-FF6A00?style=flat-square&logo=apple&logoColor=white)](https://developer.apple.com/ios/)
 [![SwiftUI](https://img.shields.io/badge/SwiftUI-FF6A00?style=flat-square&logo=swift&logoColor=white)](https://developer.apple.com/xcode/swiftui/)
-[![Version](https://img.shields.io/badge/v3.1.0-build%2014-FF6A00?style=flat-square)](ios/RRVideo/Resources/Info.plist)
+[![Version](https://img.shields.io/badge/v3.1.1-build%2015-FF6A00?style=flat-square)](ios/RRVideo/Resources/Info.plist)
 [![Portfolio project](https://img.shields.io/badge/Portfolio%20project-1F6FEB?style=flat-square)](#项目定位)
 [![Built-in sources](https://img.shields.io/badge/built--in%20sources-0-2EA043?style=flat-square)](#支持的配置)
 [![License](https://img.shields.io/badge/license-MIT-3DA639?style=flat-square)](LICENSE)
@@ -37,7 +37,7 @@ RR影视是一个**作品集项目**：把分散在多个采集站里的内容�
 
 ## 功能亮点
 
-- **海报墙与经典首页** — 默认开启新版首页，顶部可直接浏览自己的片库，下方是豆瓣 / TMDB / IMDb / AniList 推荐。可在设置切换经典单源首页。
+- **海报墙与经典首页** — 默认开启新版首页，顶部以「编辑精选」「为你推荐」组织推荐内容。可在设置切换经典单源首页。
 - **多源聚合与健康排序** — 一份 TVBox 配置可以带多个采集站；导入时解析、测速，失效源自动降权，播放失败时按健康度换源。
 - **全源搜索与详情找源** — 首页右上角搜索会跨源聚合结果；点开影片后详情页自动寻找可播放线路，也可以手动选源。
 - **原生播放与投屏** — AVPlayer / VLC 双内核，支持续播、自动连播、倍速；AirPlay 与 DLNA 两种投屏方式，手机可以当遥控器。
@@ -80,7 +80,7 @@ open RRVideo.xcodeproj
 ### 2 · 接入你自己的片源
 
 复制你的 TVBox 配置链接，打开 App，依次点 **添加片源 → 粘贴**（系统粘贴按钮）。
-点「粘贴」后会自动连接，成功即打开片库；失败会保留链接，可以直接重试或修改。
+点「粘贴」后会自动连接，成功即进入首页；失败会保留链接，可以直接重试或修改。
 
 你也可以手动输入链接、扫码，或在 **其他方式** 中接入 CMS、Emby 或恢复备份。
 之后可以在 **设置 → 片源与配置** 中继续添加和管理。配置和 Emby 凭据仅保存在本机。

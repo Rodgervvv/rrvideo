@@ -16,7 +16,9 @@ final class PosterWallUITests: XCTestCase {
         }
         app.launch()
         XCTAssertTrue(app.buttons["posterwall-hero"].waitForExistence(timeout: 12))
+        XCTAssertTrue(app.staticTexts["编辑精选"].waitForExistence(timeout: 6))
         XCTAssertTrue(app.staticTexts["为你推荐"].waitForExistence(timeout: 6))
+        XCTAssertFalse(app.staticTexts["我的片库"].exists)
         // 等启动页退出，避免点到覆盖层。
         XCTAssertTrue(app.buttons["home-search"].wait(for: \.isHittable, toEqual: true, timeout: 5))
     }
