@@ -49,6 +49,17 @@ struct RootView: View {
             }
         }
         .overlay(DialogOverlay())
+        .overlay {
+            if playback.isPlayerTransitioning {
+                Color.black
+                    .ignoresSafeArea()
+            }
+        }
+        .onChange(of: playback.presentationError) { _, error in
+            guard let error else { return }
+            dialogs.showAlert(title: "无法进入播放器", message: error)
+            playback.consumePresentationError()
+        }
         .task {
             try? await Task.sleep(nanoseconds: 1_350_000_000)
             withAnimation(.easeInOut(duration: 0.45)) { showSplash = false }

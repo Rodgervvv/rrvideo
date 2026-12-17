@@ -8,38 +8,61 @@ import OSLog
 final class OrientationManager {
     static let shared = OrientationManager()
 
+    /// 当前方向锁。播放器的呈现与退出都以它为准。
     private(set) var mask: UIInterfaceOrientationMask = .portrait
-    /// 上次请求的目标方向。`fullScreenCover` 呈现动画期间发的请求会被拒，
-    /// 所以播放页上屏后还要 `ensurePlayerLandscape()` 补发（带重试）。
+    /// 上次请求的目标方向。
     private var forced: UIInterfaceOrientation = .portrait
+    /// 播放器呈现周期内的转屏兜底。场景旋转跨多拍完成，单次请求可能遇到时序抖动。
+    private var landscapeTask: Task<Void, Never>?
+    private var landscapeGeneration = 0
+    private var playerPresentationActive = false
 
     private init() {}
 
     // MARK: - 播放器生命周期
 
-    /// 进入播放：**只放开 mask、不在这里请求横屏**。
+    /// 进入播放：先收紧 mask，并在播放器**呈现之前**把场景转到横屏。
     ///
-    /// ★★这里踩过实锤（2026-11-26）：`start()` 调本方法时 `fullScreenCover` 还没呈现，
-    /// 此刻发 `requestGeometryUpdate` 会被拒，日志原文：
+    /// ★★这里踩过实锤（2026-12-15）：如果先呈现 `fullScreenCover` 再请求转屏，
+    /// `fullScreenCover` 的容器会先以竖屏上屏，日志原文：
     /// `所有已请求的方向均不受视图控制器支持。已请求：landscapeRight；受支持：portrait`。
-    /// 表现就是「点了播放还是竖屏」。请求要等播放页真正上屏后由
-    /// `ensurePlayerLandscape()` 发——见 `PlayerScreen.onAppear`。
+    /// 因而必须在 cover 出现**之前**让当前场景完成旋转，再呈现播放器。
+    /// `PlaybackHost` 会等 `isLandscape` 为真后才置 `isFullPlayerPresented`。
     func enterPlayer() {
         // 2026-11-26 五改：竖屏播放已移除，播放器只允许横屏。
-        mask = .landscape
-        forced = .landscapeRight
-        RLog.playback.info("enterPlayer mask=\(self.mask.rawValue, privacy: .public) (defer request)")
+        playerPresentationActive = true
+        apply(.landscape, forced: .landscapeRight)
+        startLandscapeRetry()
+        RLog.playback.info("enterPlayer mask=\(self.mask.rawValue, privacy: .public)")
     }
 
     /// 离开播放：回竖屏浏览。
     func exitPlayer() {
+        playerPresentationActive = false
+        cancelLandscapeRetry()
         apply(.portrait, forced: .portrait)
     }
 
-    /// 播放页上屏后调用：把「默认横屏」真正落地。
+    /// 播放器呈现前等场景真正完成横屏旋转。
+    /// 最多等 `timeout`，超时也返回当前状态，由调用方决定是否仍呈现。
+    @MainActor
+    func waitForLandscape(timeout: TimeInterval) async -> Bool {
+        let deadline = Date().addingTimeInterval(timeout)
+        while !isLandscape {
+            guard Date() < deadline, !Task.isCancelled else { break }
+            try? await Task.sleep(nanoseconds: 16_000_000)
+        }
+        return isLandscape
+    }
+
+    /// 播放页上屏后确认横屏没有因转场被系统改回竖屏。
+    @MainActor
     func ensurePlayerLandscape() {
-        guard forced == .landscapeRight, !isLandscape else { return }
-        request(.landscapeRight, attempt: 0)
+        guard forced == .landscapeRight else { return }
+        playerPresentationActive = true
+        restartLandscapeRetryOnlyIfNeeded()
+        guard !isLandscape else { return }
+        request(.landscapeRight)
     }
 
     // MARK: - 安全区
@@ -74,7 +97,47 @@ final class OrientationManager {
         request(forced)
     }
 
-    private func request(_ orientation: UIInterfaceOrientation, attempt: Int = 0) {
+    private func startLandscapeRetry() {
+        cancelLandscapeRetry()
+        launchLandscapeRetry()
+    }
+
+    /// 同一播放会话里 onAppear / viewDidAppear 会各调一次；
+    /// 已有在跑的任务就继续用，避免两次调用互相取消、把重试窗口缩回原点。
+    private func restartLandscapeRetryOnlyIfNeeded() {
+        if landscapeTask != nil { return }
+        startLandscapeRetry()
+    }
+
+    private func launchLandscapeRetry() {
+        let generation = landscapeGeneration
+        landscapeTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            var interval: UInt64 = 16_000_000
+            for _ in 0..<40 {
+                guard !Task.isCancelled,
+                      self.landscapeGeneration == generation,
+                      self.playerPresentationActive,
+                      self.forced == .landscapeRight else { return }
+                if self.isLandscape { return }
+                self.request(.landscapeRight)
+                interval = min(interval * 2, 300_000_000)
+                do {
+                    try await Task.sleep(nanoseconds: interval)
+                } catch {
+                    return
+                }
+            }
+        }
+    }
+
+    private func cancelLandscapeRetry() {
+        landscapeGeneration += 1
+        landscapeTask?.cancel()
+        landscapeTask = nil
+    }
+
+    private func request(_ orientation: UIInterfaceOrientation) {
         let preferences = UIWindowScene.GeometryPreferences.iOS(
             interfaceOrientations: Self.mask(of: orientation))
         DispatchQueue.main.async {
@@ -88,16 +151,6 @@ final class OrientationManager {
                         target=\(String(describing: orientation), privacy: .public)
                         """)
                 })
-            }
-            // ★只为「要横屏」这一趟做重试：失败原因是时序（`fullScreenCover` 呈现动画没走完时
-            //   最顶层 VC 还不接受转屏），不是方向不支持。竖屏方向不重试 —— 用户在横屏里按
-            //   「切竖屏」若被拒，重试也救不了，反而会在后台把他按回横屏。
-            guard orientation == .landscapeRight, attempt < 4 else { return }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
-                let manager = OrientationManager.shared
-                // 用户可能已经手动切回竖屏，别把他按回去
-                guard manager.forced == .landscapeRight, !manager.isLandscape else { return }
-                manager.request(.landscapeRight, attempt: attempt + 1)
             }
         }
     }

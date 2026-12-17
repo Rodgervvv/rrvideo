@@ -213,10 +213,12 @@ struct PlayerScreen: View {
         }
         .onAppear {
             scheduleHide()
+            host.finishPlayerPresentationTransition()
             host.saveProgress(force: true)
             // ★默认横屏的请求必须在**播放页已经上屏之后**发。`start()` 里发的那次
             //   会被系统拒绝（topmost VC 还是一级页面），日志原文「所有已请求的方向均不受
             //   视图控制器支持。已请求：landscapeRight；受支持：portrait」。
+            //   若转场期间又被系统改回竖屏，`ensurePlayerLandscape()` 会补发。
             OrientationManager.shared.ensurePlayerLandscape()
         }
         .onDisappear {
