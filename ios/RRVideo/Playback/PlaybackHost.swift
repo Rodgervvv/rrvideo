@@ -10,6 +10,10 @@ import MediaPlayer
 final class PlaybackHost: ObservableObject {
     @Published private(set) var request: PlaybackRequest?
     @Published var isFullPlayerPresented = false
+    /// 进入播放器的转场遮罩：先盖住详情页完成横屏，再让播放器上屏。
+    @Published private(set) var isPlayerTransitioning = false
+    /// 转屏超时导致播放器无法入场时，交给 RootView 统一弹窗。
+    @Published private(set) var presentationError: String?
     @Published private(set) var isPlaying = false
     @Published private(set) var isLoading = false
     @Published private(set) var position: Double = 0
@@ -89,6 +93,7 @@ final class PlaybackHost: ObservableObject {
     private var lastObservedPosition: Double = -1
     private var didObservePlayback = false
     private var watchdogTimer: Timer?
+    private var playerPresentationTask: Task<Void, Never>?
     private var audioObservers: [NSObjectProtocol] = []
     /// 音频会话使用 AVAudioSession。
     private var wasPlayingBeforeInterruption = false
@@ -185,6 +190,9 @@ final class PlaybackHost: ObservableObject {
     // MARK: - 对外控制
 
     func start(request: PlaybackRequest) {
+        if !isFullPlayerPresented {
+            isPlayerTransitioning = true
+        }
         OrientationManager.shared.enterPlayer()
         // PiP 的常驻源图层绑在这个全局 AVPlayer 上（不是全屏播放页那块视图）：
         // 播放页收起后图层还在，悬浮窗才能继续放。
@@ -193,7 +201,6 @@ final class PlaybackHost: ObservableObject {
         resetRecoveryState()
         title = request.movie.name
         episodeTitle = request.currentEpisode?.name ?? ""
-        isFullPlayerPresented = true
         rate = store?.settings.preferredRate ?? 1.0
         didApplyInitialSeek = false
         forceVLC = false
@@ -215,6 +222,7 @@ final class PlaybackHost: ObservableObject {
         lastSpeedSampleAt = .distantPast
         configureAudioSession()
         adSkip.reset()
+        presentPlayerAfterLandscape()
         Task { await loadCurrentEpisode(autoPlay: true) }
     }
 
@@ -239,14 +247,47 @@ final class PlaybackHost: ObservableObject {
     #endif
 
     func presentFull() {
-        guard request != nil else { return }
+        guard request != nil, !isFullPlayerPresented else { return }
+        isPlayerTransitioning = true
         OrientationManager.shared.enterPlayer()
-        isFullPlayerPresented = true
+        presentPlayerAfterLandscape()
     }
 
     func collapse() {
+        playerPresentationTask?.cancel()
+        playerPresentationTask = nil
+        isPlayerTransitioning = false
         isFullPlayerPresented = false
         OrientationManager.shared.exitPlayer()
+    }
+
+    /// 播放器已经上屏，撤掉入场遮罩。
+    func finishPlayerPresentationTransition() {
+        isPlayerTransitioning = false
+    }
+
+    func consumePresentationError() {
+        presentationError = nil
+    }
+
+    /// 先把窗口转成横屏，再让 `fullScreenCover` 上屏；顺序反过来会得到竖屏播放器。
+    @MainActor
+    private func presentPlayerAfterLandscape() {
+        playerPresentationTask?.cancel()
+        playerPresentationTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            let landed = await OrientationManager.shared.waitForLandscape(timeout: 3.0)
+            guard !Task.isCancelled, self.request != nil else { return }
+            guard landed else {
+                // 宁可回到详情页，也不把竖屏容器当成播放器上屏。
+                self.stop()
+                self.presentationError = "设备未完成横屏旋转，请重试"
+                return
+            }
+            self.isFullPlayerPresented = true
+            OrientationManager.shared.ensurePlayerLandscape()
+            self.playerPresentationTask = nil
+        }
     }
 
     func togglePlay() {
@@ -420,6 +461,9 @@ final class PlaybackHost: ObservableObject {
         player.replaceCurrentItem(with: nil)
         vlc.stop()
         request = nil
+        playerPresentationTask?.cancel()
+        playerPresentationTask = nil
+        isPlayerTransitioning = false
         isFullPlayerPresented = false
         OrientationManager.shared.exitPlayer()
         isPlaying = false
