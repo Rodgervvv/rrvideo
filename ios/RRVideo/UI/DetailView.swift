@@ -356,22 +356,11 @@ struct DetailView: View {
     }
 
     init(work: CatalogWork) {
-        let placeholder = Self.placeholderMovie(for: work)
+        let placeholder = Movie()
         self.movie = placeholder
         self.catalogWork = work
         _model = StateObject(wrappedValue: DetailModel(movie: placeholder))
         _catalog = StateObject(wrappedValue: CatalogDetailSearchModel(work: work))
-    }
-
-    private static func placeholderMovie(for work: CatalogWork) -> Movie {
-        var movie = Movie()
-        movie.name = work.title
-        movie.pic = work.poster
-        movie.year = work.year.map(String.init) ?? ""
-        movie.area = work.regions.first ?? ""
-        movie.typeName = work.kind.displayName
-        movie.content = work.intro
-        return movie
     }
 
     var body: some View {
@@ -380,25 +369,27 @@ struct DetailView: View {
 
             ScrollView(showsIndicators: false) {
                 VStack(alignment: .leading, spacing: 18) {
-                    header
-                    if catalogWork != nil && model.groups.isEmpty {
-                        catalogSearchBlock
-                        summaryBlock
-                        if catalog.isSearching || (model.site != nil && !catalog.matches.isEmpty) {
-                            catalogEpisodeSkeleton
-                        }
-                    } else if model.isLoading && model.groups.isEmpty {
-                        loadingBlock
-                    } else if let error = model.errorText, model.groups.isEmpty {
-                        ErrorStateView(title: "详情加载失败", message: error) {
-                            Task { await model.load(store: store) }
-                        }
+                    if showsDetailLoading {
+                        DetailLoadingPlaceholder()
                     } else {
-                        // 2026-11-26 八改：简介放选集上方；季/线路用系统 Menu 行，
-                        // 与 iOS 设置页一致，不再铺一排自绘胶囊。
-                        summaryBlock
-                        if let group = model.currentGroup { episodeGrid(group) }
-                        similarBlock
+                        header
+                        if catalogWork != nil && model.groups.isEmpty {
+                            catalogSearchBlock
+                            summaryBlock
+                            if catalog.isSearching || (model.site != nil && !catalog.matches.isEmpty) {
+                                catalogEpisodeSkeleton
+                            }
+                        } else if let error = model.errorText, model.groups.isEmpty {
+                            ErrorStateView(title: "详情加载失败", message: error) {
+                                Task { await model.load(store: store) }
+                            }
+                        } else {
+                            // 2026-11-26 八改：简介放选集上方；季/线路用系统 Menu 行，
+                            // 与 iOS 设置页一致，不再铺一排自绘胶囊。
+                            summaryBlock
+                            if let group = model.currentGroup { episodeGrid(group) }
+                            similarBlock
+                        }
                     }
                 }
                 .padding(.bottom, 120)
@@ -509,6 +500,15 @@ struct DetailView: View {
                 startSeasonDiscoveryIfNeeded()
             }
         }
+    }
+
+    /// 目录找源、命中后读取真实详情、直接 Movie 详情首轮加载都走同一套中性占位；
+    /// 绝不在过渡阶段把目录标题、海报或上一部节目的状态当作已加载内容展示。
+    private var showsDetailLoading: Bool {
+        if catalogWork != nil, model.site == nil {
+            return !catalog.didFinish || !catalog.matches.isEmpty
+        }
+        return model.groups.isEmpty && !model.didLoadCore && model.errorText == nil
     }
 
     /// 顶部「更多」菜单：把原来占位的换源、季切换、看过等动作收进二级菜单。
@@ -1331,6 +1331,11 @@ struct DetailView: View {
     private func resolveCatalog() async {
         guard let work = catalogWork else { return }
         await loadCatalogTranslation(work)
+        #if DEBUG
+        if ProcessInfo.processInfo.arguments.contains("-slowDetailResolution") {
+            try? await Task.sleep(for: .seconds(2))
+        }
+        #endif
         let sites = store.resolveSites
         let batchSize = max(2, min(16, store.settings.searchConcurrency))
         await catalog.resolve(sites: sites, batchSize: batchSize)
@@ -1406,15 +1411,147 @@ struct DetailView: View {
         }
     }
 
-    private var loadingBlock: some View {
-        VStack(spacing: 12) {
-            ProgressView().tint(AppTheme.accent)
-            Text("正在解析线路…")
-                .font(.system(size: AppTheme.fsLabel))
-                .foregroundStyle(AppTheme.tertiary)
+}
+
+private struct DetailLoadingPlaceholder: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: reduceMotion)) { timeline in
+            let phase: CGFloat? = reduceMotion ? nil : sweepPhase(at: timeline.date)
+            VStack(alignment: .leading, spacing: 18) {
+                ZStack(alignment: .bottom) {
+                    DetailPlaceholderArtwork()
+                    LinearGradient(stops: [
+                        .init(color: .clear, location: 0),
+                        .init(color: .clear, location: 0.52),
+                        .init(color: .black.opacity(0.34), location: 0.72),
+                        .init(color: .black.opacity(0.76), location: 0.88),
+                        .init(color: AppTheme.background, location: 1)
+                    ], startPoint: .top, endPoint: .bottom)
+
+                    VStack(spacing: 10) {
+                        DetailShimmerBar(width: 210, height: 26, phase: phase)
+                        HStack(spacing: 8) {
+                            DetailShimmerBar(width: 48, height: 12, phase: phase)
+                            DetailShimmerBar(width: 78, height: 12, phase: phase)
+                            DetailShimmerBar(width: 54, height: 12, phase: phase)
+                        }
+                        DetailShimmerBar(width: 146, height: 10, phase: phase)
+                        DetailShimmerBar(height: 48, phase: phase)
+                            .padding(.top, 4)
+                    }
+                    .padding(.horizontal, 22)
+                    .padding(.bottom, 22)
+                }
+                .frame(height: 600)
+                .clipped()
+
+                VStack(alignment: .leading, spacing: 10) {
+                    DetailShimmerBar(width: 88, height: 17, phase: phase)
+                    DetailShimmerBar(height: 12, phase: phase)
+                    DetailShimmerBar(width: 264, height: 12, phase: phase)
+                    DetailShimmerBar(width: 188, height: 12, phase: phase)
+                }
+                .padding(.horizontal, 16)
+
+                VStack(alignment: .leading, spacing: 10) {
+                    DetailShimmerBar(width: 56, height: 17, phase: phase)
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 64), spacing: 8)], spacing: 8) {
+                        ForEach(0..<6, id: \.self) { _ in
+                            DetailShimmerBar(height: 34, phase: phase)
+                        }
+                    }
+                }
+                .padding(.horizontal, 16)
+            }
         }
-        .frame(maxWidth: .infinity)
-        .padding(.vertical, 40)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("正在加载节目信息")
+        .accessibilityIdentifier("detail-loading")
+    }
+
+    private func sweepPhase(at date: Date) -> CGFloat {
+        let cycle = 1.45
+        return CGFloat(date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: cycle) / cycle)
+    }
+}
+
+private struct DetailPlaceholderArtwork: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var glow = false
+
+    var body: some View {
+        ZStack {
+            LinearGradient(colors: [
+                Color(red: 0.11, green: 0.12, blue: 0.16),
+                Color(red: 0.065, green: 0.07, blue: 0.09),
+                AppTheme.background
+            ], startPoint: .top, endPoint: .bottom)
+
+            RadialGradient(colors: [
+                AppTheme.accent.opacity(glow ? 0.16 : 0.08),
+                .clear
+            ], center: UnitPoint(x: 0.5, y: 0.38), startRadius: 8, endRadius: 280)
+
+            ZStack {
+                RoundedRectangle(cornerRadius: 27, style: .continuous)
+                    .fill(LinearGradient(colors: [
+                        Color.white.opacity(0.11),
+                        Color.white.opacity(0.035)
+                    ], startPoint: .topLeading, endPoint: .bottomTrailing))
+                    .frame(width: 158, height: 224)
+                    .overlay {
+                        RoundedRectangle(cornerRadius: 27, style: .continuous)
+                            .strokeBorder(Color.white.opacity(0.085), lineWidth: 1)
+                    }
+                    .shadow(color: .black.opacity(0.36), radius: 24, y: 12)
+
+                Image(systemName: "film")
+                    .font(.system(size: 36, weight: .light))
+                    .foregroundStyle(Color.white.opacity(0.22))
+            }
+            .offset(y: -56)
+            .accessibilityHidden(true)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .onAppear {
+            guard !reduceMotion else { return }
+            withAnimation(.easeInOut(duration: 2.2).repeatForever(autoreverses: true)) {
+                glow = true
+            }
+        }
+    }
+}
+
+private struct DetailShimmerBar: View {
+    var width: CGFloat?
+    var height: CGFloat
+    var phase: CGFloat?
+
+    var body: some View {
+        Capsule(style: .continuous)
+            .fill(AppTheme.surfaceRaised)
+            .frame(width: width, height: height)
+            .frame(maxWidth: width == nil ? .infinity : nil, alignment: .leading)
+            .overlay {
+                if let phase {
+                    GeometryReader { proxy in
+                        let highlightWidth = max(46, proxy.size.width * 0.48)
+                        let travel = proxy.size.width + highlightWidth
+                        LinearGradient(colors: [
+                            Color.white.opacity(0),
+                            Color.white.opacity(0.20),
+                            Color.white.opacity(0)
+                        ], startPoint: .leading, endPoint: .trailing)
+                        .frame(width: highlightWidth)
+                        .offset(x: -highlightWidth + phase * travel)
+                    }
+                    .clipShape(Capsule(style: .continuous))
+                    .allowsHitTesting(false)
+                }
+            }
+            .accessibilityHidden(true)
     }
 }
 

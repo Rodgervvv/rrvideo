@@ -20,8 +20,14 @@ final class OnboardingUITests: XCTestCase {
         XCTAssertTrue(hero.waitForExistence(timeout: 8))
         hero.tap()
 
+        let loading = app.descendants(matching: .any)["detail-loading"].firstMatch
+        XCTAssertTrue(loading.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH '首页新片·'")).firstMatch.exists)
+        screenshot(app, name: "04-detail-loading")
+
         let play = app.buttons.matching(NSPredicate(format: "label BEGINSWITH '播放' OR label BEGINSWITH '继续播放'")).firstMatch
-        XCTAssertTrue(play.waitForExistence(timeout: 15))
+        XCTAssertTrue(play.waitForExistence(timeout: 20))
+        XCTAssertFalse(loading.exists)
         play.tap()
 
         let progress = app.sliders["播放进度"]
@@ -32,7 +38,7 @@ final class OnboardingUITests: XCTestCase {
         }, object: nil)
         XCTAssertEqual(XCTWaiter.wait(for: [advanced], timeout: 7), .completed)
         print("[onboarding] 本地 HLS 进度从 \(initial)s 前进至 \(elapsedSeconds(progress))s")
-        screenshot(app, name: "04-hls-playing")
+        screenshot(app, name: "05-hls-playing")
 
         app.terminate()
         app.launch()
@@ -41,7 +47,7 @@ final class OnboardingUITests: XCTestCase {
         XCTAssertTrue(app.buttons["posterwall-hero"].waitForExistence(timeout: 8))
         XCTAssertFalse(app.staticTexts["我的片库"].exists)
         XCTAssertFalse(app.buttons["onboarding-add-source"].exists)
-        screenshot(app, name: "05-configured-relaunch")
+        screenshot(app, name: "06-configured-relaunch")
     }
 
     @MainActor
@@ -69,7 +75,10 @@ final class OnboardingUITests: XCTestCase {
     private func launch(profile: UUID) -> XCUIApplication {
         continueAfterFailure = false
         let app = XCUIApplication()
-        app.launchArguments = ["-offlineOnboarding", profile.uuidString, "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
+        app.launchArguments = [
+            "-offlineOnboarding", profile.uuidString, "-slowDetailResolution",
+            "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"
+        ]
         app.launch()
         return app
     }
