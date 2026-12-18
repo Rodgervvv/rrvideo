@@ -46,12 +46,14 @@ enum AppTheme {
     static let raisedBackground = surfaceRaised
 
     // 文字
-    static let text = hex(0xEDEDF2)
-    static let secondary = hex(0x9A9AA5)
-    static let tertiary = hex(0x63636E)
+    static let text = hex(0xF5F5F7)
+    static let secondary = hex(0xB1B1BB)
+    static let tertiary = hex(0x8E8E98)
 
     // 品牌
     static let accent = hex(0xFF6A00)
+    /// 橙底上的文字必须用深色，保证与品牌色有足够对比度。
+    static let onAccent = Color.black
     static var accentSoft: Color { accent.opacity(0.16) }
     static let gold = hex(0xFFB400)
     static let red = hex(0xE5484D)
@@ -96,14 +98,14 @@ enum AppTheme {
     static var screenScale: CGFloat { UIScreen.main.scale }
 
     // 字号阶梯
-    static let fsBadge: CGFloat = 10
-    static let fsCaption: CGFloat = 11
-    static let fsLabel: CGFloat = 12
-    static let fsBody: CGFloat = 13.5
-    static let fsSubtitle: CGFloat = 15
-    static let fsTitle: CGFloat = 17
+    static let fsBadge: CGFloat = 11
+    static let fsCaption: CGFloat = 12
+    static let fsLabel: CGFloat = 13
+    static let fsBody: CGFloat = 15
+    static let fsSubtitle: CGFloat = 16
+    static let fsTitle: CGFloat = 18
     static let fsHeadline: CGFloat = 22
-    static let fsHero: CGFloat = 30
+    static let fsHero: CGFloat = 32
 
     // 动效
     static let durFeedback: Double = 0.10
@@ -117,12 +119,14 @@ enum AppTheme {
 
 struct PressScaleButtonStyle: ButtonStyle {
     var scale: CGFloat = 0.94
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .scaleEffect(configuration.isPressed ? scale : 1)
+            .scaleEffect(reduceMotion ? 1 : (configuration.isPressed ? scale : 1))
             .opacity(configuration.isPressed ? 0.86 : 1)
-            .animation(.easeOut(duration: AppTheme.durFeedback), value: configuration.isPressed)
+            .animation(reduceMotion ? nil : .easeOut(duration: AppTheme.durFeedback),
+                       value: configuration.isPressed)
     }
 }
 
@@ -162,7 +166,7 @@ struct ChipView: View {
         Button(action: action) {
             Text(title)
                 .font(.system(size: AppTheme.fsSubtitle, weight: isSelected ? .semibold : .regular))
-                .foregroundStyle(isSelected ? Color.white : AppTheme.secondary)
+                .foregroundStyle(isSelected ? AppTheme.onAccent : AppTheme.secondary)
                 .lineLimit(1)
                 .padding(.horizontal, 14)
                 .padding(.vertical, 7)
@@ -303,11 +307,11 @@ struct SectionTitle: View {
         HStack(alignment: .firstTextBaseline) {
             VStack(alignment: .leading, spacing: 2) {
                 Text(title)
-                    .font(.system(size: AppTheme.fsTitle, weight: .bold))
+                    .font(.title3.weight(.bold))
                     .foregroundStyle(AppTheme.text)
                 if let subtitle {
                     Text(subtitle)
-                        .font(.system(size: AppTheme.fsCaption))
+                        .font(.footnote)
                         .foregroundStyle(AppTheme.tertiary)
                 }
             }
@@ -318,10 +322,12 @@ struct SectionTitle: View {
                         Text(trailing)
                         Image(systemName: "chevron.right").font(.system(size: 10, weight: .semibold))
                     }
-                    .font(.system(size: AppTheme.fsLabel))
+                    .font(.subheadline)
                     .foregroundStyle(AppTheme.tertiary)
                 }
                 .pressable(0.94)
+                .frame(minWidth: 44, minHeight: 44)
+                .contentShape(Rectangle())
                 .accessibilityIdentifier(actionIdentifier ?? trailing)
             }
         }
@@ -601,6 +607,8 @@ struct ToastView: View {
     var text: String
     var icon: String? = nil
     var level: ToastLevel = .info
+    var actionTitle: String? = nil
+    var action: (() -> Void)? = nil
 
     var body: some View {
         HStack(spacing: 8) {
@@ -610,8 +618,15 @@ struct ToastView: View {
                     .foregroundStyle(level.tint)
             }
             Text(text)
-                .font(.system(size: AppTheme.fsBody, weight: .medium))
+                .font(.subheadline.weight(.medium))
                 .lineLimit(3)
+            if let actionTitle, let action {
+                Button(actionTitle, action: action)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(AppTheme.accent)
+                    .padding(.horizontal, 6)
+                    .frame(minHeight: 44)
+            }
         }
         .foregroundStyle(.white)
         .padding(.horizontal, 16)

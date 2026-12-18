@@ -450,7 +450,7 @@ struct SourceManageView: View {
                         dialogs.showToast("已恢复 \(count) 个内置源", icon: "checkmark.circle")
                     } else {
                         dialogs.showAlert(title: "没有可恢复的内置源",
-                                          message: "当前安装包里没有内置源清单。公开构建不携带片源，请到「片源与配置」添加你自己的订阅地址。")
+                                          message: "当前安装包里没有内置源清单。公开构建不携带片源，请到「片库 → 设置 → 我的片源」添加你自己的订阅地址。")
                     }
                 }
             }

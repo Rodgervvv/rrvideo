@@ -8,6 +8,7 @@ struct CatalogPosterImage: View {
     @Environment(\.hdPosterEnabled) private var hdPosterEnabled
     var url: String
     var alts: [String] = []
+    var fallbackTitle: String = ""
     var cornerRadius: CGFloat = AppTheme.posterRadius
 
     @State private var failedIndex = 0
@@ -19,7 +20,18 @@ struct CatalogPosterImage: View {
     var body: some View {
         ZStack {
             RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                .fill(AppTheme.surfaceRaised)
+                .fill(
+                    LinearGradient(colors: [AppTheme.surfaceRaised, AppTheme.surface],
+                                   startPoint: .topLeading, endPoint: .bottomTrailing)
+                )
+            if !fallbackTitle.isEmpty {
+                Text(fallbackTitle)
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(AppTheme.secondary)
+                    .multilineTextAlignment(.center)
+                    .lineLimit(3)
+                    .padding(10)
+            }
             if let candidate = candidates[safe: failedIndex] {
                 SharedAsyncImage(url: candidate, hd: hdPosterEnabled,
                                  referer: Self.referer(for: candidate),
@@ -118,19 +130,18 @@ struct CatalogPosterCard: View {
                 poster
                     .overlay(alignment: .topLeading) { rankBadge }
                     .overlay(alignment: .topTrailing) { ratingBadge }
-                    .overlay(alignment: .bottomTrailing) { translatedBadge }
                     .overlay(alignment: .bottomLeading) { watchedBadge }
                 Text(work.title)
-                    .font(.system(size: AppTheme.fsBody, weight: .medium))
+                    .font(.subheadline.weight(.medium))
                     .foregroundStyle(work.watched ? AppTheme.secondary : AppTheme.text)
-                    // 固定两行：1 行与 2 行标题的卡片高度一致，行内不会错位。
-                    // （行内等高靠的是每张卡都预留两行，不是靠这个 spacing。）
-                    .lineLimit(2, reservesSpace: true)
+                    .lineLimit(2)
                     .padding(.top, 2)
-                Text(work.metaLine.isEmpty ? " " : work.metaLine)
-                    .font(.system(size: AppTheme.fsCaption))
-                    .foregroundStyle(AppTheme.tertiary)
-                    .lineLimit(1)
+                if !work.metaLine.isEmpty {
+                    Text(work.metaLine)
+                        .font(.footnote)
+                        .foregroundStyle(AppTheme.tertiary)
+                        .lineLimit(1)
+                }
             }
             .frame(width: width, alignment: .leading)
             // 卡片级裁剪：任何子视图（含图片越界绘制与按压缩放）都不得超出卡片。
@@ -149,10 +160,12 @@ struct CatalogPosterCard: View {
     private var poster: some View {
         Group {
             if let width {
-                CatalogPosterImage(url: work.poster, alts: work.posterAlternates)
+                CatalogPosterImage(url: work.poster, alts: work.posterAlternates,
+                                   fallbackTitle: work.title)
                     .frame(width: width, height: width * 1.5)
             } else {
-                CatalogPosterImage(url: work.poster, alts: work.posterAlternates)
+                CatalogPosterImage(url: work.poster, alts: work.posterAlternates,
+                                   fallbackTitle: work.title)
                     .aspectRatio(2.0 / 3.0, contentMode: .fit)
             }
         }
@@ -188,19 +201,6 @@ struct CatalogPosterCard: View {
         }
     }
 
-    @ViewBuilder
-    private var translatedBadge: some View {
-        if work.titleIsTranslated {
-            Text("译")
-                .font(.system(size: 9, weight: .bold))
-                .foregroundStyle(.white.opacity(0.92))
-                .padding(.horizontal, 4)
-                .padding(.vertical, 1)
-                .background(Capsule().fill(Color.black.opacity(0.55)))
-                .padding(6)
-        }
-    }
-
     /// 已看过：海报左下角的小勾。★只做角标、不把海报压暗 ——
     /// 首页栏目是编辑榜单，压暗会让整行看起来像「全部失效」；
     /// 标题颜色略降一档表示状态。
@@ -213,10 +213,10 @@ struct CatalogPosterCard: View {
                 Text("看过")
                     .font(.system(size: 9, weight: .semibold))
             }
-            .foregroundStyle(.white.opacity(0.95))
+            .foregroundStyle(AppTheme.onAccent)
             .padding(.horizontal, 5)
             .padding(.vertical, 2)
-            .background(Capsule().fill(AppTheme.accent.opacity(0.9)))
+            .background(Capsule().fill(AppTheme.accent))
             .padding(6)
             .accessibilityLabel("已看过")
         }

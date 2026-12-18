@@ -20,6 +20,14 @@ final class AppStore: ObservableObject {
     @Published private(set) var watchHistory: WatchHistoryStore
     @Published var settings: AppSettings
     @Published var lastError: String?
+    /// 最近一次快捷接入的结果摘要；只描述已确认的事实，不把尚未探测的源说成失败。
+    @Published private(set) var lastConnectionSummary: ConnectionSummary?
+
+    struct ConnectionSummary: Equatable, Sendable {
+        var configName: String
+        var connectedSites: Int
+        var uncheckedSites: Int
+    }
 
     let sourceService = SourceService()
     private let fileStore: AppFileStore
@@ -369,6 +377,9 @@ final class AppStore: ObservableObject {
 
         RLog.onboarding.info("Quick connect verified \(entry.id, privacy: .public), site \(site.key, privacy: .public), movies \(page.list.count, privacy: .public)")
         activateNewConfig(entry, siteKey: site.key)
+        lastConnectionSummary = ConnectionSummary(configName: entry.name,
+                                                  connectedSites: 1,
+                                                  uncheckedSites: max(0, candidates.count - 1))
     }
 
     private enum LibraryCheck: Sendable {
@@ -955,6 +966,12 @@ final class AppStore: ObservableObject {
 
     func recordOpen(movie: Movie, episodeIndex: Int, episodeName: String) {
         let id = movie.identity
+        let key = resumeKey(movie: movie, episodeIndex: episodeIndex)
+        if settings.hiddenResumeKeys.contains(key) {
+            var copy = settings
+            copy.hiddenResumeKeys.removeAll { $0 == key }
+            settings = copy
+        }
         let existing = history.first { $0.movie.identity == id }
         let sameEpisode = existing?.episodeIndex == episodeIndex ? existing : nil
         let item = HistoryItem(movie: movie, episodeIndex: episodeIndex,
@@ -970,6 +987,11 @@ final class AppStore: ObservableObject {
     func updateProgress(movie: Movie, episodeIndex: Int, position: Double, duration: Double) {
         guard position.isFinite, duration.isFinite else { return }
         let key = resumeKey(movie: movie, episodeIndex: episodeIndex)
+        if position >= 5, duration > 0, settings.hiddenResumeKeys.contains(key) {
+            var copy = settings
+            copy.hiddenResumeKeys.removeAll { $0 == key }
+            settings = copy
+        }
         if position >= 5, duration > 0, duration - position > 10 {
             resumes[key] = ResumeSpot(episodeIndex: episodeIndex, positionMs: position * 1000,
                                       durationMs: duration * 1000, updatedAt: Date())
@@ -1095,15 +1117,32 @@ final class AppStore: ObservableObject {
         persist()
     }
 
-    func removeHistory(_ item: HistoryItem) {
+    @discardableResult
+    func removeHistory(_ item: HistoryItem) -> [String: ResumeSpot] {
+        let prefix = "\(item.movie.siteKey)_\(item.movie.vodId)_"
+        let removed = resumes.filter { $0.key.hasPrefix(prefix) }
         history.removeAll { $0.movie.identity == item.movie.identity }
-        resumes = resumes.filter { !$0.key.hasPrefix("\(item.movie.siteKey)_\(item.movie.vodId)_") }
+        resumes = resumes.filter { !$0.key.hasPrefix(prefix) }
+        persist()
+        return removed
+    }
+
+    func restoreHistory(_ item: HistoryItem, resumes restored: [String: ResumeSpot]) {
+        guard !history.contains(where: { $0.movie.identity == item.movie.identity }) else { return }
+        history.insert(item, at: 0)
+        history.sort { $0.updatedAt > $1.updatedAt }
+        for (key, value) in restored { resumes[key] = value }
         persist()
     }
 
     func clearHistory() {
         history = []
         resumes = [:]
+        if !settings.hiddenResumeKeys.isEmpty {
+            var copy = settings
+            copy.hiddenResumeKeys = []
+            settings = copy
+        }
         persist()
     }
 

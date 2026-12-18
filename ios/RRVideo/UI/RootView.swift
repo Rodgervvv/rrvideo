@@ -6,36 +6,45 @@ struct RootView: View {
     @EnvironmentObject private var dialogs: DialogCenter
     @EnvironmentObject private var playback: PlaybackHost
 
-    /// 只有一级页显示 Tab 栏；推入二级页时收起，返回时弹回。
-    private var showTabBar: Bool {
-        router.path(for: router.tab).isEmpty
+    /// 重复点当前标签时，先回到根页；已在根页则滚回顶部。这是 iOS 标签栏的常见预期。
+    private var selectedTab: Binding<AppRouter.Tab> {
+        Binding(get: { router.tab }, set: { next in
+            if next == router.tab {
+                if router.path.isEmpty {
+                    router.requestRootScrollToTop()
+                } else {
+                    router.popToRoot()
+                }
+            } else {
+                router.tab = next
+            }
+        })
     }
 
     var body: some View {
-        TabView(selection: $router.tab) {
-            NavigationStack(path: router.binding(for: .home)) {
+        TabView(selection: selectedTab) {
+            NavigationStack(path: router.binding(for: .discover)) {
                 HomeView()
                     .navigationDestination(for: Route.self) { RouteDestination(route: $0) }
             }
-            .tabItem { Label("影视", systemImage: "film.fill") }
-            .tag(AppRouter.Tab.home)
+            .tabItem { Label("发现", systemImage: "film") }
+            .tag(AppRouter.Tab.discover)
 
-            NavigationStack(path: router.binding(for: .mine)) {
-                MineView()
+            NavigationStack(path: router.binding(for: .library)) {
+                LibraryHomeView()
                     .navigationDestination(for: Route.self) { RouteDestination(route: $0) }
             }
-            .tabItem { Label("我的", systemImage: "person.crop.circle") }
-            .tag(AppRouter.Tab.mine)
+            .tabItem { Label("片库", systemImage: "rectangle.stack") }
+            .tag(AppRouter.Tab.library)
 
-            NavigationStack(path: router.binding(for: .settings)) {
-                SettingsView()
+            NavigationStack(path: router.binding(for: .search)) {
+                SearchView()
                     .navigationDestination(for: Route.self) { RouteDestination(route: $0) }
             }
-            .tabItem { Label("设置", systemImage: "gearshape.fill") }
-            .tag(AppRouter.Tab.settings)
+            .tabItem { Label("搜索", systemImage: "magnifyingglass") }
+            .tag(AppRouter.Tab.search)
         }
         .tint(AppTheme.accent)
-        .background(TabBarAnimator(isVisible: showTabBar).frame(width: 0, height: 0))
         .overlay(DialogOverlay())
         .overlay {
             if playback.isPlayerTransitioning {
@@ -62,28 +71,6 @@ struct RootView: View {
             await runSearchDiagnostics(keyword: args[index + 1])
         }
         #endif
-        // 首页右上角「搜索」：弹出独立搜索页（原搜索 Tab 撤掉后的入口）。
-        // ★2026-11-29 二改：搜索页整体交给 **NavigationStack + 原生 .searchable** ——
-        //   系统搜索栏、取消键、键盘、滚动物理全部系统管理；`.searchable` 必须依附
-        //   导航栏，所以 sheet 内容包一层 NavigationStack（无标题，只有搜索栏）。
-        .sheet(isPresented: $router.showSearch, onDismiss: {
-            // 搜索页选中结果：等 sheet 收起后再进入详情，避免两套转场叠加。
-            if let movie = router.pendingDetailAfterSearch {
-                router.pendingDetailAfterSearch = nil
-                router.push(.detail(movie))
-            }
-        }) {
-            NavigationStack {
-                SearchView()
-            }
-            .presentationDragIndicator(.visible)
-            .presentationBackground {
-                ZStack {
-                    Rectangle().fill(.thickMaterial)
-                    Rectangle().fill(Color.black.opacity(0.60))
-                }
-            }
-        }
         .fullScreenCover(isPresented: $playback.isFullPlayerPresented) {
             PlayerScreen()
         }

@@ -323,6 +323,7 @@ struct DetailView: View {
     @EnvironmentObject private var router: AppRouter
     @EnvironmentObject private var playback: PlaybackHost
     @EnvironmentObject private var dialogs: DialogCenter
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     @StateObject private var model: DetailModel
     @StateObject private var catalog: CatalogDetailSearchModel
@@ -370,19 +371,21 @@ struct DetailView: View {
             ScrollView(showsIndicators: false) {
                 VStack(alignment: .leading, spacing: 18) {
                     if showsDetailLoading {
-                        DetailLoadingPlaceholder()
+                        DetailLoadingPlaceholder(
+                            heroHeight: heroHeight,
+                            canManualResolve: catalogWork != nil,
+                            onManualResolve: { showManualResolve = true }
+                        )
                     } else {
                         header
-                        if catalogWork != nil && model.groups.isEmpty {
+                        if catalogWork != nil && model.site == nil && model.groups.isEmpty {
                             catalogSearchBlock
                             summaryBlock
                             if catalog.isSearching || (model.site != nil && !catalog.matches.isEmpty) {
                                 catalogEpisodeSkeleton
                             }
-                        } else if let error = model.errorText, model.groups.isEmpty {
-                            ErrorStateView(title: "详情加载失败", message: error) {
-                                Task { await model.load(store: store) }
-                            }
+                        } else if model.groups.isEmpty && (model.didLoadCore || model.errorText != nil) {
+                            noSourceState
                         } else {
                             // 2026-11-26 八改：简介放选集上方；季/线路用系统 Menu 行，
                             // 与 iOS 设置页一致，不再铺一排自绘胶囊。
@@ -509,6 +512,47 @@ struct DetailView: View {
             return !catalog.didFinish || !catalog.matches.isEmpty
         }
         return model.groups.isEmpty && !model.didLoadCore && model.errorText == nil
+    }
+
+    private var heroHeight: CGFloat {
+        // 没有封面时不要继续保留整屏空黑区；标题区收紧到能容纳导航与
+        // 影片信息的高度，把无播放源状态提前到首屏可操作范围。
+        if heroPosterURL.isEmpty {
+            let hasAction = model.currentGroup != nil || catalog.isSearching
+            let compactHeight: CGFloat = hasAction ? 360 : 280
+            return dynamicTypeSize.isAccessibilitySize ? compactHeight + 80 : compactHeight
+        }
+        let base = min(560, max(430, UIScreen.main.bounds.height * 0.60))
+        return dynamicTypeSize.isAccessibilitySize ? min(600, base + 36) : base
+    }
+
+    private var noSourceState: some View {
+        DetailNoSourceView(
+            message: noSourceMessage,
+            watchlistTitle: catalogWork.map {
+                store.isInWatchlist($0) ? "已加入想看" : "加入想看"
+            },
+            canRetry: model.site != nil,
+            canManualResolve: catalogWork != nil,
+            onRetry: refreshDetail,
+            onManualResolve: { showManualResolve = true },
+            onWatchlist: {
+                guard let work = catalogWork else { return }
+                store.toggleWatchlist(work)
+                dialogs.showToast(store.isInWatchlist(work) ? "已加入想看" : "已从想看移除",
+                                  icon: "bookmark")
+            }
+        )
+        .padding(.horizontal, 16)
+    }
+
+    private var noSourceMessage: String {
+        if catalogWork != nil {
+            return catalog.failed > 0
+                ? "已找到一个来源，但暂时读不到播放线路。可以重新搜索，或手动选择其他来源。"
+                : "已找到来源，但这部影片暂时没有可播放线路。可以重新搜索或手动选源。"
+        }
+        return "暂时读不到这部影片的播放线路。请检查网络或片源，稍后再试。"
     }
 
     /// 顶部「更多」菜单：把原来占位的换源、季切换、看过等动作收进二级菜单。
@@ -659,12 +703,29 @@ struct DetailView: View {
     /// 不再用「模糊背景 + 左侧小海报」的老布局。
     private var header: some View {
         return ZStack(alignment: .bottom) {
-            PosterImage(urlString: heroPosterURL,
-                        movie: model.site == nil ? nil : model.movie,
-                        cornerRadius: 0, hd: true, heroMode: true,
-                        reportLowRes: true, onLowRes: { _ in promoteCover() })
-                .frame(height: 600)
-                .clipped()
+            if heroPosterURL.isEmpty {
+                LinearGradient(
+                    colors: [
+                        Color(red: 0.11, green: 0.11, blue: 0.13),
+                        AppTheme.surface,
+                        AppTheme.background
+                    ],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+                .overlay {
+                    Image(systemName: "film")
+                        .font(.system(size: 36, weight: .light))
+                        .foregroundStyle(AppTheme.tertiary.opacity(0.7))
+                        .padding(.bottom, 36)
+                }
+                .accessibilityHidden(true)
+            } else {
+                PosterImage(urlString: heroPosterURL,
+                            movie: model.site == nil ? nil : model.movie,
+                            cornerRadius: 0, hd: true, heroMode: true,
+                            reportLowRes: true, onLowRes: { _ in promoteCover() })
+            }
 
             LinearGradient(stops: [
                 .init(color: .black.opacity(0.25), location: 0),
@@ -726,9 +787,9 @@ struct DetailView: View {
                     .minimumScaleFactor(0.85)
                 }
 
-                if model.currentGroup != nil || catalogWork == nil {
+                if model.currentGroup != nil {
                     Button {
-                        play()
+                        play(resumeExplicitly: (currentResume?.positionMs ?? 0) > 5000)
                     } label: {
                         HStack(spacing: 7) {
                             Image(systemName: "play.fill").font(.system(size: 13, weight: .bold))
@@ -736,7 +797,7 @@ struct DetailView: View {
                                 .font(.system(size: AppTheme.fsSubtitle, weight: .semibold))
                                 .lineLimit(1)
                         }
-                        .foregroundStyle(.white)
+                        .foregroundStyle(AppTheme.onAccent)
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 14)
                         .background(Capsule().fill(AppTheme.accent))
@@ -745,7 +806,7 @@ struct DetailView: View {
                     }
                     .pressable(0.97)
                     .accessibilityLabel(playButtonTitle(resume: currentResume))
-                } else {
+                } else if catalog.isSearching {
                     HStack(spacing: 7) {
                         if catalog.isSearching {
                             ProgressView()
@@ -769,7 +830,7 @@ struct DetailView: View {
             .padding(.bottom, 22)
             .frame(maxWidth: .infinity)
         }
-        .frame(height: 600)
+        .frame(height: heroHeight)
         .clipped()
     }
 
@@ -953,7 +1014,8 @@ struct DetailView: View {
     }
 
     /// 手动标记「已看过」：只影响推荐池，不影响播放/续播。
-    private func playButtonTitle(resume: ResumeSpot?) -> String {        if let resume, resume.positionMs > 5000 {
+    private func playButtonTitle(resume: ResumeSpot?) -> String {
+        if let resume, resume.positionMs > 5000 {
             return "继续播放 · 上次看到 \(TitleMeta.durationText(resume.positionMs / 1000))"
         }
         if let episode = model.currentEpisode {
@@ -974,7 +1036,7 @@ struct DetailView: View {
         }
     }
 
-    private func play() {
+    private func play(resumeExplicitly: Bool = false) {
         // 页面已经退场（典型的：左滑返回/系统返回的同一帧里，某个延迟回调才走到这里）：
         // 绝不能再起播，否则播放器会盖在上一页上。
         guard isOnScreen else { return }
@@ -985,9 +1047,11 @@ struct DetailView: View {
         // 用户手动点播也算「已经播过」：从播放器返回详情页时，`.task` 会重跑，
         // 没有这个标记且开着「详情页自动起播」的话会立刻再次弹出播放器。
         model.didAutoPlay = true
+        let explicitResume = resumeExplicitly ? currentResume?.positionMs ?? 0 : 0
         store.recordOpen(movie: model.movie, episodeIndex: model.episodeIndex,
                          episodeName: model.currentEpisode?.name ?? "")
-        playback.start(request: request)
+        playback.start(request: request,
+                       resumeAt: explicitResume > 5000 ? explicitResume / 1000 : nil)
     }
 
     // MARK: 线路 / 选集
@@ -1008,12 +1072,12 @@ struct DetailView: View {
             }
         } label: {
             HStack(spacing: 4) {
-                Text(model.currentGroup?.from ?? "线路")
+                Text("来源 · \(model.currentGroup?.from ?? "线路")")
                     .lineLimit(1)
                 Image(systemName: "chevron.down")
                     .font(.system(size: 9, weight: .semibold))
             }
-            .font(.system(size: AppTheme.fsLabel, weight: .medium))
+            .font(.subheadline.weight(.medium))
             .foregroundStyle(AppTheme.accent)
             .contentShape(Rectangle())
         }
@@ -1036,7 +1100,16 @@ struct DetailView: View {
                         .font(.system(size: AppTheme.fsCaption))
                         .foregroundStyle(AppTheme.tertiary)
                 }
-                if model.groups.count > 1 { lineMenu }
+                if let group = model.currentGroup {
+                    if model.groups.count > 1 {
+                        lineMenu
+                    } else {
+                        Text("来源 · \(group.from)")
+                            .font(.subheadline)
+                            .foregroundStyle(AppTheme.secondary)
+                            .lineLimit(1)
+                    }
+                }
             }
 
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 64, maximum: 92), spacing: 8)], spacing: 8) {
@@ -1048,8 +1121,8 @@ struct DetailView: View {
                         if store.settings.autoPlayOnDetail { play() }
                     } label: {
                         Text(episode.name)
-                            .font(.system(size: AppTheme.fsLabel, weight: selected ? .semibold : .medium))
-                            .foregroundStyle(selected ? Color.white : AppTheme.text)
+                            .font(.subheadline.weight(selected ? .semibold : .medium))
+                            .foregroundStyle(selected ? AppTheme.onAccent : AppTheme.text)
                             .lineLimit(1)
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 10)
@@ -1065,9 +1138,9 @@ struct DetailView: View {
                                 // 已看过（有进度）的集数只打一个小圆点，不再显示时间；
                                 // 「上次看到几分几秒」只在选中后显示在上方播放按钮里。
                                 if watched {
-                                    Circle()
-                                        .fill(selected ? Color.white : AppTheme.accent)
-                                        .frame(width: 6, height: 6)
+                                    Image(systemName: "checkmark")
+                                        .font(.caption2.weight(.bold))
+                                        .foregroundStyle(selected ? AppTheme.onAccent : AppTheme.accent)
                                         .padding(5)
                                 }
                             }
@@ -1238,32 +1311,40 @@ struct DetailView: View {
             }
 
             if catalog.didFinish && catalog.matches.isEmpty {
-                VStack(alignment: .leading, spacing: 9) {
-                    Text("可以重新搜索，或手动选择一个片源。")
-                        .font(.system(size: AppTheme.fsCaption))
-                        .foregroundStyle(AppTheme.tertiary)
+                VStack(alignment: .leading, spacing: 10) {
+                    if let work = catalogWork {
+                        Button {
+                            store.toggleWatchlist(work)
+                            dialogs.showToast(store.isInWatchlist(work) ? "已加入想看" : "已从想看移除",
+                                              icon: "bookmark")
+                        } label: {
+                            Text(store.isInWatchlist(work) ? "已加入想看" : "加入想看")
+                                .font(.body.weight(.semibold))
+                                .foregroundStyle(AppTheme.onAccent)
+                                .frame(maxWidth: .infinity)
+                                .frame(minHeight: 44)
+                                .background(AppTheme.accent, in: Capsule())
+                        }
+                        .buttonStyle(.plain)
+                    }
+
+                    Text("也可以重新搜索，或手动选择一个片源。")
+                        .font(.footnote)
+                        .foregroundStyle(AppTheme.secondary)
                     HStack(spacing: 8) {
                         Button("重新搜索") {
                             restartCatalogSearch()
                         }
-                        .buttonStyle(.borderedProminent)
-                        .tint(AppTheme.accent)
-                        .controlSize(.small)
+                        .buttonStyle(.bordered)
+                        .tint(AppTheme.secondary)
 
                         Button("手动选源") {
                             showManualResolve = true
                         }
                         .buttonStyle(.bordered)
-                        .controlSize(.small)
+                        .tint(AppTheme.secondary)
                     }
                 }
-            }
-
-            if let error = model.errorText, model.site != nil {
-                Text(error)
-                    .font(.system(size: AppTheme.fsCaption))
-                    .foregroundStyle(AppTheme.yellow)
-                    .lineLimit(2)
             }
         }
         .padding(14)
@@ -1300,7 +1381,7 @@ struct DetailView: View {
         }
         if catalog.didFinish {
             if catalog.failed > 0 {
-                return "已检查 \(catalog.tried) 个源，其中 \(catalog.failed) 个失败。"
+                return "已检查 \(catalog.tried) 个来源，其中 \(catalog.failed) 个暂时无法连接。"
             }
             return "已检查 \(catalog.tried) 个源，暂时没有匹配。"
         }
@@ -1413,8 +1494,86 @@ struct DetailView: View {
 
 }
 
+private struct DetailNoSourceView: View {
+    var message: String
+    var watchlistTitle: String?
+    var canRetry: Bool
+    var canManualResolve: Bool
+    var onRetry: () -> Void
+    var onManualResolve: () -> Void
+    var onWatchlist: () -> Void
+
+    var body: some View {
+        VStack(spacing: 12) {
+            Image(systemName: "play.slash")
+                .font(.system(size: 30, weight: .light))
+                .foregroundStyle(AppTheme.tertiary)
+            Text("暂时无法播放")
+                .font(.headline)
+                .foregroundStyle(AppTheme.text)
+            Text(message)
+                .font(.subheadline)
+                .foregroundStyle(AppTheme.secondary)
+                .multilineTextAlignment(.center)
+
+            if let watchlistTitle {
+                Button(watchlistTitle, action: onWatchlist)
+                    .font(.body.weight(.semibold))
+                    .foregroundStyle(AppTheme.onAccent)
+                    .frame(maxWidth: .infinity)
+                    .frame(minHeight: 44)
+                    .background(AppTheme.accent, in: Capsule())
+                    .buttonStyle(.plain)
+                    .padding(.top, 2)
+            } else if canRetry {
+                Button("重新搜索", action: onRetry)
+                    .font(.body.weight(.semibold))
+                    .foregroundStyle(AppTheme.onAccent)
+                    .frame(maxWidth: .infinity)
+                    .frame(minHeight: 44)
+                    .background(AppTheme.accent, in: Capsule())
+                    .buttonStyle(.plain)
+                    .padding(.top, 2)
+            }
+
+            if watchlistTitle != nil {
+                HStack(spacing: 10) {
+                    if canRetry {
+                        secondaryButton("重新搜索", action: onRetry)
+                    }
+                    if canManualResolve {
+                        secondaryButton("手动选源", action: onManualResolve)
+                    }
+                }
+            } else if canManualResolve {
+                secondaryButton("手动选源", action: onManualResolve)
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .padding(20)
+        .background(
+            RoundedRectangle(cornerRadius: AppTheme.radiusPanel, style: .continuous)
+                .fill(AppTheme.surface)
+        )
+    }
+
+    private func secondaryButton(_ title: String, action: @escaping () -> Void) -> some View {
+        Button(title, action: action)
+            .font(.body.weight(.medium))
+            .foregroundStyle(AppTheme.text)
+            .frame(maxWidth: .infinity)
+            .frame(minHeight: 44)
+            .background(AppTheme.controlBackground, in: Capsule())
+            .buttonStyle(.plain)
+    }
+}
+
 private struct DetailLoadingPlaceholder: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    var heroHeight: CGFloat
+    var canManualResolve: Bool
+    var onManualResolve: () -> Void
+    @State private var slowStage = 0
 
     var body: some View {
         TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: reduceMotion)) { timeline in
@@ -1440,11 +1599,25 @@ private struct DetailLoadingPlaceholder: View {
                         DetailShimmerBar(width: 146, height: 10, phase: phase)
                         DetailShimmerBar(height: 48, phase: phase)
                             .padding(.top, 4)
+                        if slowStage >= 1 {
+                            Text("正在查找播放来源")
+                                .font(.subheadline.weight(.medium))
+                                .foregroundStyle(.white.opacity(0.88))
+                        }
+                        if slowStage >= 2, canManualResolve {
+                            Button("手动选源", action: onManualResolve)
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(.white)
+                                .padding(.horizontal, 16)
+                                .frame(minHeight: 44)
+                                .background(.ultraThinMaterial, in: Capsule())
+                                .overlay(Capsule().strokeBorder(.white.opacity(0.22), lineWidth: 0.5))
+                        }
                     }
                     .padding(.horizontal, 22)
                     .padding(.bottom, 22)
                 }
-                .frame(height: 600)
+                .frame(height: heroHeight)
                 .clipped()
 
                 VStack(alignment: .leading, spacing: 10) {
@@ -1467,8 +1640,16 @@ private struct DetailLoadingPlaceholder: View {
             }
         }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("正在加载节目信息")
+        .accessibilityLabel(slowStage >= 1 ? "正在查找播放来源" : "正在加载节目信息")
         .accessibilityIdentifier("detail-loading")
+        .task {
+            try? await Task.sleep(nanoseconds: 2_000_000_000)
+            guard !Task.isCancelled else { return }
+            slowStage = 1
+            try? await Task.sleep(nanoseconds: 3_000_000_000)
+            guard !Task.isCancelled else { return }
+            slowStage = 2
+        }
     }
 
     private func sweepPhase(at date: Date) -> CGFloat {

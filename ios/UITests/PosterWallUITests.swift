@@ -20,7 +20,7 @@ final class PosterWallUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["为你推荐"].waitForExistence(timeout: 6))
         XCTAssertFalse(app.staticTexts["我的片库"].exists)
         // 等启动页退出，避免点到覆盖层。
-        XCTAssertTrue(app.buttons["home-search"].wait(for: \.isHittable, toEqual: true, timeout: 5))
+        XCTAssertTrue(app.tabBars.buttons["搜索"].wait(for: \.isHittable, toEqual: true, timeout: 5))
     }
 
     func testPosterWallFeatured() throws {
@@ -66,6 +66,67 @@ final class PosterWallUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["新鲜度"].exists)
         XCTAssertFalse(app.buttons["清空"].exists)
         shoot("pw-08-taste")
+    }
+
+    /// 根页使用内联大标题，发现与片库的右上角操作共享系统按钮尺寸。
+    func testRootTabNavigationLayout() throws {
+        let discoverTitle = app.navigationBars.staticTexts["发现"].firstMatch
+        let tasteButton = app.buttons["口味设置"]
+        XCTAssertTrue(discoverTitle.waitForExistence(timeout: 5))
+        XCTAssertTrue(tasteButton.isHittable)
+        let titleFrame = discoverTitle.frame
+        let buttonFrame = tasteButton.frame
+        print("[navigation] 发现 title=\(titleFrame) action=\(buttonFrame)")
+        XCTAssertLessThan(titleFrame.minX, app.frame.width / 4, "大标题应靠左")
+        XCTAssertGreaterThan(titleFrame.height, 28, "保留大标题字号")
+        XCTAssertEqual(titleFrame.midY, buttonFrame.midY, accuracy: 5)
+        shoot("nav-discover")
+
+        app.tabBars.buttons["片库"].tap()
+        let libraryTitle = app.navigationBars.staticTexts["片库"].firstMatch
+        let settingsButton = app.buttons["library-settings"]
+        XCTAssertTrue(libraryTitle.waitForExistence(timeout: 5))
+        XCTAssertTrue(settingsButton.isHittable)
+        print("[navigation] 片库 title=\(libraryTitle.frame) action=\(settingsButton.frame)")
+        XCTAssertEqual(libraryTitle.frame.minX, titleFrame.minX, accuracy: 2)
+        XCTAssertEqual(libraryTitle.frame.midY, titleFrame.midY, accuracy: 2)
+        XCTAssertEqual(libraryTitle.frame.height, titleFrame.height, accuracy: 2)
+        XCTAssertEqual(libraryTitle.frame.midY, settingsButton.frame.midY, accuracy: 5)
+        // 系统无障碍框的宽度会随 SF Symbol 改变，玻璃容器的形状须用截图核对。
+        XCTAssertEqual(settingsButton.frame.height, buttonFrame.height, accuracy: 2)
+        XCTAssertEqual(settingsButton.frame.midX, buttonFrame.midX, accuracy: 2)
+        shoot("nav-library")
+
+        settingsButton.tap()
+        XCTAssertTrue(app.navigationBars["设置"].waitForExistence(timeout: 5))
+        app.navigationBars.buttons.firstMatch.tap()
+        XCTAssertTrue(settingsButton.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        XCTAssertEqual(libraryTitle.frame.midY, titleFrame.midY, accuracy: 2)
+
+        app.tabBars.buttons["搜索"].tap()
+        let searchTitle = app.navigationBars.staticTexts["搜索"].firstMatch
+        let searchField = app.textFields["search-field"]
+        XCTAssertTrue(searchTitle.waitForExistence(timeout: 5))
+        XCTAssertTrue(searchField.waitForExistence(timeout: 5))
+        print("[navigation] 搜索 title=\(searchTitle.frame) field=\(searchField.frame)")
+        XCTAssertEqual(searchTitle.frame.minX, titleFrame.minX, accuracy: 2)
+        XCTAssertEqual(searchTitle.frame.midY, titleFrame.midY, accuracy: 2)
+        XCTAssertEqual(searchTitle.frame.height, titleFrame.height, accuracy: 2)
+        XCTAssertGreaterThanOrEqual(searchField.frame.minY, searchTitle.frame.maxY)
+        shoot("nav-search-focus")
+        let cancel = app.buttons["search-cancel"]
+        if cancel.waitForExistence(timeout: 3) {
+            cancel.tap()
+        }
+        shoot("nav-search")
+
+        app.tabBars.buttons["发现"].tap()
+        XCTAssertTrue(tasteButton.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        app.swipeUp(velocity: .slow)
+        XCTAssertTrue(discoverTitle.exists)
+        XCTAssertEqual(discoverTitle.frame.midY, titleFrame.midY, accuracy: 2)
+        tasteButton.tap()
+        XCTAssertTrue(app.staticTexts["内容形态"].waitForExistence(timeout: 5))
     }
 
     func testPlaylistDetailMatchesHomeAndContinuesPaging() throws {

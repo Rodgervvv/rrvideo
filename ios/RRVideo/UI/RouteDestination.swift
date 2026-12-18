@@ -42,12 +42,18 @@ struct RouteDestination: View {
                 RecommendView()
             case .watchlist:
                 WatchlistView()
+            case .playlistBookmarks:
+                PlaylistBookmarksView()
+            case .continueWatching:
+                ContinueWatchingListView()
             case .configs, .sourceManage:
                 ConfigListView()
             case .sources(let configID):
                 SourceManageView(configID: configID)
             case .playbackSettings:
                 PlaybackSettingsView()
+            case .homeStyleSettings:
+                HomeStyleSettingsView()
             case .dataSettings:
                 DataSettingsView()
             case .diagnostics:

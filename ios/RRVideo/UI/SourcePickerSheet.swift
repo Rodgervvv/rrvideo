@@ -34,7 +34,7 @@ struct SourcePickerSheet: View {
                                 dismiss()
                                 router.push(.configs)
                             } label: {
-                                Label("去「片源与配置」添加片源", systemImage: "plus.circle")
+                                Label("去「我的片源」添加片源", systemImage: "plus.circle")
                             }
                             .foregroundStyle(AppTheme.accent)
                         }
