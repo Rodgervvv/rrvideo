@@ -1,6 +1,12 @@
+<div align="right">
+
+<a href="README.en.md">English</a> · <strong>简体中文</strong>
+
+</div>
+
 <div align="center">
 
-<img src="ios/RRVideo/Resources/Assets.xcassets/AppIcon.appiconset/AppIcon.png" width="104" alt="RR影视 App 图标">
+<img src="docs/readme/logo.png" width="104" height="104" alt="RR影视 App 图标">
 
 # RR影视
 
