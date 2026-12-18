@@ -6,6 +6,7 @@ import SwiftUI
 struct HomeView: View {
     @EnvironmentObject private var store: AppStore
     @State private var showQuickAdd = false
+    @State private var showSourceHelp = false
 
     var body: some View {
         ZStack {
@@ -17,7 +18,10 @@ struct HomeView: View {
                 ClassicHomeView()
             }
         }
+        .navigationTitle("发现")
+        .toolbarTitleDisplayMode(.inlineLarge)
         .sheet(isPresented: $showQuickAdd) { QuickAddSourceSheet() }
+        .sheet(isPresented: $showSourceHelp) { sourceHelpSheet }
     }
 
     private var firstLaunch: some View {
@@ -30,17 +34,18 @@ struct HomeView: View {
                         .frame(width: 64, height: 64)
                         .clipShape(.rect(cornerRadius: 17))
                         .accessibilityHidden(true)
-                    Text("你的片库")
+                    Text("开始使用你的片库")
                         .font(.title2.weight(.bold))
-                    Text("用自己的配置链接开始观看。")
+                    Text("添加 TVBox 或 Emby 片源后，就可以浏览、搜索和继续观看。")
                         .font(.subheadline)
                         .foregroundStyle(AppTheme.secondary)
+                        .padding(.horizontal, 12)
                     Button {
                         showQuickAdd = true
                     } label: {
                         Label("添加片源", systemImage: "plus")
                             .font(.headline)
-                            .foregroundStyle(.black)
+                            .foregroundStyle(AppTheme.onAccent)
                             .padding(.horizontal, 24)
                             .frame(minHeight: 48)
                             .frame(maxWidth: 260)
@@ -49,6 +54,13 @@ struct HomeView: View {
                     .buttonStyle(.plain)
                     .accessibilityIdentifier("onboarding-add-source")
                     .padding(.top, 8)
+                    Button("我需要准备什么？") {
+                        showSourceHelp = true
+                    }
+                    .font(.subheadline)
+                    .foregroundStyle(AppTheme.accent)
+                    .frame(minHeight: 44)
+                    .buttonStyle(.plain)
                 }
                 .multilineTextAlignment(.center)
                 .padding(24)
@@ -58,8 +70,47 @@ struct HomeView: View {
             .scrollBounceBehavior(.basedOnSize)
         }
         .background(AppTheme.background.ignoresSafeArea())
-        .navigationTitle("影视")
-        .navigationBarTitleDisplayMode(.large)
+    }
+
+    private var sourceHelpSheet: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 18) {
+                    helpRow(icon: "link",
+                            title: "准备配置链接",
+                            message: "TVBox 配置通常是一个以 .json 或 .txt 结尾的订阅地址。")
+                    helpRow(icon: "server.rack",
+                            title: "或者使用 Emby",
+                            message: "如果已有 Emby 服务器，可以填写服务器地址和账号。")
+                    helpRow(icon: "checkmark.shield",
+                            title: "连接后可以检查",
+                            message: "添加成功后，在「片库 → 设置 → 我的片源」里可以逐个检查、排序或移除。")
+                }
+                .padding(20)
+            }
+            .background(AppTheme.background.ignoresSafeArea())
+            .navigationTitle("添加片源")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("完成") { showSourceHelp = false }
+                }
+            }
+        }
+        .presentationDetents([.medium, .large])
+    }
+
+    private func helpRow(icon: String, title: String, message: String) -> some View {
+        HStack(alignment: .top, spacing: 14) {
+            Image(systemName: icon)
+                .font(.title3)
+                .foregroundStyle(AppTheme.accent)
+                .frame(width: 28)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(title).font(.headline)
+                Text(message).font(.subheadline).foregroundStyle(AppTheme.secondary)
+            }
+        }
     }
 }
 
@@ -67,13 +118,11 @@ struct HomeView: View {
 
 /// 结构：沉浸 Hero → 继续观看 → 媒体类型 → 最新影视。
 ///
-/// 顶部不再有任何悬浮控件：搜索与「我的」是系统 TabView 的两个页签，片源胶囊浮在 Hero 左上角。
-/// 所以这里没有顶栏、没有滚动渐变的玻璃条；Hero 顶部让出 28pt，再从上往下淡入。
+/// 使用「发现」导航栏，片源切换放在右侧；Hero 顶部让出 28pt，再从上往下淡入。
 struct ClassicHomeView: View {
     @EnvironmentObject private var store: AppStore
     @EnvironmentObject private var router: AppRouter
     @EnvironmentObject private var dialogs: DialogCenter
-    @EnvironmentObject private var playback: PlaybackHost
     @StateObject private var model = HomeFeedModel()
 
     @State private var heroIndex = 0
@@ -86,7 +135,6 @@ struct ClassicHomeView: View {
     /// 评分在途任务。**不随 heroIndex 取消**：评分查询要 9–14 秒，
     /// 而轮播 5 秒就换一张；若跟着 heroKey 取消，永远查不完、也写不进缓存。
     @State private var heroRatingsTasks: [String: Task<Void, Never>] = [:]
-    @State private var resolvingHistoryID: String?
     @State private var showSourceSheet = false
     /// Hero 升清后的高清封面：**按影片 id 逐张记**（对齐鸿蒙 `heroCover` map）。
     /// 旧实现只有一组单变量，轮播换页会互相覆盖，「划走再划回来又变糊」。
@@ -118,7 +166,8 @@ struct ClassicHomeView: View {
                         //   而图上还压着 88pt 的纯占位渐变带 → dots 到「媒体类型」实打实隔了 112pt 空白。
                         //   Hero 从 560 收到 482 后这段露进首屏，就成了一条肉眼可见的空档。
                         heroDotsRow
-                        continueWatching
+                        ContinueWatchingRail()
+                            .padding(.vertical, 8)
                         mediaTypeSection
                         contentSection
                     }
@@ -192,7 +241,7 @@ struct ClassicHomeView: View {
         .background(AppTheme.background)
         // 首页片源入口交给系统导航栏（固定屏幕位置，转场时由系统刷新）。
         .toolbar {
-            ToolbarItem(placement: .topBarLeading) {
+            ToolbarItem(placement: .topBarTrailing) {
                 sourceToolbarButton
             }
         }
@@ -621,162 +670,6 @@ struct ClassicHomeView: View {
         let cleaned = TitleMeta.cleanedSummary(movie.content)
         guard !cleaned.isEmpty else { return "" }
         return String(cleaned.prefix(110))
-    }
-
-    // MARK: 继续观看
-
-    private var continueItems: [HistoryItem] {
-        Array(store.history
-            .filter { $0.durationMs > 0 && $0.positionMs > 0 }
-            .sorted { $0.updatedAt > $1.updatedAt }
-            .prefix(10))
-    }
-
-    @ViewBuilder
-    private var continueWatching: some View {
-        let items = continueItems
-        if !items.isEmpty {
-            VStack(alignment: .leading, spacing: 12) {
-                SectionTitle(title: "继续观看")
-                    .padding(.horizontal, 16)
-
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 12) {
-                        ForEach(items) { item in
-                            continueCard(item)
-                        }
-                    }
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 2)
-                }
-                .scrollBounceBehavior(.basedOnSize)
-            }
-            .padding(.top, 4)
-            .padding(.bottom, 20)
-        }
-    }
-
-    private func continueCard(_ item: HistoryItem) -> some View {
-        let width: CGFloat = 232
-        let height: CGFloat = width * 9 / 16
-        let progress = item.durationMs > 0 ? min(1, max(0, item.positionMs / item.durationMs)) : 0
-        let positionText = TitleMeta.durationText(item.positionMs / 1000)
-        let durationText = TitleMeta.durationText(item.durationMs / 1000)
-
-        return VStack(alignment: .leading, spacing: 7) {
-            ZStack {
-                Button {
-                    router.push(.detail(item.movie))
-                } label: {
-                    ZStack(alignment: .bottom) {
-                        PosterImage(urlString: item.movie.pic, movie: item.movie, cornerRadius: 12, hd: true)
-                            .frame(width: width, height: height)
-                        LinearGradient(colors: [.black.opacity(0.30), .clear, .black.opacity(0.55)],
-                                       startPoint: .top, endPoint: .bottom)
-                        VStack(spacing: 0) {
-                            Spacer(minLength: 0)
-                            HStack {
-                                Spacer()
-                                Text("\(positionText) / \(durationText)")
-                                    .font(.system(size: 9.5, weight: .medium))
-                                    .foregroundStyle(.white.opacity(0.86))
-                                    .padding(.trailing, 9)
-                                    .padding(.bottom, 7)
-                            }
-                            GeometryReader { geo in
-                                ZStack(alignment: .leading) {
-                                    Rectangle().fill(.white.opacity(0.26))
-                                    Rectangle().fill(.white)
-                                        .frame(width: max(0, geo.size.width * progress))
-                                }
-                            }
-                            .frame(height: 2.5)
-                        }
-                    }
-                    .frame(width: width, height: height)
-                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                }
-                .buttonStyle(PressScaleButtonStyle(scale: 0.97))
-
-                Button {
-                    resume(item)
-                } label: {
-                    ZStack {
-                        Circle()
-                            .fill(.ultraThinMaterial)
-                            .frame(width: 46, height: 46)
-                        Circle()
-                            .fill(.black.opacity(0.24))
-                            .frame(width: 46, height: 46)
-                        Circle()
-                            .strokeBorder(.white.opacity(0.85), lineWidth: 1.5)
-                            .frame(width: 46, height: 46)
-                        if resolvingHistoryID == item.id {
-                            ProgressView().tint(.white)
-                        } else {
-                            Image(systemName: "play.fill")
-                                .font(.system(size: 16, weight: .bold))
-                                .foregroundStyle(.white)
-                                .offset(x: 1.5)
-                        }
-                    }
-                }
-                .buttonStyle(PressScaleButtonStyle(scale: 0.9))
-            }
-
-            VStack(alignment: .leading, spacing: 2) {
-                Text(item.movie.name)
-                    .font(.system(size: AppTheme.fsBody, weight: .semibold))
-                    .foregroundStyle(AppTheme.text)
-                    .lineLimit(1)
-                Text(continueSubtitle(item))
-                    .font(.system(size: AppTheme.fsCaption))
-                    .foregroundStyle(AppTheme.tertiary)
-                    .lineLimit(1)
-            }
-            .frame(width: width, alignment: .leading)
-        }
-        .frame(width: width, alignment: .leading)
-    }
-
-    private func continueSubtitle(_ item: HistoryItem) -> String {
-        let name = item.episodeName.trimmingCharacters(in: .whitespaces)
-        if !name.isEmpty, name.uppercased() != "HD", name != "正片" {
-            return "EP\(item.episodeIndex + 1) · \(name)"
-        }
-        return item.movie.year.isEmpty ? "继续播放" : item.movie.year
-    }
-
-    /// 直接起播：先拉一次详情拿线路，拿不到就退回详情页让人手动选线路。
-    private func resume(_ item: HistoryItem) {
-        guard resolvingHistoryID == nil else { return }
-        guard let target = store.site(for: item.movie.siteKey) ?? store.activeSite else {
-            dialogs.showToast("找不到该片源，可能已被删除")
-            return
-        }
-        resolvingHistoryID = item.id
-
-        Task {
-            defer { resolvingHistoryID = nil }
-            var movie = item.movie
-            if let detail = try? await store.sourceService.detail(site: target, id: item.movie.vodId) {
-                movie = detail
-                movie.siteKey = item.movie.siteKey
-                if movie.pic.isEmpty { movie.pic = item.movie.pic }
-            }
-            let groups = PlayListParser.parseGroups(from: movie.playFrom, playURL: movie.playUrl)
-            guard let group = groups.first, !group.episodes.isEmpty else {
-                dialogs.showToast("该片源暂无可用线路")
-                router.push(.detail(item.movie))
-                return
-            }
-            let index = min(max(0, item.episodeIndex), group.episodes.count - 1)
-            let request = PlaybackRequest(movie: movie, site: target, groups: groups,
-                                          groupIndex: 0, episodeIndex: index)
-            store.recordOpen(movie: movie, episodeIndex: index,
-                             episodeName: group.episodes[index].name)
-            playback.start(request: request)
-        }
     }
 
     // MARK: 媒体类型

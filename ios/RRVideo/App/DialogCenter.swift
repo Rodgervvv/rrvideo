@@ -23,6 +23,12 @@ struct ToastItem: Identifiable, Equatable {
     var text: String
     var icon: String?
     var level: ToastLevel = .info
+    var actionTitle: String? = nil
+    var action: (() -> Void)? = nil
+
+    static func == (lhs: ToastItem, rhs: ToastItem) -> Bool {
+        lhs.id == rhs.id
+    }
 }
 
 struct AlertAction: Identifiable {
@@ -58,12 +64,15 @@ final class DialogCenter: ObservableObject {
 
     private var toastTask: Task<Void, Never>?
 
-    func showToast(_ text: String, icon: String? = nil, level: ToastLevel = .info) {
+    func showToast(_ text: String, icon: String? = nil, level: ToastLevel = .info,
+                   actionTitle: String? = nil, action: (() -> Void)? = nil) {
         toastTask?.cancel()
-        let item = ToastItem(text: text, icon: icon, level: level)
+        let item = ToastItem(text: text, icon: icon, level: level,
+                             actionTitle: actionTitle, action: action)
         withAnimation(.easeOut(duration: 0.18)) { toast = item }
         toastTask = Task { [weak self] in
-            try? await Task.sleep(nanoseconds: 2_200_000_000)
+            let delay: UInt64 = actionTitle == nil ? 2_200_000_000 : 4_500_000_000
+            try? await Task.sleep(nanoseconds: delay)
             guard !Task.isCancelled else { return }
             await MainActor.run {
                 guard self?.toast?.id == item.id else { return }
@@ -150,11 +159,20 @@ struct DialogOverlay: View {
             if let toast = dialogs.toast {
                 VStack {
                     Spacer()
-                    ToastView(text: toast.text, icon: toast.icon, level: toast.level)
+                    ToastView(text: toast.text,
+                              icon: toast.icon,
+                              level: toast.level,
+                              actionTitle: toast.actionTitle,
+                              action: toast.action.map { action in
+                                  {
+                                      dialogs.dismissToast()
+                                      action()
+                                  }
+                              })
                         .padding(.bottom, 110)
                         .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
-                .allowsHitTesting(false)
+                .allowsHitTesting(toast.action != nil)
             }
         }
     }

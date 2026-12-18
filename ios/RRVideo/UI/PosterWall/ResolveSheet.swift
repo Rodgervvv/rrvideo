@@ -165,13 +165,13 @@ struct ResolveSheet: View {
                 } label: {
                     Text("播放（\(siteName(of: matches[0]))）")
                         .font(.system(size: AppTheme.fsSubtitle, weight: .semibold))
-                        .foregroundStyle(.white)
+                        .foregroundStyle(AppTheme.onAccent)
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 12)
                         .background(Capsule().fill(AppTheme.accent))
                 }
                 Button {
-                    router.showSearch = true
+                    router.openSearch(query: work.title)
                     dismiss()
                 } label: {
                     Text("手动搜索")
@@ -259,7 +259,7 @@ struct ResolveSheet: View {
                         .background(Capsule().fill(AppTheme.accentSoft))
                 }
                 Button {
-                    router.showSearch = true
+                    router.openSearch(query: work.title)
                     dismiss()
                 } label: {
                     Text("手动搜索")

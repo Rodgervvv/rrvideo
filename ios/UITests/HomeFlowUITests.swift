@@ -131,7 +131,7 @@ final class HomeFlowUITests: XCTestCase {
             // 搜索入口位于海报墙；两个 .invalid 站模拟快/慢源，不读写真实数据。
             args += ["-offlinePosterWall", "-offlineSearch"]
         } else if name.contains("testAddSource") {
-            // 添加片源流程需要经典空首页的「片源与配置」入口，不注入海报墙或假源。
+            // 添加片源流程需要经典空首页入口，不注入海报墙或假源。
             args += ["-offlineClassic"]
         } else {
             // 首页主链路走经典首页；海报墙没有 kind-*/选择片源，不能混用。
@@ -355,18 +355,22 @@ final class HomeFlowUITests: XCTestCase {
         }
         XCTAssertTrue(app.tabBars.firstMatch.waitForExistence(timeout: 4),
                       "返回一级页后 Tab 栏应重新出现")
-        tapTab("我的", shot: "07-mine")
+        tapTab("片库", shot: "07-library")
     }
 
     // MARK: - 设置 / 片源列表（2026-11-26 批次）
 
-    /// 播放偏好里的「默认倍速」必须是菜单选择器；「片源与配置」必须能进到单个片源清单。
+    /// 播放设置里的「默认倍速」必须是菜单选择器；「我的片源」必须能进到单个片源清单。
     func testSettingsAndSources() throws {
         wait(4)
-        // ★2026-11-29 三十八改：设置已独立为「设置」Tab（不再在「我的」里）。
-        tapTab("设置", shot: "10-mine")
+        tapTab("片库", shot: "10-library")
+        let settings = app.buttons["library-settings"]
+        XCTAssertTrue(settings.waitForExistence(timeout: 6))
+        settings.tap()
+        wait(2)
+        shoot("10b-settings")
 
-        let playback = app.buttons.matching(NSPredicate(format: "label CONTAINS '播放偏好'")).firstMatch
+        let playback = app.buttons.matching(NSPredicate(format: "label CONTAINS '播放设置'")).firstMatch
         if playback.waitForExistence(timeout: 6) {
             playback.tap()
             wait(2)
@@ -386,20 +390,22 @@ final class HomeFlowUITests: XCTestCase {
             goBack()
         }
 
-        let configs = app.buttons.matching(NSPredicate(format: "label CONTAINS '片源与配置'")).firstMatch
-        if configs.waitForExistence(timeout: 6) {
-            configs.tap()
-            wait(2)
-            shoot("12-configs")
-            let manage = app.buttons.matching(NSPredicate(format: "label CONTAINS '片源列表'")).firstMatch
-            if manage.waitForExistence(timeout: 4) {
-                manage.tap()
-                wait(2)
-                shoot("13-source-list")
-            } else {
-                print("[ui] 配置行没有暴露「片源列表」入口")
-            }
-        }
+        let configs = app.buttons.matching(NSPredicate(format: "label CONTAINS '我的片源'")).firstMatch
+        XCTAssertTrue(configs.waitForExistence(timeout: 6), "设置页缺少「我的片源」")
+        configs.tap()
+        wait(2)
+        XCTAssertTrue(app.navigationBars["我的片源"].waitForExistence(timeout: 4))
+        shoot("12-configs")
+
+        let config = app.buttons.matching(NSPredicate(format: "label CONTAINS '本地假源'")).firstMatch
+        XCTAssertTrue(config.waitForExistence(timeout: 4), "我的片源里没有本地测试配置")
+        config.press(forDuration: 1.2)
+        let manage = app.buttons["查看片源列表"].firstMatch
+        XCTAssertTrue(manage.waitForExistence(timeout: 4), "长按配置应提供「查看片源列表」")
+        manage.tap()
+        wait(2)
+        XCTAssertTrue(app.navigationBars["片源列表"].waitForExistence(timeout: 4))
+        shoot("13-source-list")
     }
 
     /// 快站先上屏，慢站走旧接口回退；同季合并、不同季分别展示。
@@ -410,17 +416,28 @@ final class HomeFlowUITests: XCTestCase {
         XCTAssertTrue(field.waitForExistence(timeout: 8))
         field.tap()
         field.typeText("test")
-        let early = app.staticTexts["13 个结果 · 搜索中…"]
+        let early = app.staticTexts.matching(NSPredicate(format: "label CONTAINS '仍在搜索'")).firstMatch
         XCTAssertTrue(early.waitForExistence(timeout: 4), "快源结果必须先于慢源出现")
         let firstResult = app.buttons.matching(NSPredicate(format: "label CONTAINS '1 个片源'")).firstMatch
         XCTAssertTrue(firstResult.waitForExistence(timeout: 2), "只有统计数还不够，用户需要能点到结果")
         shoot("21-search-early")
-        XCTAssertTrue(app.staticTexts["27 个结果 · 14 部影片"].waitForExistence(timeout: 10),
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS '14 部影片'"))
+            .firstMatch.waitForExistence(timeout: 10),
                       "13 个跨源同季结果应合并，第二季必须单独保留")
         XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label CONTAINS '2 个片源'")).firstMatch.exists)
         shoot("23-search-done")
-        app.buttons["search-close"].tap()
-        XCTAssertTrue(app.buttons["home-search"].waitForExistence(timeout: 5))
+
+        // 收起键盘后切到片库，再切回搜索；关键词与结果应留在当前搜索会话中。
+        field.typeText("\n")
+        wait(1)
+        tapTab("片库", shot: nil)
+        XCTAssertTrue(app.buttons["library-settings"].waitForExistence(timeout: 6),
+                      "点击片库标签后应真正进入片库根页")
+        tapTab("搜索", shot: nil)
+        XCTAssertEqual(searchInput().value as? String, "test")
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS '14 部影片'"))
+            .firstMatch.waitForExistence(timeout: 4),
+                      "切回搜索后应保留关键词和已加载结果")
     }
 
     // MARK: - 搜索页键盘跟随焦点（2026-11-26）
@@ -488,22 +505,15 @@ final class HomeFlowUITests: XCTestCase {
             XCTAssertEqual(app.keyboards.count, 0, "提交搜索后键盘应收回")
         }
 
-        // 关闭搜索页（sheet）：键盘必须收。
-        // ★2026-11-29 二改：搜索行右侧常驻「取消」钮 = 关掉整个搜索弹窗；
-        //   下滑手势同样可关。键盘弹着时它若被系统让位，就下拉关。
-        let close = app.buttons["取消"]
-        if close.waitForExistence(timeout: 3), close.isHittable {
-            close.tap()
-        } else {
-            app.swipeDown(velocity: .fast)
-        }
+        // 切到另一个标签：搜索栈与关键词应保留，键盘必须收。
+        tapTab("片库", shot: nil)
         wait(2)
-        print("[ui] 关闭搜索页后键盘 count=\(app.keyboards.count)")
+        print("[ui] 切到片库后键盘 count=\(app.keyboards.count)")
         if hasSoftwareKeyboard {
-            XCTAssertEqual(app.keyboards.count, 0, "离开搜索页后键盘应收回")
+            XCTAssertEqual(app.keyboards.count, 0, "切到片库后键盘应收回")
         }
-        XCTAssertTrue(app.buttons["home-search"].waitForExistence(timeout: 4),
-                      "关闭搜索页后应回到首页")
+        XCTAssertTrue(app.tabBars.buttons["搜索"].waitForExistence(timeout: 4),
+                      "搜索仍是独立标签页")
     }
 
     // MARK: - Hero 横滑（2026-11-26 批次）
@@ -530,15 +540,10 @@ final class HomeFlowUITests: XCTestCase {
         print("[ui] hero swipe \(before == after ? "FAILED（标题没变）" : "OK")")
     }
 
-    // MARK: - 二级页 Tab 栏隐藏（2026-11-27 批次）
+    // MARK: - 二级页保留系统 Tab 栏
 
-    /// 用户定稿：Tab 栏只在三个一级页出现；进入分类/详情等二级页时向下收起，
-    /// 返回一级后弹回。隐藏完成后 Tab 栏会从无障碍树消失，所以用 count == 0 断言。
-    ///
-    /// 回归背景：TabBarAnimator 的 configure() 曾把 `UIViewController.tabBarController`
-    /// （查祖先链，恒为 nil）赋给宿主，导致动画从未执行 —— 二级页一直露着 Tab 栏，
-    /// 旧截图 `02-category` / `04-detail` 底部都能看到它。本用例锁死这个回归。
-    func testTabBarHidesOnSecondaryPages() throws {
+    /// 三条导航栈各自保留下钻位置；系统 Tab 栏在普通二级页保持可见，方便随时切换上下文。
+    func testTabBarPersistsOnSecondaryPages() throws {
         wait(6)
         XCTAssertTrue(app.tabBars.firstMatch.waitForExistence(timeout: 8), "一级页应该有 Tab 栏")
         shoot("30-root-tabbar")
@@ -550,27 +555,27 @@ final class HomeFlowUITests: XCTestCase {
         }
         kind.tap()
         wait(3)
-        shoot("31-category-tabbar-hidden")
-        XCTAssertEqual(app.tabBars.count, 0, "分类页（二级）不应显示 Tab 栏")
+        shoot("31-category-tabbar")
+        XCTAssertTrue(app.tabBars.firstMatch.exists, "分类页应保留系统 Tab 栏")
 
         // 再进一层详情：详情是最常停留的二级页。
         let poster = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'poster-'")).firstMatch
         if poster.waitForExistence(timeout: 8) {
             poster.tap()
             wait(3)
-            shoot("32-detail-tabbar-hidden")
-            XCTAssertEqual(app.tabBars.count, 0, "详情页（二级）不应显示 Tab 栏")
+            shoot("32-detail-tabbar")
+            XCTAssertTrue(app.tabBars.firstMatch.exists, "详情页应保留系统 Tab 栏")
             goBack()
             wait(2)
-            XCTAssertEqual(app.tabBars.count, 0, "返回分类页仍属二级，Tab 栏应继续隐藏")
+            XCTAssertTrue(app.tabBars.firstMatch.exists, "返回分类页后 Tab 栏仍在")
         } else {
             print("[ui] 分类页没有海报，跳过详情一级")
         }
 
         goBack()
         wait(2)
-        XCTAssertTrue(app.tabBars.firstMatch.waitForExistence(timeout: 6), "回到一级页后 Tab 栏应弹回")
-        shoot("33-root-tabbar-restored")
+        XCTAssertTrue(app.tabBars.firstMatch.waitForExistence(timeout: 6), "回到一级页后 Tab 栏仍在")
+        shoot("33-root-tabbar")
     }
 
     // MARK: - 系统返回手势（2026-11-27 定稿：只用 interactivePopGestureRecognizer）
@@ -639,6 +644,11 @@ final class HomeFlowUITests: XCTestCase {
             XCTFail("首页没有片源入口")
             return
         }
+        let title = app.navigationBars.staticTexts["发现"].firstMatch
+        XCTAssertTrue(title.waitForExistence(timeout: 5))
+        XCTAssertLessThan(title.frame.minX, sourceChip.frame.minX)
+        XCTAssertEqual(title.frame.midY, sourceChip.frame.midY, accuracy: 5)
+        shoot("49-classic-navigation")
         sourceChip.tap()
         wait(2)
         shoot("50-source-sheet-medium")
@@ -669,14 +679,20 @@ final class HomeFlowUITests: XCTestCase {
         play.tap()
         // 播到约 1/3（mock 视频 24s），确保进度落在「可续播」区间而不是片尾。
         wait(8)
-        if dismissPlaybackFailureIfNeeded("testPlaybackProgressHistory") {
+        if app.alerts["播放失败"].exists,
+           dismissPlaybackFailureIfNeeded("testPlaybackProgressHistory") {
             print("[ui] 模拟器未能解码本地假源，跳过进度/历史断言")
             return
         }
-        ensurePlayerControls()
-        if app.buttons["player-back"].exists {
-            app.buttons["player-back"].tap()
+        // 只唤醒一次控件并立即返回；不要用 3 秒等待或反复点画面，
+        // 否则 24 秒样片会播到剩余不足 10 秒，按新阈值本就不应生成续播。
+        if !app.buttons["player-back"].waitForExistence(timeout: 1) {
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.12, dy: 0.72)).tap()
+            wait(1)
         }
+        let playerBack = app.buttons["player-back"]
+        XCTAssertTrue(playerBack.waitForExistence(timeout: 2), "播放器没有返回按钮")
+        playerBack.tap()
         wait(3)
         let resume = app.buttons
             .matching(NSPredicate(format: "label CONTAINS '上次看到'"))
@@ -694,26 +710,29 @@ final class HomeFlowUITests: XCTestCase {
         // 历史列表必须显示「已看到第几集，mm:ss」，不再显示百分比。
         goBack() // 详情 → 分类
         goBack() // 分类 → 首页
-        tapTab("我的", shot: nil)
+        tapTab("片库", shot: nil)
+        XCTAssertTrue(app.staticTexts["继续观看"].waitForExistence(timeout: 6),
+                      "片库根页应显示可继续观看的断点")
+        XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label BEGINSWITH '继续播放'"))
+            .firstMatch.exists,
+                      "片库续播卡应提供显式续播入口")
+
         let historyCard = app.buttons
             .matching(NSPredicate(format: "label CONTAINS '历史'"))
             .firstMatch
-        if historyCard.waitForExistence(timeout: 5) {
-            historyCard.tap()
-            wait(2)
-            let progressText = app.staticTexts
-                .matching(NSPredicate(format: "label BEGINSWITH '已看到'"))
-                .firstMatch
-            XCTAssertTrue(progressText.waitForExistence(timeout: 6),
-                          "观看历史应显示「已看到」")
-            XCTAssertTrue(progressText.label.contains("集"),
-                          "历史应包含第几集（label=\(progressText.label)）")
-            XCTAssertFalse(progressText.label.contains("%"),
-                           "历史不应再显示百分比（label=\(progressText.label)）")
-            print("[ui] 历史进度文案 = \(progressText.label)")
-        } else {
-            XCTFail("我的页没有历史入口")
-        }
+        XCTAssertTrue(historyCard.waitForExistence(timeout: 5), "片库没有历史入口")
+        historyCard.tap()
+        wait(2)
+        let progressText = app.staticTexts
+            .matching(NSPredicate(format: "label BEGINSWITH '已看到'"))
+            .firstMatch
+        XCTAssertTrue(progressText.waitForExistence(timeout: 6),
+                      "观看历史应显示「已看到」")
+        XCTAssertTrue(progressText.label.contains("集"),
+                      "历史应包含第几集（label=\(progressText.label)）")
+        XCTAssertFalse(progressText.label.contains("%"),
+                       "历史不应再显示百分比（label=\(progressText.label)）")
+        print("[ui] 历史进度文案 = \(progressText.label)")
     }
 
     /// ★AirPlay 按钮必须**常驻**右上角：不管内核是 AV 还是 VLC 都要出现。
@@ -750,10 +769,13 @@ final class HomeFlowUITests: XCTestCase {
     /// 添加片源失败时，错误必须**在弹层内**可见（以前 alert 被 sheet 挡住，要取消才看到）。
     func testAddSourceErrorVisibleInSheet() throws {
         wait(5)
-        // ★2026-11-29：片源与配置已从「我的」搬到「设置」Tab。
-        tapTab("设置", shot: nil)
-        let configs = app.buttons.matching(NSPredicate(format: "label CONTAINS '片源与配置'")).firstMatch
-        guard configs.waitForExistence(timeout: 6) else { XCTFail("设置页没有片源与配置"); return }
+        tapTab("片库", shot: nil)
+        let settings = app.buttons["library-settings"]
+        guard settings.waitForExistence(timeout: 6) else { XCTFail("片库没有设置入口"); return }
+        settings.tap()
+        wait(2)
+        let configs = app.buttons.matching(NSPredicate(format: "label CONTAINS '我的片源'")).firstMatch
+        guard configs.waitForExistence(timeout: 6) else { XCTFail("设置页没有我的片源"); return }
         configs.tap()
         wait(2)
 
@@ -877,30 +899,9 @@ final class HomeFlowUITests: XCTestCase {
         }
     }
 
-    /// 打开搜索页：原「搜索」Tab 已撤掉（2026-11-29 定稿），改为首页右上角按钮弹出。
+    /// 打开搜索页：搜索是独立标签，点击当前标签也会回到搜索根页。
     private func openSearch(shot: String?) {
-        // ★搜索按钮只在首页（「影视」Tab）的一级页出现（2026-11-29 定稿）。
-        //   所以先切回「影视」Tab，再退回一级页，否则在别的 Tab / 二级页上永远找不到。
-        let homeTab = app.tabBars.buttons["影视"]
-        if homeTab.exists, !homeTab.isSelected {
-            homeTab.tap()
-            wait(1)
-        }
-        while !app.tabBars.firstMatch.exists && app.navigationBars.buttons["BackButton"].exists {
-            goBack()
-            wait(1)
-        }
-        let button = app.buttons["home-search"]
-        if button.waitForExistence(timeout: 6) {
-            button.tap()
-        } else {
-            let fallback = app.buttons.matching(NSPredicate(format: "label == '搜索'")).firstMatch
-            guard fallback.exists else {
-                XCTFail("首页没有搜索入口")
-                return
-            }
-            fallback.tap()
-        }
+        tapTab("搜索", shot: nil)
         wait(2)
         if let shot { shoot(shot) }
     }

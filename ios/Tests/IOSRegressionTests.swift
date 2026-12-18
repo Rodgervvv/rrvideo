@@ -42,6 +42,88 @@ final class IOSRegressionTests: XCTestCase {
         XCTAssertFalse(try decoder.decode(LooseSnapshot.LooseSettings.self, from: classic).settings.posterWallEnabled)
     }
 
+    @MainActor
+    func testContinueWatchingUsesReliableResumeThresholds() throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("rrvideo-continue-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = AppStore(fileStore: AppFileStore(directory: directory))
+
+        func add(_ name: String, position: Double, duration: Double) {
+            let movie = Movie(vodId: name, name: name, siteKey: "test")
+            store.recordOpen(movie: movie, episodeIndex: 0, episodeName: "正片")
+            store.updateProgress(movie: movie, episodeIndex: 0,
+                                 position: position, duration: duration)
+        }
+
+        add("四秒不算", position: 4, duration: 100)
+        add("刚好五秒", position: 5, duration: 100)
+        add("只剩十秒", position: 5, duration: 15)
+        add("仍有十秒以上", position: 5, duration: 15.01)
+        add("接近结束", position: 96, duration: 100)
+
+        XCTAssertEqual(Set(store.continueWatchingItems.map(\.movie.name)),
+                       ["刚好五秒", "仍有十秒以上"])
+    }
+
+    @MainActor
+    func testHidingContinueWatchingPreservesHistoryAndCanBeUndoneByPlayback() throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("rrvideo-hide-continue-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = AppStore(fileStore: AppFileStore(directory: directory))
+        let movie = Movie(vodId: "hide-test", name: "隐藏测试", siteKey: "test")
+        store.recordOpen(movie: movie, episodeIndex: 1, episodeName: "第 2 集")
+        store.updateProgress(movie: movie, episodeIndex: 1, position: 30, duration: 100)
+        let item = try XCTUnwrap(store.continueWatchingItems.first)
+
+        store.hideContinueWatching(item)
+        XCTAssertTrue(store.continueWatchingItems.isEmpty)
+        XCTAssertEqual(store.hiddenContinueWatchingItems.map(\.id), [item.id])
+        XCTAssertEqual(store.history.count, 1)
+        XCTAssertNotNil(store.resume(movie: movie, episodeIndex: 1))
+
+        store.recordOpen(movie: movie, episodeIndex: 1, episodeName: "第 2 集")
+        XCTAssertFalse(store.isContinueWatchingHidden(item))
+        XCTAssertEqual(store.continueWatchingItems.map(\.id), [item.id])
+
+        store.hideContinueWatching(item)
+        store.updateProgress(movie: movie, episodeIndex: 1, position: 31, duration: 100)
+        XCTAssertFalse(store.isContinueWatchingHidden(item),
+                       "用户重新观看并产生新进度后，应重新出现在继续观看")
+        XCTAssertEqual(store.continueWatchingItems.map(\.id), [item.id])
+    }
+
+    @MainActor
+    func testRemovedHistoryRestoresResumeSpotsForUndo() throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("rrvideo-undo-history-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = AppStore(fileStore: AppFileStore(directory: directory))
+        let movie = Movie(vodId: "undo-test", name: "撤销测试", siteKey: "test")
+        store.recordOpen(movie: movie, episodeIndex: 0, episodeName: "正片")
+        store.updateProgress(movie: movie, episodeIndex: 0, position: 42, duration: 100)
+        let history = try XCTUnwrap(store.history.first)
+
+        let removed = store.removeHistory(history)
+        XCTAssertTrue(store.history.isEmpty)
+        XCTAssertTrue(store.resumes.isEmpty)
+        XCTAssertFalse(removed.isEmpty)
+
+        store.restoreHistory(history, resumes: removed)
+        XCTAssertEqual(store.history.map(\.id), [history.id])
+        XCTAssertEqual(store.resume(movie: movie, episodeIndex: 0)?.positionMs, 42_000)
+    }
+
+    func testHiddenResumeKeysDecodeBackwardCompatibly() throws {
+        let decoder = JSONDecoder()
+        XCTAssertTrue(try decoder.decode(AppSettings.self, from: Data("{}".utf8))
+            .hiddenResumeKeys.isEmpty)
+        let stored = Data(#"{"hiddenResumeKeys":["site_1_0","site_2_3"]}"#.utf8)
+        XCTAssertEqual(try decoder.decode(AppSettings.self, from: stored).hiddenResumeKeys,
+                       ["site_1_0", "site_2_3"])
+    }
+
     private func work(_ name: String, _ id: String, year: Int? = 2025,
                       kind: CatalogKind = .movie) -> CatalogWork {
         CatalogMerger.single(CatalogRecord(source: .douban, sourceID: id, title: name,

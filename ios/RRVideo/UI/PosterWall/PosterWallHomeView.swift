@@ -12,31 +12,34 @@ struct PosterWallHomeView: View {
     @EnvironmentObject private var store: AppStore
     @EnvironmentObject private var router: AppRouter
     @EnvironmentObject private var dialogs: DialogCenter
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     // ★与「为你推荐」详情页共用同一个模型（推荐池与排序在那里定义）。
     @ObservedObject private var model = PosterWallModel.shared
 
     var body: some View {
         ZStack {
             AppTheme.background.ignoresSafeArea()
-            ScrollView(showsIndicators: false) {
-                // ★LazyVStack：精选现在有 20+ 行，普通 VStack 会一次性把每行 20 张海报
-                //   全部下发（400+ 张图），既打爆图床也拖慢首屏。惰性容器只建可见行。
-                LazyVStack(alignment: .leading, spacing: 18) {
-                    featuredContent
+            ScrollViewReader { proxy in
+                ScrollView(showsIndicators: false) {
+                    LazyVStack(alignment: .leading, spacing: 0) {
+                        Color.clear.frame(height: 0).id("discover-top")
+                        featuredContent
+                    }
+                    .padding(.vertical, 12)
+                    .padding(.bottom, 28)
                 }
-                .padding(.vertical, 12)
-                .padding(.bottom, 28)
-            }
-            .refreshable {
-                await model.refreshFeatured(settings: store.settings, key: featuredTaskKey)
+                .refreshable {
+                    await model.refreshFeatured(settings: store.settings, key: featuredTaskKey)
+                }
+                .onChange(of: router.rootScrollRequest) { _, _ in
+                    withAnimation(reduceMotion ? nil : .easeOut(duration: 0.25)) {
+                        proxy.scrollTo("discover-top", anchor: .top)
+                    }
+                }
             }
         }
-        .navigationTitle("发现")
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbarBackground(.hidden, for: .navigationBar)
-        .immersiveScrollEdge()
         .toolbar {
-            ToolbarItemGroup(placement: .topBarTrailing) {
+            ToolbarItem(placement: .topBarTrailing) {
                 Button {
                     router.push(.tasteProfile)
                 } label: {
@@ -44,14 +47,6 @@ struct PosterWallHomeView: View {
                         .foregroundStyle(AppTheme.text)
                 }
                 .accessibilityLabel("口味设置")
-                Button {
-                    router.showSearch = true
-                } label: {
-                    Image(systemName: "magnifyingglass")
-                        .foregroundStyle(AppTheme.text)
-                }
-                .accessibilityLabel("搜索")
-                .accessibilityIdentifier("home-search")
             }
         }
         // 数据源开关或当季变化时重新取片单。
@@ -85,6 +80,7 @@ struct PosterWallHomeView: View {
                     heroCard(hero)
                 }
             }
+            ContinueWatchingRail()
             // 「为你推荐」常驻第一行：口味为空时退化成「按热度与评分」的全行混排，
             // 这样第一个栏目永远是用户最想要的「猜你喜欢」，而不是某一张固定榜单。
             if !model.recommendWorks.isEmpty {
@@ -134,31 +130,28 @@ struct PosterWallHomeView: View {
                     .frame(width: 80, height: 120)
                 VStack(alignment: .leading, spacing: 5) {
                     Text(work.title)
-                        .font(.system(size: 20, weight: .heavy))
+                        .font(.title3.weight(.bold))
                         .foregroundStyle(AppTheme.text)
                         .lineLimit(2)
                         .minimumScaleFactor(0.85)
                     HStack(spacing: 6) {
                         if let rating = work.rating, rating > 0 {
                             Text("\(work.ratingSource) \(String(format: "%.1f", rating))")
-                                .font(.system(size: AppTheme.fsLabel, weight: .semibold))
+                                .font(.subheadline.weight(.semibold))
                                 .foregroundStyle(AppTheme.gold)
                             Text("·").foregroundStyle(AppTheme.tertiary)
                         }
                         Text(work.metaLine)
-                            .font(.system(size: AppTheme.fsLabel))
+                            .font(.subheadline)
                             .foregroundStyle(AppTheme.secondary)
                             .lineLimit(1)
                     }
-                    if !work.genres.isEmpty {
-                        Text(work.genres.joined(separator: " / "))
-                            .font(.system(size: AppTheme.fsCaption))
-                            .foregroundStyle(AppTheme.tertiary)
-                            .lineLimit(1)
+                    if !work.intro.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        Text(work.intro)
+                            .font(.footnote)
+                            .foregroundStyle(AppTheme.secondary)
+                            .lineLimit(2)
                     }
-                    Text("在片源中查找 →")
-                        .font(.system(size: AppTheme.fsCaption, weight: .medium))
-                        .foregroundStyle(AppTheme.accent)
                 }
                 Spacer(minLength: 0)
             }

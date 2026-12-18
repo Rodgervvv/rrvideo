@@ -41,8 +41,10 @@ final class PlayerLayerView: UIView {
 struct PlayerScreen: View {
     @EnvironmentObject private var host: PlaybackHost
     @EnvironmentObject private var store: AppStore
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @State private var controlsVisible = true
+    @State private var slowBuffering = false
     @State private var hideTask: Task<Void, Never>?
     @State private var showPanel = false
     @State private var scrubbing = false
@@ -122,7 +124,7 @@ struct PlayerScreen: View {
                     }
                     .padding(.top, padTop + 44)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-                    .animation(.easeInOut(duration: 0.2), value: hintText)
+                    .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: hintText)
 
                     if controlsVisible {
                         controls(padTop: padTop, padBottom: padBottom, padSide: padSide)
@@ -178,6 +180,9 @@ struct PlayerScreen: View {
             // 菜单关上后恢复正常的自动隐藏节奏。
             if !open { scheduleHide() }
         }
+        .onChange(of: host.isPreparingPlayback) { _, preparing in
+            if !preparing { scheduleHide() }
+        }
         .onChange(of: geo.size) { _, newValue in
                 // 尺寸变化 = 转了屏（或分屏尺寸变了）。安全区此刻可能还没跟上，
                 // 立刻读一次 + 0.35s 后再读一次（转场结束才是最终值）。
@@ -194,8 +199,8 @@ struct PlayerScreen: View {
             }
         }
         .ignoresSafeArea()
-        .animation(.easeInOut(duration: 0.2), value: controlsVisible)
-        .animation(.easeInOut(duration: 0.22), value: showPanel)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: controlsVisible)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.22), value: showPanel)
         // ★播放失败（自动恢复用尽）→ 系统 alert，带 重试/切换线路/返回 三个出口。
         //   挂在外层节点：与 ZStack 链上的「无法直接投屏」alert 分开，
         //   同一个 view 节点挂两个 .alert 会互相顶掉。
@@ -220,6 +225,15 @@ struct PlayerScreen: View {
             //   视图控制器支持。已请求：landscapeRight；受支持：portrait」。
             //   若转场期间又被系统改回竖屏，`ensurePlayerLandscape()` 会补发。
             OrientationManager.shared.ensurePlayerLandscape()
+        }
+        .task(id: host.isBuffering) {
+            if host.isBuffering {
+                try? await Task.sleep(nanoseconds: 2_000_000_000)
+                guard !Task.isCancelled else { return }
+                slowBuffering = true
+            } else {
+                slowBuffering = false
+            }
         }
         .onDisappear {
             host.saveProgress(force: true)
@@ -472,7 +486,15 @@ struct PlayerScreen: View {
 
     /// 中间只留播放/暂停。快进快退按钮已按 2026-11-26 定稿移除。
     private var centerControls: some View {
-        playPauseButton
+        VStack(spacing: 9) {
+            playPauseButton
+            if host.isBuffering, slowBuffering {
+                Text("正在缓冲…")
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(.white.opacity(0.86))
+                    .shadow(color: .black.opacity(0.6), radius: 4, y: 1)
+            }
+        }
     }
 
     private var playPauseButton: some View {
@@ -532,10 +554,10 @@ struct PlayerScreen: View {
                         // 拖动时在滑块正上方固定显示「当前 / 总时长」；位置跟着滑块走。
                         if scrubbing {
                             Text("\(TitleMeta.durationText(scrubValue)) / \(TitleMeta.durationText(host.duration))")
-                                .font(.system(size: 11, weight: .semibold).monospacedDigit())
+                                .font(.subheadline.weight(.semibold).monospacedDigit())
                                 .foregroundStyle(.white)
-                                .padding(.horizontal, 8)
-                                .padding(.vertical, 4)
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 6)
                                 .background(Capsule().fill(Color.black.opacity(0.78)))
                                 .overlay(Capsule().strokeBorder(Color.white.opacity(0.14), lineWidth: 0.5))
                                 .position(x: min(max(58, geo.size.width * progress),
@@ -570,7 +592,7 @@ struct PlayerScreen: View {
                 Spacer()
                 Text("-\(TitleMeta.durationText(max(0, host.duration - displayedPosition)))")
             }
-            .font(.system(size: AppTheme.fsBadge, weight: .medium))
+            .font(.caption.weight(.medium))
             .foregroundStyle(.white.opacity(0.62))
             .allowsHitTesting(false)
         }
@@ -847,12 +869,19 @@ struct PlayerScreen: View {
     private func scheduleHide() {
         hideTask?.cancel()
         // 投屏菜单开着时不能自动收控件 —— 按钮消失会把 popover 一起带没。
-        guard host.isPlaying, !showPanel, !showCastSheet, !scrubbing else { return }
+        guard host.isPlaying, !host.isPreparingPlayback,
+              !showPanel, !showCastSheet, !scrubbing,
+              !UIAccessibility.isVoiceOverRunning else { return }
         hideTask = Task {
             try? await Task.sleep(nanoseconds: 4_500_000_000)
             guard !Task.isCancelled else { return }
             await MainActor.run {
-                withAnimation(.easeInOut(duration: 0.25)) { controlsVisible = false }
+                guard host.isPlaying, !host.isPreparingPlayback,
+                      !showPanel, !showCastSheet, !scrubbing,
+                      !UIAccessibility.isVoiceOverRunning else { return }
+                withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.25)) {
+                    controlsVisible = false
+                }
             }
         }
     }
@@ -897,13 +926,13 @@ struct PlayerScreen: View {
     private func showHint(_ text: String, level: ToastLevel = .info) {
         hintTask?.cancel()
         hintLevel = level
-        withAnimation(.easeOut(duration: 0.15)) { hintText = text }
+        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.15)) { hintText = text }
         hintTask = Task {
             // 2s：toast 里常有「已切换到「线路2」」这类要看清的信息，0.65s 读不完。
             try? await Task.sleep(nanoseconds: 2_000_000_000)
             guard !Task.isCancelled else { return }
             await MainActor.run {
-                withAnimation(.easeIn(duration: 0.15)) { hintText = nil }
+                withAnimation(reduceMotion ? nil : .easeIn(duration: 0.15)) { hintText = nil }
             }
         }
     }

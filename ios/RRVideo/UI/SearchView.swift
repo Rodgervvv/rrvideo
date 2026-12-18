@@ -61,6 +61,7 @@ final class SearchModel: ObservableObject {
     @Published private(set) var page = 1
     @Published private(set) var pageCount = 1
     @Published private(set) var didSearch = false
+    @Published private(set) var activeKeyword = ""
     /// 本次搜索实际使用的源快照：视图不要在 body 里重复跑 SourcePlanner。
     @Published private(set) var queriedSites: [Site] = []
     /// 分组结果在后台构建，视图只读缓存，不在 body 里重算。
@@ -95,6 +96,7 @@ final class SearchModel: ObservableObject {
             generation += 1
             let token = generation
             cancelPendingWork()
+            activeKeyword = trimmed
             queriedSites = sites
             if let cached = cache[trimmed] {
                 workingResults = cached
@@ -151,10 +153,28 @@ final class SearchModel: ObservableObject {
         isSearching = false
         isLoadingMore = false
         didSearch = false
+        activeKeyword = ""
         page = 1
         pageCount = 1
         queriedSites = []
         grouped = []
+    }
+
+    /// 只重试本轮失败的来源；已经成功的结果、排序与分组保持不变。
+    func retryFailedSites() async {
+        let keyword = activeKeyword
+        guard !keyword.isEmpty else { return }
+        let failed = queriedSites.filter { siteErrors[$0.key] != nil }
+        guard !failed.isEmpty, !isSearching else { return }
+        for site in failed {
+            siteErrors.removeValue(forKey: site.key)
+        }
+        isSearching = true
+        await fetch(keyword: keyword, sites: failed, pageToLoad: 1,
+                    append: false, token: generation)
+        guard keyword == activeKeyword else { return }
+        isSearching = false
+        scheduleGroupRebuild()
     }
 
     private func cancelPendingWork() {
@@ -199,9 +219,13 @@ final class SearchModel: ObservableObject {
                     } else {
                         workingResults[key] = pageResult.list.filter { !$0.name.isEmpty }
                     }
+                    siteErrors.removeValue(forKey: key)
                     if pageResult.pageCount > maxPage { maxPage = pageResult.pageCount }
                 case .failure(let error):
                     siteErrors[key] = error.localizedDescription
+                }
+                if !append {
+                    cache[keyword] = workingResults
                 }
                 scheduleResultPublish()
             }
@@ -294,7 +318,7 @@ final class SearchModel: ObservableObject {
     }
 
     private func refreshInBackground(keyword: String, sites: [Site], token: Int) async {
-        var merged: [String: [Movie]] = [:]
+        var merged = workingResults
         // 后台刷新让路：走后端（探活）队列，详情/前台搜索优先。
         await withTaskGroup(of: (String, [Movie]).self) { group in
             for site in sites {
@@ -309,7 +333,7 @@ final class SearchModel: ObservableObject {
                 if !movies.isEmpty { merged[key] = movies }
             }
         }
-        guard token == generation, !Task.isCancelled, !merged.isEmpty else { return }
+        guard token == generation, !Task.isCancelled else { return }
         workingResults = merged
         siteResults = merged
         cache[keyword] = merged
@@ -356,7 +380,7 @@ private struct SearchGlassCapsule: ViewModifier {
 struct SearchView: View {
     @EnvironmentObject private var store: AppStore
     @EnvironmentObject private var router: AppRouter
-    @Environment(\.dismiss) private var dismiss
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @StateObject private var model = SearchModel()
 
     @State private var query = ""
@@ -372,9 +396,8 @@ struct SearchView: View {
 
     var body: some View {
         page
-            .navigationBarTitleDisplayMode(.inline)
-            // 顶行就是搜索行，系统导航栏（空行）整个隐藏，不留白。
-            .toolbar(.hidden, for: .navigationBar)
+            .navigationTitle("搜索")
+            .toolbarTitleDisplayMode(.inlineLarge)
             .task(id: query) {
                 let keyword = query.trimmingCharacters(in: .whitespacesAndNewlines)
                 guard !keyword.isEmpty else {
@@ -388,14 +411,18 @@ struct SearchView: View {
             .onChange(of: mode) { _, _ in fieldFocused = false }
             .onChange(of: sort) { _, _ in fieldFocused = false }
             .onAppear {
-                // sheet 上屏后自动聚焦。
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
-                    fieldFocused = true
+                consumePendingSearch()
+                if router.searchPath.isEmpty, query.isEmpty, !model.didSearch {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
+                        fieldFocused = true
+                    }
                 }
             }
+            .onChange(of: router.pendingSearchQuery) { _, _ in
+                consumePendingSearch()
+            }
             .onDisappear {
-                // sheet 关闭/被转场时，别让后台刷新和分组构建继续跑。
-                model.cancelAll()
+                fieldFocused = false
             }
     }
 
@@ -424,8 +451,8 @@ struct SearchView: View {
                 Image(systemName: "magnifyingglass")
                     .font(.system(size: 15, weight: .semibold))
                     .foregroundStyle(AppTheme.tertiary)
-                TextField("搜索影片、演员或导演", text: $query)
-                    .font(.system(size: AppTheme.fsBody))
+                TextField("搜索片名", text: $query)
+                    .font(.body)
                     .foregroundStyle(AppTheme.text)
                     .focused($fieldFocused)
                     .textInputAutocapitalization(.never)
@@ -433,74 +460,101 @@ struct SearchView: View {
                     .submitLabel(.search)
                     .onSubmit { fieldFocused = false }
                     .accessibilityIdentifier("search-field")
+                if !query.isEmpty {
+                    Button {
+                        query = ""
+                    } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .font(.body)
+                            .foregroundStyle(AppTheme.tertiary)
+                            .frame(width: 32, height: 44)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("清除搜索内容")
+                }
             }
             .padding(.horizontal, 14)
-            .padding(.vertical, 11)
+            .padding(.vertical, 5)
             .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
             .modifier(SearchGlassCapsule())
 
-            Button {
-                close()
-            } label: {
-                Text("取消")
-                    .font(.system(size: AppTheme.fsBody))
-                    .foregroundStyle(AppTheme.text)
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 12)
-                    .frame(minHeight: 44)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .modifier(SearchGlassCapsule())
-            .accessibilityIdentifier("search-close")
-            .accessibilityLabel("关闭搜索页")
-        }
-        // sheet 顶部的系统 drag indicator 浮在 safe area 上沿之上、并不占布局，
-        // 所以从 safe area 起再留 24pt（实测 12pt 时指示条会压在搜索框上沿），
-        // 整行才不会和它/上方横条叠在一起。导航栏已隐藏，不再叠加工具栏高度。
-        .padding(.horizontal, 16)
-        .padding(.top, 24)
-    }
-
-    @ViewBuilder
-    private var resultsHeader: some View {
-        HStack(spacing: 8) {
-            if model.isSearching {
-                ProgressView().controlSize(.small).tint(AppTheme.tertiary)
-            }
-            // 搜索中也要显示已经回来的条数 —— 否则「边搜边显示」看起来像没生效。
-            Text(resultSummary)
-                .font(.system(size: AppTheme.fsLabel))
-                .foregroundStyle(AppTheme.tertiary)
-                .lineLimit(1)
-                .minimumScaleFactor(0.85)
-
-            Spacer(minLength: 4)
-
-            // ★「按片/按源」与「排序」并排、同款胶囊菜单（用户 2026-11-26 要求）。
-            chipMenu(title: mode.rawValue, icon: "rectangle.split.2x1") {
-                Picker("展示", selection: $mode) {
-                    ForEach(Mode.allCases, id: \.self) { item in Text(item.rawValue).tag(item) }
+            if fieldFocused {
+                Button("取消") {
+                    fieldFocused = false
                 }
-            }
-            chipMenu(title: sort.rawValue, icon: "arrow.up.arrow.down") {
-                Picker("排序", selection: $sort) {
-                    ForEach(SearchSort.allCases, id: \.self) { item in Text(item.rawValue).tag(item) }
-                }
+                .font(.body)
+                .foregroundStyle(AppTheme.text)
+                .padding(.horizontal, 8)
+                .frame(minWidth: 44, minHeight: 44)
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("search-cancel")
+                .transition(.opacity.combined(with: .move(edge: .trailing)))
             }
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 8)
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: fieldFocused)
+    }
+
+    @ViewBuilder
+    private var resultsHeader: some View {
+        VStack(spacing: 7) {
+            HStack(spacing: 8) {
+                if model.isSearching {
+                    ProgressView().controlSize(.small).tint(AppTheme.tertiary)
+                }
+                Text(resultSummary)
+                    .font(.footnote)
+                    .foregroundStyle(AppTheme.secondary)
+                    .lineLimit(2)
+
+                Spacer(minLength: 4)
+
+                chipMenu(title: mode.rawValue, icon: "rectangle.split.2x1") {
+                    Picker("展示", selection: $mode) {
+                        ForEach(Mode.allCases, id: \.self) { item in Text(item.rawValue).tag(item) }
+                    }
+                }
+                chipMenu(title: sort.rawValue, icon: "arrow.up.arrow.down") {
+                    Picker("排序", selection: $sort) {
+                        ForEach(SearchSort.allCases, id: \.self) { item in Text(item.rawValue).tag(item) }
+                    }
+                }
+            }
+
+            if !model.siteErrors.isEmpty, !model.isSearching {
+                HStack(spacing: 8) {
+                    Image(systemName: "wifi.exclamationmark")
+                        .foregroundStyle(AppTheme.accent)
+                    Text("\(model.siteErrors.count) 个来源未响应")
+                        .font(.footnote)
+                        .foregroundStyle(AppTheme.secondary)
+                    Spacer()
+                    Button("重试") {
+                        Task { await model.retryFailedSites() }
+                    }
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(AppTheme.accent)
+                    .frame(minWidth: 44, minHeight: 44)
+                }
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.top, 6)
+        .padding(.bottom, 4)
     }
 
     private var resultSummary: String {
         if model.isSearching {
-            return "\(model.totalCount) 个结果 · 搜索中…"
+            let noun = mode == .grouped ? "\(model.groups(for: sort).count) 部影片" : "\(model.totalCount) 条结果"
+            return "仍在搜索 · 已找到 \(noun)"
         }
         if mode == .grouped {
-            return "\(model.totalCount) 个结果 · \(model.groups(for: sort).count) 部影片"
+            let failure = model.siteErrors.isEmpty ? "" : " · \(model.siteErrors.count) 个来源未响应"
+            return "\(model.groups(for: sort).count) 部影片\(failure)"
         }
-        return "\(model.totalCount) 个结果 · \(model.queriedSites.count) 个源"
+        let failure = model.siteErrors.isEmpty ? "" : " · \(model.siteErrors.count) 个来源未响应"
+        return "\(model.totalCount) 条结果 · \(model.queriedSites.count) 个来源\(failure)"
     }
 
     /// 结果区右上角的筛选胶囊：点开是系统菜单，展开后是带勾选的选项列表。
@@ -513,7 +567,7 @@ struct SearchView: View {
                 Text(title)
                 Image(systemName: icon)
             }
-            .font(.system(size: AppTheme.fsLabel, weight: .medium))
+            .font(.footnote.weight(.medium))
             .foregroundStyle(AppTheme.secondary)
             .padding(.horizontal, 10)
             .padding(.vertical, 5)
@@ -529,7 +583,7 @@ struct SearchView: View {
             skeletonList
         } else if model.totalCount == 0 {
             EmptyStateView(icon: "magnifyingglass", title: "没有找到",
-                           message: "换个关键词，或在「片源与配置」里增加更多源")
+                           message: "换个关键词，或检查未响应的来源后重试。")
                 .padding(.top, 30)
         } else {
             resultList
@@ -584,16 +638,20 @@ struct SearchView: View {
             Section {
                 if let error = model.siteErrors[site.key] {
                     HStack(spacing: 8) {
-                        Image(systemName: "exclamationmark.triangle")
-                            .font(.system(size: 12))
-                        Text(error)
-                            .font(.system(size: AppTheme.fsCaption))
-                            .lineLimit(2)
+                        Image(systemName: "wifi.exclamationmark")
+                        Text("暂时无法连接")
                         Spacer()
+                        Button("重试") {
+                            Task { await model.retryFailedSites() }
+                        }
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(AppTheme.accent)
+                        .frame(minWidth: 44, minHeight: 44)
                     }
-                    .foregroundStyle(AppTheme.tertiary)
+                    .font(.footnote)
+                    .foregroundStyle(AppTheme.secondary)
                     .padding(.horizontal, 16)
-                    .padding(.vertical, 10)
+                    .padding(.vertical, 2)
                     .listRowInsets(EdgeInsets())
                     .listRowSeparator(.hidden)
                     .listRowBackground(Color.clear)
@@ -627,10 +685,10 @@ struct SearchView: View {
             } header: {
                 HStack {
                     Text(site.presentableName)
-                        .font(.system(size: AppTheme.fsCaption, weight: .semibold))
+                        .font(.footnote.weight(.semibold))
                         .foregroundStyle(AppTheme.secondary)
                     Text("\(model.siteResults[site.key]?.count ?? 0)")
-                        .font(.system(size: AppTheme.fsBadge, weight: .bold))
+                        .font(.caption.weight(.bold))
                         .foregroundStyle(AppTheme.tertiary)
                     Spacer()
                 }
@@ -657,7 +715,7 @@ struct SearchView: View {
                 Task { await model.search(keyword: query, sites: sites, append: true) }
             } label: {
                 Text("加载更多")
-                    .font(.system(size: AppTheme.fsBody, weight: .medium))
+                    .font(.body.weight(.medium))
                     .foregroundStyle(AppTheme.accent)
                     .padding(.horizontal, 20)
                     .padding(.vertical, 9)
@@ -702,22 +760,17 @@ struct SearchView: View {
         .background(AppTheme.background.ignoresSafeArea())
     }
 
-    /// 选中一条结果：先收起搜索页，等 sheet 完全消失后再把详情压到首页栈上。
-    /// 同时取消在途搜索/后台刷新，避免它们和详情页请求抢调度。
+    /// 在当前搜索栈里打开详情，返回时关键词、结果、排序和滚动位置都保留。
     private func openDetail(_ movie: Movie) {
         fieldFocused = false
-        model.cancelAll()
-        router.pendingDetailAfterSearch = movie
-        router.showSearch = false
+        router.push(.detail(movie))
     }
 
-    /// 关闭搜索页。同时把「是否正在展示搜索」复位，下次点首页按钮能重新弹出。
-    private func close() {
+    private func consumePendingSearch() {
+        guard let pending = router.pendingSearchQuery else { return }
+        router.pendingSearchQuery = nil
+        query = pending
         fieldFocused = false
-        router.pendingDetailAfterSearch = nil
-        model.cancelAll()
-        router.showSearch = false
-        dismiss()
     }
 
     private var searchLanding: some View {
@@ -727,13 +780,31 @@ struct SearchView: View {
                 .font(.system(size: 38, weight: .ultraLight))
                 .foregroundStyle(AppTheme.tertiary)
             Text("搜索全部片源")
-                .font(.system(size: AppTheme.fsSubtitle, weight: .medium))
+                .font(.headline)
                 .foregroundStyle(AppTheme.text)
-            Text("同时检索 \(store.searchableSites.count) 个可搜索片源，按影片聚合，避免重复")
-                .font(.system(size: AppTheme.fsLabel))
-                .foregroundStyle(AppTheme.tertiary)
-                .multilineTextAlignment(.center)
-                .padding(.horizontal, 40)
+            if store.searchableSites.isEmpty {
+                Text("还没有可搜索的片源。添加一个 TVBox 或 Emby 片源后，就能同时查找影片。")
+                    .font(.subheadline)
+                    .foregroundStyle(AppTheme.secondary)
+                    .multilineTextAlignment(.center)
+                    .padding(.horizontal, 36)
+                Button("添加片源") {
+                    router.push(.configs)
+                }
+                .font(.body.weight(.semibold))
+                .foregroundStyle(AppTheme.onAccent)
+                .padding(.horizontal, 22)
+                .frame(minHeight: 44)
+                .background(AppTheme.accent, in: Capsule())
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("search-add-source")
+            } else {
+                Text("同时检索 \(store.searchableSites.count) 个可搜索片源，按影片聚合，避免重复")
+                    .font(.subheadline)
+                    .foregroundStyle(AppTheme.secondary)
+                    .multilineTextAlignment(.center)
+                    .padding(.horizontal, 40)
+            }
             Spacer()
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -756,18 +827,18 @@ private struct SearchRow: View {
                 .frame(width: 64, height: 90)
             VStack(alignment: .leading, spacing: 5) {
                 Text(title)
-                    .font(.system(size: AppTheme.fsSubtitle, weight: .medium))
+                    .font(.headline)
                     .foregroundStyle(AppTheme.text)
                     .lineLimit(1)
                 if !movie.metaLine.isEmpty {
                     Text(movie.metaLine)
-                        .font(.system(size: AppTheme.fsCaption))
-                        .foregroundStyle(AppTheme.tertiary)
+                        .font(.footnote)
+                        .foregroundStyle(AppTheme.secondary)
                         .lineLimit(1)
                 }
                 if !movie.remarks.isEmpty {
                     Text(movie.remarks)
-                        .font(.system(size: AppTheme.fsCaption))
+                        .font(.footnote)
                         .foregroundStyle(AppTheme.secondary)
                         .lineLimit(1)
                 }
@@ -778,14 +849,14 @@ private struct SearchRow: View {
             // 右侧只放片源信息：数量 + 名称列表，不再挤在标题下面
             VStack(alignment: .trailing, spacing: 3) {
                 Text("\(sourceCount) 个片源")
-                    .font(.system(size: AppTheme.fsBadge, weight: .semibold))
+                    .font(.caption.weight(.semibold))
                     .foregroundStyle(AppTheme.accent)
                     .padding(.horizontal, 5)
                     .padding(.vertical, 2)
                     .background(Capsule().fill(AppTheme.accentSoft))
                 ForEach(Array(sourceNames.prefix(3)), id: \.self) { name in
                     Text(name)
-                        .font(.system(size: AppTheme.fsBadge))
+                        .font(.caption2)
                         .foregroundStyle(AppTheme.tertiary)
                         .lineLimit(1)
                 }

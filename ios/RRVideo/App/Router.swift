@@ -28,10 +28,15 @@ enum Route: Hashable {
     case recommend
     /// 海报墙想看清单
     case watchlist
+    /// 片库中的全部片单书签
+    case playlistBookmarks
+    /// 片库的续播管理（含已隐藏项目）
+    case continueWatching
     case configs
     /// 某个配置下的片源清单（可改名 / 改接口 / 删除 / 恢复内置源）
     case sources(UUID)
     case playbackSettings
+    case homeStyleSettings
     case dataSettings
     case diagnostics
     case about
@@ -71,29 +76,23 @@ struct CategoryRoute: Hashable {
 }
 
 /// 路由按 Tab 分成三条独立的导航栈。
-/// 原生 TabView 的惯例是「切 Tab 不丢各自的下钻位置」，共用一个 path 会让三个 Tab 互相串页。
-///
-/// ★2026-11-29 用户定稿：Tab 改为 **影视 / 我的 / 设置** 三个。
-///   原来的「搜索」Tab 撤掉，搜索改为**首页右上角的按钮**（弹出搜索页）；
-///   空出来的位置给「设置」，并把所有可配置项集中进去。
+/// 「发现 / 片库 / 搜索」各自保留下钻位置；设置作为片库的二级页。
 @MainActor
 final class AppRouter: ObservableObject {
     enum Tab: Hashable {
-        case home
-        case mine
-        case settings
+        case discover
+        case library
+        case search
     }
 
-    @Published var tab: Tab = .home
-    @Published var homePath: [Route] = []
-    @Published var minePath: [Route] = []
-    @Published var settingsPath: [Route] = []
-
-    /// 首页右上角「搜索」按钮弹出的搜索页。
-    @Published var showSearch = false
-    /// 搜索页选中结果后暂存详情：等 sheet 完全收起再 push，
-    /// 避免「sheet 下滑 + 导航 push」两套转场叠在同一帧。
-    @Published var pendingDetailAfterSearch: Movie?
+    @Published var tab: Tab = .discover
+    @Published var discoverPath: [Route] = []
+    @Published var libraryPath: [Route] = []
+    @Published var searchPath: [Route] = []
+    /// 从其他页面跳进搜索 Tab 时带入的关键词；SearchView 消费后清空。
+    @Published var pendingSearchQuery: String?
+    /// 重复点击当前标签时递增，根页面据此滚回顶部。
+    @Published var rootScrollRequest = 0
 
     /// 当前选中 Tab 的栈，`push` / `pop` 都作用在它上面。
     var path: [Route] {
@@ -103,17 +102,17 @@ final class AppRouter: ObservableObject {
 
     func path(for tab: Tab) -> [Route] {
         switch tab {
-        case .home: return homePath
-        case .mine: return minePath
-        case .settings: return settingsPath
+        case .discover: return discoverPath
+        case .library: return libraryPath
+        case .search: return searchPath
         }
     }
 
     func setPath(_ value: [Route], for tab: Tab) {
         switch tab {
-        case .home: homePath = value
-        case .mine: minePath = value
-        case .settings: settingsPath = value
+        case .discover: discoverPath = value
+        case .library: libraryPath = value
+        case .search: searchPath = value
         }
     }
 
@@ -137,5 +136,15 @@ final class AppRouter: ObservableObject {
 
     func replaceTop(_ route: Route) {
         if path.isEmpty { path = [route] } else { path[path.count - 1] = route }
+    }
+
+    func openSearch(query: String? = nil) {
+        pendingSearchQuery = query
+        searchPath = []
+        tab = .search
+    }
+
+    func requestRootScrollToTop() {
+        rootScrollRequest &+= 1
     }
 }

@@ -78,6 +78,7 @@ struct LooseSnapshot: Decodable {
             case searchSiteLimit, mergeRepoLimit
             case includeDemotedInSearch, autoSourceFallback, probeOnWiFiOnly
             case posterWallEnabled, tasteProfile, imdbChartsEnabled, aniListEnabled
+            case hiddenResumeKeys
         }
 
         var settings = AppSettings()
@@ -115,6 +116,7 @@ struct LooseSnapshot: Decodable {
             settings.tasteProfile = (try? c.decodeIfPresent(TasteProfile.self, forKey: .tasteProfile)) ?? TasteProfile()
             settings.imdbChartsEnabled = (try? c.decodeIfPresent(Bool.self, forKey: .imdbChartsEnabled)) ?? true
             settings.aniListEnabled = (try? c.decodeIfPresent(Bool.self, forKey: .aniListEnabled)) ?? true
+            settings.hiddenResumeKeys = (try? c.decodeIfPresent([String].self, forKey: .hiddenResumeKeys)) ?? []
         }
     }
 }

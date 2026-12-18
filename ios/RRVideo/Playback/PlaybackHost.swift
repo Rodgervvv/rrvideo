@@ -189,7 +189,7 @@ final class PlaybackHost: ObservableObject {
 
     // MARK: - 对外控制
 
-    func start(request: PlaybackRequest) {
+    func start(request: PlaybackRequest, resumeAt: Double? = nil) {
         if !isFullPlayerPresented {
             isPlayerTransitioning = true
         }
@@ -223,7 +223,7 @@ final class PlaybackHost: ObservableObject {
         configureAudioSession()
         adSkip.reset()
         presentPlayerAfterLandscape()
-        Task { await loadCurrentEpisode(autoPlay: true) }
+        Task { await loadCurrentEpisode(autoPlay: true, resumeAt: resumeAt) }
     }
 
     #if DEBUG

@@ -34,7 +34,7 @@ struct ConfigListView: View {
                 .padding(.bottom, 30)
             }
         }
-        .navigationTitle("片源与配置")
+        .navigationTitle("我的片源")
         .navigationBarTitleDisplayMode(.inline)
         .toolbarBackground(.hidden, for: .navigationBar)
         .immersiveScrollEdge()
@@ -86,10 +86,8 @@ struct ConfigListView: View {
     }
 
     private var configSection: some View {
-        // footer 明确告诉人「右侧箭头能进单个片源」——
-        // 内置源要能改名/删除这件事，不给提示基本发现不了（用户 2026-11-26 提的正是这个）。
         SettingsGroup(title: "已添加（\(store.configs.count)）",
-                      footer: "点右侧箭头查看该配置下的每个片源：可改名、改接口、关闭搜索、删除，内置源也一样。") {
+                      footer: "点按可切换当前配置；长按可编辑、查看片源列表或删除。") {
             ForEach(Array(store.configs.enumerated()), id: \.element.id) { index, config in
                 configRow(config)
                 if index < store.configs.count - 1 { RowDivider() }
@@ -97,7 +95,8 @@ struct ConfigListView: View {
         }
     }
 
-    private func configRow(_ config: ConfigEntry) -> some View {        let active = config.id == store.activeConfigID
+    private func configRow(_ config: ConfigEntry) -> some View {
+        let active = config.id == store.activeConfigID
         return HStack(spacing: 8) {
             // 点主体 = 切换到这个配置；长按 = 编辑配置 / 查看片源列表 / 删除。
             // ★不给右侧箭头（2026-11-29 用户定稿）：它和长按里的「查看片源列表」重复，
@@ -249,6 +248,7 @@ struct QuickAddSourceSheet: View {
     }
 
     @EnvironmentObject private var store: AppStore
+    @EnvironmentObject private var dialogs: DialogCenter
     @Environment(\.dismiss) private var dismiss
     @FocusState private var addressFocused: Bool
     @State private var address = ""
@@ -270,6 +270,9 @@ struct QuickAddSourceSheet: View {
                 VStack(alignment: .leading, spacing: 12) {
                     Text("配置链接")
                         .font(.subheadline.weight(.medium))
+                    Text("粘贴后会直接连接；也可以手动输入链接。")
+                        .font(.footnote)
+                        .foregroundStyle(AppTheme.secondary)
                     ZStack(alignment: .leading) {
                         if address.isEmpty {
                             Text("https://")
@@ -438,7 +441,16 @@ struct QuickAddSourceSheet: View {
             do {
                 try await store.connectTVBox(urlString: link)
                 guard !Task.isCancelled else { return }
+                let unchecked = store.lastConnectionSummary?.uncheckedSites ?? 0
                 dismiss()
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
+                    if unchecked > 0 {
+                        dialogs.showToast("片源已添加，其余 \(unchecked) 个可在片源管理中检查",
+                                          icon: "checkmark.circle.fill", level: .success)
+                    } else {
+                        dialogs.showToast("片源已添加", icon: "checkmark.circle.fill", level: .success)
+                    }
+                }
             } catch {
                 guard !Task.isCancelled else { return }
                 errorText = connectionMessage(error)
@@ -491,7 +503,7 @@ private struct QuickConnectionButtonChrome: ViewModifier {
     func body(content: Content) -> some View {
         content
             .font(.headline)
-            .foregroundStyle(.black)
+            .foregroundStyle(AppTheme.onAccent)
             .padding(.horizontal, 12)
             .frame(maxWidth: .infinity, minHeight: 48)
             .background(AppTheme.accent, in: .rect(cornerRadius: AppTheme.radiusControl))

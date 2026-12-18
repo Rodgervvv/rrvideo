@@ -336,6 +336,10 @@ struct AppSettings: Codable, Hashable, Sendable {
     /// 空 = 不请求、不显示 Trakt 分数。其余渠道（豆瓣/IMDb/烂番茄）都是直连公开数据，无需凭据。
     var traktClientId: String = ""
 
+    /// 用户从「继续观看」里隐藏的条目，按片源、影片和集数记录。
+    /// 历史与断点仍然保留；再次主动播放并产生新进度后会重新出现。
+    var hiddenResumeKeys: [String] = []
+
     // 诊断
     var verboseLog: Bool = false
 
@@ -353,6 +357,7 @@ struct AppSettings: Codable, Hashable, Sendable {
         case includeDemotedInSearch, autoSourceFallback, probeOnWiFiOnly
         case preferredGenres
         case posterWallEnabled, tasteProfile, imdbChartsEnabled, aniListEnabled
+        case hiddenResumeKeys
     }
 
     init(from decoder: Decoder) throws {
@@ -390,6 +395,7 @@ struct AppSettings: Codable, Hashable, Sendable {
         tasteProfile = (try? container.decodeIfPresent(TasteProfile.self, forKey: .tasteProfile)) ?? TasteProfile()
         imdbChartsEnabled = (try? container.decodeIfPresent(Bool.self, forKey: .imdbChartsEnabled)) ?? true
         aniListEnabled = (try? container.decodeIfPresent(Bool.self, forKey: .aniListEnabled)) ?? true
+        hiddenResumeKeys = (try? container.decodeIfPresent([String].self, forKey: .hiddenResumeKeys)) ?? []
     }
 }
 
