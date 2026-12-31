@@ -8,7 +8,7 @@
 #                              ★不影响增量缓存，下次构建仍然很快（鸿蒙 ~1.5s / iOS 增量数十秒）。
 #   scripts/clean.sh deep   —— 连构建产物与增量缓存一起清。
 #                              鸿蒙：entry/build、entry/.cxx、.hvigor 缓存 → 下次全量约 26s
-#                              iOS ：ios/build 整个（含 dev/sim）→ 下次全量约 3–5 分钟
+#                              iOS ：ios/build 整个（含 dev/sim）、Xcode 用户状态、可再生 mock 素材
 #                              用于打包/交接/排除故障。
 #
 # 常用：日常保持 soft 后的状态即可；交接前跑一次 deep。
@@ -36,8 +36,10 @@ deep() {
   soft
   rm -rf harmony-archive/entry/build harmony-archive/entry/.cxx harmony-archive/.hvigor/cache harmony-archive/.hvigor/dependencyMap harmony-archive/build build
   echo "  · 鸿蒙：已清构建产物与增量缓存（下次全量约 26s）"
-  rm -rf ios/build
-  echo "  · iOS ：已清 ios/build（下次全量约 3–5 分钟）"
+  rm -rf ios/build ios/build-dev-check ios/DerivedData
+  rm -rf ios/RRVideo.xcodeproj/xcuserdata ios/RRVideo.xcodeproj/project.xcworkspace/xcuserdata
+  rm -rf ios/scripts/rrmock/media ios/scripts/rrmock/posters
+  echo "  · iOS ：已清构建目录、Xcode 用户状态与 mock 素材（下次全量约 3–5 分钟）"
   echo "  · 保留 ios/Vendor（975MB，VLCKit 二进制，重下需代理）"
 }
 
