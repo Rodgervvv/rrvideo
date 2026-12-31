@@ -17,12 +17,12 @@
 
 [![iOS 17+](https://img.shields.io/badge/iOS-17%2B-FF6A00?style=flat-square&logo=apple&logoColor=white)](https://developer.apple.com/ios/)
 [![SwiftUI](https://img.shields.io/badge/SwiftUI-FF6A00?style=flat-square&logo=swift&logoColor=white)](https://developer.apple.com/xcode/swiftui/)
-[![Version](https://img.shields.io/badge/v3.1.2-build%2016-FF6A00?style=flat-square)](ios/RRVideo/Resources/Info.plist)
+[![Version](https://img.shields.io/badge/v3.2.0-build%2017-FF6A00?style=flat-square)](ios/RRVideo/Resources/Info.plist)
 [![Portfolio project](https://img.shields.io/badge/Portfolio%20project-1F6FEB?style=flat-square)](#项目定位)
 [![Built-in sources](https://img.shields.io/badge/built--in%20sources-0-2EA043?style=flat-square)](#支持的配置)
 [![License](https://img.shields.io/badge/license-MIT-3DA639?style=flat-square)](LICENSE)
 
-**不内置片源 · 不上架 App Store · 需要自行构建和配置**
+**不内置片源 · 不上架 App Store · 下载无签名 IPA 自行签名，或从源码构建**
 
 [三步开始](#三步开始) · [功能](#功能亮点) · [支持的配置](#支持的配置) · [开发者](#开发者) · [FAQ](#常见问题)
 
@@ -62,7 +62,16 @@ RR影视是一个**作品集项目**：把分散在多个采集站里的内容�
 
 ## 三步开始
 
-### 1 · 准备构建环境
+### 1 · 选择安装方式
+
+**方式 A：下载无签名 IPA（无需重新构建）**
+
+前往 [Releases](https://github.com/Rodgervvv/rrvideo/releases/latest) 下载 `RRVideo-<版本>-unsigned.ipa`。
+它由对应版本的发布源码构建，包含完整 App，但**不携带代码签名或描述文件**。
+请使用自己的 Apple 开发者证书和设备 UDID 对应的描述文件，通过支持重签 IPA 的工具完成签名，
+再安装到 iOS 17+ 的 iPhone。免费个人签名通常只有 7 天有效期，到期后重新签名同一份 IPA 即可。
+
+**方式 B：从源码构建**
 
 需要 **macOS + Xcode 15 或更高版本**、[XcodeGen](https://github.com/yonaskolb/XcodeGen) 和 Python 3。
 工程面向 **iOS 17+、仅 iPhone**，不能直接在 App Store 下载。
