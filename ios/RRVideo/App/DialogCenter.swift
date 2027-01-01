@@ -149,7 +149,7 @@ struct DialogOverlay: View {
             promptBase
         }
         .animation(.easeOut(duration: 0.2), value: dialogs.toast?.id)
-        .onChange(of: dialogs.prompt?.id) { _, _ in
+        .onChangeCompat(of: dialogs.prompt?.id) { _ in
             promptText = dialogs.prompt?.initial ?? ""
         }
     }

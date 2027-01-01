@@ -52,7 +52,7 @@ struct PreferenceView: View {
         }
         .navigationTitle("偏好与推荐")
         .navigationBarTitleDisplayMode(.inline)
-        .toolbarBackground(.hidden, for: .navigationBar)
+        .compatToolbarBackgroundHidden()
         .immersiveScrollEdge()
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {

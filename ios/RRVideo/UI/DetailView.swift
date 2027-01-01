@@ -446,13 +446,13 @@ struct DetailView: View {
                 model.cancel()
             }
         }
-        .onChange(of: model.movie.id) { _, _ in
+        .onChangeCompat(of: model.movie.id) { _ in
             coverTask?.cancel()
             coverTask = nil
             hdCoverURL = ""
             seedHDCover()
         }
-        .onChange(of: model.didLoadCore) { _, ready in
+        .onChangeCompat(of: model.didLoadCore) { ready in
             if ready { startSeasonDiscoveryIfNeeded() }
         }
         .sheet(isPresented: $showSources) {
@@ -471,7 +471,7 @@ struct DetailView: View {
                 }
             }
         }
-        .onChange(of: catalog.matches.map(\.id)) { _, ids in
+        .onChangeCompat(of: catalog.matches.map(\.id)) { ids in
             guard catalogWork != nil, model.site == nil,
                   !ids.isEmpty, let first = catalog.matches.first,
                   adoptedMatchID != first.id else { return }
@@ -989,7 +989,7 @@ struct DetailView: View {
             Image(systemName: "rectangle.stack.fill")
                 .foregroundStyle(AppTheme.glassText)
         }
-        .menuOrder(.fixed)
+        .compatMenuOrderFixed()
         .accessibilityIdentifier("detail-seasons")
         .accessibilityLabel("切换季，当前第\(currentSeason)季")
     }
@@ -1081,7 +1081,7 @@ struct DetailView: View {
             .foregroundStyle(AppTheme.accent)
             .contentShape(Rectangle())
         }
-        .menuOrder(.fixed)
+        .compatMenuOrderFixed()
         .accessibilityLabel("切换线路")
     }
 
@@ -1212,7 +1212,7 @@ struct DetailView: View {
                     GeometryReader { proxy in
                         Color.clear
                             .onAppear { summaryWidth = proxy.size.width }
-                            .onChange(of: proxy.size.width) { _, width in summaryWidth = width }
+                            .onChangeCompat(of: proxy.size.width) { width in summaryWidth = width }
                     }
                 )
                 .background(
@@ -1414,7 +1414,7 @@ struct DetailView: View {
         await loadCatalogTranslation(work)
         #if DEBUG
         if ProcessInfo.processInfo.arguments.contains("-slowDetailResolution") {
-            try? await Task.sleep(for: .seconds(2))
+            try? await Task.sleep(nanoseconds: 2_000_000_000)
         }
         #endif
         let sites = store.resolveSites
@@ -1779,7 +1779,7 @@ struct SourceSwitchSheet: View {
     @State private var generation = 0
 
     var body: some View {
-        NavigationStack {
+        CompatNavigationStack {
             VStack(spacing: 0) {
                 HStack(spacing: 8) {
                     Image(systemName: "magnifyingglass").foregroundStyle(AppTheme.tertiary)
@@ -1835,7 +1835,7 @@ struct SourceSwitchSheet: View {
             }
             .task { await search() }
         }
-        .presentationDetents([.medium, .large])
+        .compatPresentationDetents([.medium, .large])
     }
 
     /// 只显示真正搜到内容、且片源名称命中筛选的源；无结果/失败的源不占列表。

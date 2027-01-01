@@ -63,7 +63,7 @@ actor TranslationService {
     }
 }
 #else
-/// 无 Translation 框架（iOS 17 目标或未链接）时的空实现。
+/// 无 Translation 框架（旧 SDK 或未链接）时的空实现。
 actor TranslationService {
     static let shared = TranslationService()
 

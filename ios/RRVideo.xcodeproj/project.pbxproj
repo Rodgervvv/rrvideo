@@ -68,6 +68,7 @@
 		6CDFA3B2892235FDE9666FA7 /* TasteProfileView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8EDD266DAB41305140E0276D /* TasteProfileView.swift */; };
 		7270B4E374E12DE3F82BF54D /* IMDbProvider.swift in Sources */ = {isa = PBXBuildFile; fileRef = AADA38D1D8EECE6AA33590E6 /* IMDbProvider.swift */; };
 		72AA2EE384FF960BE6F410EF /* SourceService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9B3E6060E03BAD2BF7F20809 /* SourceService.swift */; };
+		732068DB3E63AC43129B7192 /* Compatibility.swift in Sources */ = {isa = PBXBuildFile; fileRef = A857C107B840D03C09178E5A /* Compatibility.swift */; };
 		7381EBC23139329920534A3B /* CredentialValidator.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4E263D4D014BC8613A0ADA8A /* CredentialValidator.swift */; };
 		7B4AAF97A8B26B9065553386 /* AppStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6608AC1A3713DEAD1C39E88F /* AppStore.swift */; };
 		7D7A82DC3EC117140CDCCBA0 /* TasteProfile.swift in Sources */ = {isa = PBXBuildFile; fileRef = ABB50E08611F93F1037C65EF /* TasteProfile.swift */; };
@@ -127,6 +128,7 @@
 		F32C61D96A151F67219C802E /* CatalogIdentity.swift in Sources */ = {isa = PBXBuildFile; fileRef = AC3CBCC624A677ABF78DCAE0 /* CatalogIdentity.swift */; };
 		F351E299EBA42B0F932B182A /* quickjs.c in Sources */ = {isa = PBXBuildFile; fileRef = AC2253481EB2582D65EB53B2 /* quickjs.c */; };
 		F41ED40BB553B8EC1C9562C3 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 12F681AB24DA87BBCBE2C471 /* Assets.xcassets */; };
+		FA8D84061AFDB00040F4973F /* iOS15CompatibilityUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 907F9D89F9866F0E49F6105F /* iOS15CompatibilityUITests.swift */; };
 		FBE67E9BC260D9287443CA1F /* SourceIdentity.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7BF524B3631000CE7D5849BD /* SourceIdentity.swift */; };
 		FF4EEECF8113694061F76266 /* SourceScheduler.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8E1312B19DCF118C80B124C9 /* SourceScheduler.swift */; };
 /* End PBXBuildFile section */
@@ -245,6 +247,7 @@
 		8E1312B19DCF118C80B124C9 /* SourceScheduler.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SourceScheduler.swift; sourceTree = "<group>"; };
 		8E7C1E6E9EDE8985993D5352 /* CatalogTaxonomy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CatalogTaxonomy.swift; sourceTree = "<group>"; };
 		8EDD266DAB41305140E0276D /* TasteProfileView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TasteProfileView.swift; sourceTree = "<group>"; };
+		907F9D89F9866F0E49F6105F /* iOS15CompatibilityUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = iOS15CompatibilityUITests.swift; sourceTree = "<group>"; };
 		92F9C1092447CCA58CC1BF5E /* quickjs-opcode.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = "quickjs-opcode.h"; sourceTree = "<group>"; };
 		93C162FE8BCFD3AC4DDF96F1 /* ContinueWatching.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContinueWatching.swift; sourceTree = "<group>"; };
 		94BE47DC1473C39E53AEE2F4 /* PosterStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PosterStore.swift; sourceTree = "<group>"; };
@@ -256,6 +259,7 @@
 		A1782F3F74B283C059DA6F4A /* MetaService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MetaService.swift; sourceTree = "<group>"; };
 		A35E94FB973C9A1840982D0F /* CatalogModelHelpers.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CatalogModelHelpers.swift; sourceTree = "<group>"; };
 		A6B2A38C2E3FCD4643514139 /* libbf.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = libbf.h; sourceTree = "<group>"; };
+		A857C107B840D03C09178E5A /* Compatibility.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Compatibility.swift; sourceTree = "<group>"; };
 		A94AF1284EF65F4D7B4AF485 /* CatalogModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CatalogModels.swift; sourceTree = "<group>"; };
 		AA42DF0ED936637070662B43 /* ImportCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ImportCoordinator.swift; sourceTree = "<group>"; };
 		AADA38D1D8EECE6AA33590E6 /* IMDbProvider.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IMDbProvider.swift; sourceTree = "<group>"; };
@@ -329,6 +333,7 @@
 			children = (
 				65023CD29456A058A891E476 /* PosterWall */,
 				4F4454C14626D4E1AF91D31E /* CategoryView.swift */,
+				A857C107B840D03C09178E5A /* Compatibility.swift */,
 				D7693BC426ADA7079861551E /* ConfigListView.swift */,
 				30DCBB501437B970A65067E1 /* ContinueWatchingViews.swift */,
 				59A898E56ADD2F19A26CFCA0 /* DetailView.swift */,
@@ -506,6 +511,7 @@
 			isa = PBXGroup;
 			children = (
 				3A4C14E5F3534BA5BC23C723 /* HomeFlowUITests.swift */,
+				907F9D89F9866F0E49F6105F /* iOS15CompatibilityUITests.swift */,
 				2DEE2B0DC0A8220FA60A1750 /* PosterWallUITests.swift */,
 			);
 			path = UITests;
@@ -701,6 +707,7 @@
 			files = (
 				BBA2F0BF345C51FA94E44AFC /* HomeFlowUITests.swift in Sources */,
 				0F6416036DF3D669BC22287C /* PosterWallUITests.swift in Sources */,
+				FA8D84061AFDB00040F4973F /* iOS15CompatibilityUITests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -731,6 +738,7 @@
 				52BF12E3EBD0BE87AD5A8528 /* CategoryFilters.swift in Sources */,
 				3C390E27F20E3244A30DC115 /* CategoryView.swift in Sources */,
 				D5076BA2355CF36048D734EE /* ClassTree.swift in Sources */,
+				732068DB3E63AC43129B7192 /* Compatibility.swift in Sources */,
 				82CEA5BFEC140AC8F71B2209 /* ConfigListView.swift in Sources */,
 				EE9128ECC4D88D26DEAFA536 /* ContinueWatching.swift in Sources */,
 				28BB6EE8776C3E14FDECE0BD /* ContinueWatchingViews.swift in Sources */,
@@ -854,7 +862,7 @@
 			buildSettings = {
 				BUNDLE_LOADER = "$(TEST_HOST)";
 				GENERATE_INFOPLIST_FILE = YES;
-				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				IPHONEOS_DEPLOYMENT_TARGET = 15.0;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
@@ -882,7 +890,7 @@
 				GENERATE_INFOPLIST_FILE = NO;
 				HEADER_SEARCH_PATHS = "$(inherited) $(SRCROOT)/ThirdParty/quickjs $(SRCROOT)/RRVideo/Core/JSEngine";
 				INFOPLIST_FILE = RRVideo/Resources/Info.plist;
-				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				IPHONEOS_DEPLOYMENT_TARGET = 15.0;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
@@ -914,7 +922,7 @@
 				GENERATE_INFOPLIST_FILE = NO;
 				HEADER_SEARCH_PATHS = "$(inherited) $(SRCROOT)/ThirdParty/quickjs $(SRCROOT)/RRVideo/Core/JSEngine";
 				INFOPLIST_FILE = RRVideo/Resources/Info.plist;
-				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				IPHONEOS_DEPLOYMENT_TARGET = 15.0;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
@@ -936,7 +944,7 @@
 			buildSettings = {
 				BUNDLE_LOADER = "$(TEST_HOST)";
 				GENERATE_INFOPLIST_FILE = YES;
-				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				IPHONEOS_DEPLOYMENT_TARGET = 15.0;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
@@ -954,7 +962,7 @@
 			buildSettings = {
 				BUNDLE_LOADER = "$(TEST_HOST)";
 				GENERATE_INFOPLIST_FILE = YES;
-				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				IPHONEOS_DEPLOYMENT_TARGET = 15.0;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
@@ -972,7 +980,7 @@
 			buildSettings = {
 				BUNDLE_LOADER = "$(TEST_HOST)";
 				GENERATE_INFOPLIST_FILE = YES;
-				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				IPHONEOS_DEPLOYMENT_TARGET = 15.0;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
@@ -1033,7 +1041,7 @@
 				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
-				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				IPHONEOS_DEPLOYMENT_TARGET = 15.0;
 				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks";
 				MTL_ENABLE_DEBUG_INFO = NO;
 				MTL_FAST_MATH = YES;
@@ -1102,7 +1110,7 @@
 				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
-				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				IPHONEOS_DEPLOYMENT_TARGET = 15.0;
 				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks";
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
 				MTL_FAST_MATH = YES;

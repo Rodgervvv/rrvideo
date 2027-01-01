@@ -2,6 +2,26 @@ import XCTest
 @testable import RRVideo
 
 final class IOSRegressionTests: XCTestCase {
+    func testLegacyClipboardLinkResolution() {
+        XCTAssertEqual(
+            CompatClipboardTextResolver.resolve(
+                urlString: "https://example.com/config.json",
+                plainText: "ignored"
+            ),
+            "https://example.com/config.json"
+        )
+        XCTAssertEqual(
+            CompatClipboardTextResolver.resolve(
+                urlString: nil,
+                plainText: "  https://example.com/plain.txt \n"
+            ),
+            "https://example.com/plain.txt"
+        )
+        XCTAssertNil(
+            CompatClipboardTextResolver.resolve(urlString: nil, plainText: "  \n")
+        )
+    }
+
     @MainActor
     func testQuickConnectPersistsReachableSource() async throws {
         let directory = FileManager.default.temporaryDirectory

@@ -31,7 +31,7 @@ struct PosterWallHomeView: View {
                 .refreshable {
                     await model.refreshFeatured(settings: store.settings, key: featuredTaskKey)
                 }
-                .onChange(of: router.rootScrollRequest) { _, _ in
+                .onChangeCompat(of: router.rootScrollRequest) { _ in
                     withAnimation(reduceMotion ? nil : .easeOut(duration: 0.25)) {
                         proxy.scrollTo("discover-top", anchor: .top)
                     }
@@ -56,7 +56,7 @@ struct PosterWallHomeView: View {
                                      key: featuredTaskKey)
         }
         // 「已看过」变化（手动标记 / 播放到 95%）后重贴卡片标记并重算推荐池。
-        .onChange(of: store.watchHistory) { _, new in
+        .onChangeCompat(of: store.watchHistory) { new in
             model.applyWatched(new, profile: store.settings.tasteProfile)
         }
         .modifier(CatalogTranslationHost(model: model))
@@ -186,7 +186,7 @@ struct PosterWallHomeView: View {
                 }
                 .padding(.horizontal, 16)
             }
-            .scrollDisabled(true)
+            .compatScrollDisabled(true)
             .frame(height: 162)
         }
     }

@@ -1281,8 +1281,34 @@ final class PlaybackHost: ObservableObject {
         generator.requestedTimeToleranceBefore = CMTime(seconds: 0.5, preferredTimescale: 600)
         generator.requestedTimeToleranceAfter = CMTime(seconds: 0.5, preferredTimescale: 600)
         let time = CMTime(seconds: max(0, seconds), preferredTimescale: 600)
-        guard let (image, _) = try? await generator.image(at: time) else { return nil }
+        guard let image = await previewCGImage(from: generator, at: time) else { return nil }
         return UIImage(cgImage: image)
+    }
+
+    private func previewCGImage(
+        from generator: AVAssetImageGenerator,
+        at time: CMTime
+    ) async -> CGImage? {
+        if #available(iOS 16.0, *) {
+            guard let result = try? await generator.image(at: time) else { return nil }
+            return result.image
+        }
+
+        let lock = NSLock()
+        var resumed = false
+        return await withCheckedContinuation { continuation in
+            generator.generateCGImagesAsynchronously(forTimes: [NSValue(time: time)]) {
+                _, image, _, _, _ in
+                lock.lock()
+                guard !resumed else {
+                    lock.unlock()
+                    return
+                }
+                resumed = true
+                lock.unlock()
+                continuation.resume(returning: image)
+            }
+        }
     }
 
     // MARK: - AirPlay 外放

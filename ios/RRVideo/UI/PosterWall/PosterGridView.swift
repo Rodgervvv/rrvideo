@@ -47,7 +47,7 @@ struct PosterGridView: View {
         .navigationTitle(route.title)
         .navigationBarTitleDisplayMode(.inline)
         .task { await firstLoad() }
-        .onChange(of: store.watchHistory) { _, _ in
+        .onChangeCompat(of: store.watchHistory) { _ in
             works = store.stampWatched(works)
         }
     }

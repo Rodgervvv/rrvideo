@@ -19,7 +19,7 @@ struct SourcePickerSheet: View {
     @State private var searchText = ""
 
     var body: some View {
-        NavigationStack {
+        CompatNavigationStack {
             // ★2026-11-30 定稿：不再用 List（plain 样式自带行分隔线，用户嫌丑）。
             //   改成与设置页同一套「分组卡片」语言：SettingsGroup 卡片 + 无分隔线行。
             // ★可用源可能上千：外层 ScrollView + 内层 LazyVStack 惰性构建行，
@@ -115,7 +115,7 @@ struct SourcePickerSheet: View {
                 .padding(.vertical, 12)
                 .padding(.bottom, 24)
             }
-            .scrollDismissesKeyboard(.immediately)
+            .compatScrollDismissesKeyboard(.immediately)
             .background(Color.clear)
             .navigationTitle("切换片源")
             .navigationBarTitleDisplayMode(.inline)
@@ -128,11 +128,11 @@ struct SourcePickerSheet: View {
                          activeSiteKey: store.activeSiteKey)
         }
         .onDisappear { model.cancel() }
-        .presentationDetents([.medium, .large])
-        .presentationDragIndicator(.visible)
+        .compatPresentationDetents([.medium, .large])
+        .compatPresentationDragIndicator(true)
         // 系统 sheet 的玻璃材质：不再用纯黑背景；再压一层固定深色，
         // 避免 sheet 展开时采样到首页不同区域、导致行底色跟着变。
-        .presentationBackground {
+        .compatPresentationBackground {
             ZStack {
                 Rectangle().fill(.thickMaterial)
                 // 固定深色压一层：sheet 展开时不再随背后的首页海报变色。

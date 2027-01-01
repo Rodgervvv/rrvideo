@@ -342,7 +342,7 @@ final class SearchModel: ObservableObject {
 }
 
 /// 搜索行玻璃底：iOS 26+ 交给系统 Liquid Glass（与 Theme/Category 的既有用法一致），
-/// iOS 17–25 退回 `.ultraThinMaterial` + 细描边。两者都不写死背景色，
+/// iOS 15–25 退回 `.ultraThinMaterial` + 细描边。两者都不写死背景色，
 /// 让搜索框与取消钮在同一 sheet 材质上呈现一致的原生通透感。
 private struct SearchGlassCapsule: ViewModifier {
     var interactive: Bool = true
@@ -397,7 +397,7 @@ struct SearchView: View {
     var body: some View {
         page
             .navigationTitle("搜索")
-            .toolbarTitleDisplayMode(.inlineLarge)
+            .compatToolbarTitleDisplayMode(.inlineLarge)
             .task(id: query) {
                 let keyword = query.trimmingCharacters(in: .whitespacesAndNewlines)
                 guard !keyword.isEmpty else {
@@ -408,8 +408,8 @@ struct SearchView: View {
                 guard !Task.isCancelled else { return }
                 await model.search(keyword: keyword, sites: store.searchableSites)
             }
-            .onChange(of: mode) { _, _ in fieldFocused = false }
-            .onChange(of: sort) { _, _ in fieldFocused = false }
+            .onChangeCompat(of: mode) { _ in fieldFocused = false }
+            .onChangeCompat(of: sort) { _ in fieldFocused = false }
             .onAppear {
                 consumePendingSearch()
                 if router.searchPath.isEmpty, query.isEmpty, !model.didSearch {
@@ -418,7 +418,7 @@ struct SearchView: View {
                     }
                 }
             }
-            .onChange(of: router.pendingSearchQuery) { _, _ in
+            .onChangeCompat(of: router.pendingSearchQuery) { _ in
                 consumePendingSearch()
             }
             .onDisappear {
@@ -602,8 +602,8 @@ struct SearchView: View {
             footerRows
         }
         .listStyle(.plain)
-        .scrollContentBackground(.hidden)
-        .scrollDismissesKeyboard(.immediately)
+        .compatScrollContentBackgroundHidden()
+        .compatScrollDismissesKeyboard(.immediately)
         .background(AppTheme.background.ignoresSafeArea())
         .refreshable {
             let sites = model.queriedSites.isEmpty ? store.searchableSites : model.queriedSites
@@ -755,8 +755,8 @@ struct SearchView: View {
             }
         }
         .listStyle(.plain)
-        .scrollContentBackground(.hidden)
-        .scrollDismissesKeyboard(.immediately)
+        .compatScrollContentBackgroundHidden()
+        .compatScrollDismissesKeyboard(.immediately)
         .background(AppTheme.background.ignoresSafeArea())
     }
 

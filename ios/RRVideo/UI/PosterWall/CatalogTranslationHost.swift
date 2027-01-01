@@ -10,8 +10,8 @@ import Translation
 ///   - 先读缓存；缓存缺失的批次交给系统翻译，结果写回 `TranslationService` 缓存与模型。
 ///   - 语言包未下载时不阻塞页面：`prepareTranslation` 失败就放弃这一批，界面保留原文 + 「译」。
 ///
-/// ★部署目标是 iOS 17，`TranslationSession` 是 iOS 18+：
-///   整个实现必须包在 `@available` 里，iOS 17 上退化为空实现（原文 + 「译」标记）。
+/// ★部署目标是 iOS 15，`TranslationSession` 是 iOS 18+：
+///   整个实现必须包在 `@available` 里，iOS 15–17 上退化为空实现（原文 + 「译」标记）。
 struct CatalogTranslationHost: ViewModifier {
     @ObservedObject var model: PosterWallModel
 

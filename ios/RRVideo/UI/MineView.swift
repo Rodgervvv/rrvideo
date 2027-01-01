@@ -27,7 +27,7 @@ struct MineView: View {
         }
         .navigationTitle("我的")
         .navigationBarTitleDisplayMode(.inline)
-        .toolbarBackground(.hidden, for: .navigationBar)
+        .compatToolbarBackgroundHidden()
         .immersiveScrollEdge()
     }
 
@@ -54,7 +54,7 @@ struct MineView: View {
                     }
                     .padding(.horizontal, 16)
                 }
-                .scrollClipDisabled()
+                .compatScrollClipDisabled()
             }
         }
         .padding(.vertical, 16)
@@ -338,7 +338,7 @@ struct MyListView: View {
         }
         .navigationTitle(mode.title)
         .navigationBarTitleDisplayMode(.inline)
-        .toolbarBackground(.hidden, for: .navigationBar)
+        .compatToolbarBackgroundHidden()
         .immersiveScrollEdge()
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
@@ -457,7 +457,7 @@ struct MyListView: View {
             }
         }
         .listStyle(.plain)
-        .scrollContentBackground(.hidden)
+        .compatScrollContentBackgroundHidden()
         .background(AppTheme.background.ignoresSafeArea())
     }
 
@@ -562,9 +562,9 @@ struct SettingsView: View {
         }
         .navigationTitle("设置")
         .navigationBarTitleDisplayMode(.inline)
-        .toolbarBackground(.hidden, for: .navigationBar)
+        .compatToolbarBackgroundHidden()
         .immersiveScrollEdge()
-        .onChange(of: store.settings) { _, _ in store.saveSettings() }
+        .onChangeCompat(of: store.settings) { _ in store.saveSettings() }
         .sheet(isPresented: $showQuickAdd) { QuickAddSourceSheet() }
     }
 
@@ -632,7 +632,7 @@ struct HomeStyleSettingsView: View {
         }
         .navigationTitle("首页样式")
         .navigationBarTitleDisplayMode(.inline)
-        .onChange(of: store.settings) { _, _ in store.saveSettings() }
+        .onChangeCompat(of: store.settings) { _ in store.saveSettings() }
     }
 
     private func choice(title: String, subtitle: String, selected: Bool,
@@ -698,9 +698,9 @@ struct PlaybackSettingsView: View {
         }
         .navigationTitle("播放设置")
         .navigationBarTitleDisplayMode(.inline)
-        .toolbarBackground(.hidden, for: .navigationBar)
+        .compatToolbarBackgroundHidden()
         .immersiveScrollEdge()
-        .onChange(of: store.settings) { _, _ in store.saveSettings() }
+        .onChangeCompat(of: store.settings) { _ in store.saveSettings() }
     }
 
     private func rateLabel(_ rate: Float) -> String {
@@ -800,7 +800,7 @@ struct DataSettingsView: View {
         }
         .navigationTitle("数据与备份")
         .navigationBarTitleDisplayMode(.inline)
-        .toolbarBackground(.hidden, for: .navigationBar)
+        .compatToolbarBackgroundHidden()
         .immersiveScrollEdge()
         .task { refreshSize() }
         .confirmationDialog("导出备份", isPresented: $showExportOptions, titleVisibility: .visible) {
@@ -960,7 +960,7 @@ struct DiagnosticsView: View {
         }
         .navigationTitle("诊断")
         .navigationBarTitleDisplayMode(.inline)
-        .toolbarBackground(.hidden, for: .navigationBar)
+        .compatToolbarBackgroundHidden()
         .immersiveScrollEdge()
         .task {
             let bytes = await Task.detached { PosterStore.shared.diskUsage() }.value
@@ -1082,7 +1082,7 @@ struct AboutView: View {
         }
         .navigationTitle("关于")
         .navigationBarTitleDisplayMode(.inline)
-        .toolbarBackground(.hidden, for: .navigationBar)
+        .compatToolbarBackgroundHidden()
         .immersiveScrollEdge()
     }
 }

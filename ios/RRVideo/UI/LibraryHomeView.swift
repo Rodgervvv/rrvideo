@@ -37,7 +37,7 @@ struct LibraryHomeView: View {
                     .padding(.vertical, 12)
                     .padding(.bottom, 28)
                 }
-                .onChange(of: router.rootScrollRequest) { _, _ in
+                .onChangeCompat(of: router.rootScrollRequest) { _ in
                     withAnimation(reduceMotion ? nil : .easeOut(duration: 0.25)) {
                         proxy.scrollTo("library-top", anchor: .top)
                     }
@@ -45,7 +45,7 @@ struct LibraryHomeView: View {
             }
         }
         .navigationTitle("片库")
-        .toolbarTitleDisplayMode(.inlineLarge)
+        .compatToolbarTitleDisplayMode(.inlineLarge)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Button {
@@ -78,7 +78,7 @@ struct LibraryHomeView: View {
                 }
                 .padding(.horizontal, AppTheme.horizontalPadding)
             }
-            .scrollBounceBehavior(.basedOnSize)
+            .compatScrollBounceBehaviorBasedOnSize()
         }
     }
 
@@ -224,7 +224,7 @@ struct PlaylistBookmarksView: View {
                     .buttonStyle(.plain)
                 }
                 .listStyle(.insetGrouped)
-                .scrollContentBackground(.hidden)
+                .compatScrollContentBackgroundHidden()
                 .background(AppTheme.background)
             }
         }

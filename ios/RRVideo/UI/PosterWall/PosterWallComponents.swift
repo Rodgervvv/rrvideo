@@ -285,7 +285,7 @@ struct CatalogRow: View {
                 .padding(.horizontal, 16)
                 .padding(.vertical, 2)
             }
-            .scrollBounceBehavior(.basedOnSize)
+            .compatScrollBounceBehaviorBasedOnSize()
         }
     }
 }

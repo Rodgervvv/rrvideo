@@ -6,7 +6,7 @@ import UIKit
 /// 目标是 Photos 那种「无边界」顶栏：不是画一个毛玻璃矩形，而是
 /// 在 ScrollView 顶部叠一层模糊，用渐变 mask 让它从顶部最强、向下自然消失。
 /// iOS 26+ 优先使用系统 `.scrollEdgeEffectStyle(.soft, for: .top)`；
-/// iOS 17–25 用这个 UIKit 兜底。
+/// iOS 15–25 用这个 UIKit 兜底。
 struct ScrollEdgeBlur: View {
     var maxHeight: CGFloat = 120
     /// `true` = 顶部最强、向下淡出；`false` = 底部最强、向上淡出。
@@ -82,7 +82,7 @@ private struct ScrollEdgeBlurRepresentable: UIViewRepresentable {
 extension View {
     /// 统一给页面加顶部滚动边缘效果：
     /// iOS 26+ 交给系统 `.soft`（现在所有带返回键的页面都使用系统导航栏，系统认识它）；
-    /// iOS 17–25 用 `ScrollEdgeBlur` 渐进模糊兜底。
+    /// iOS 15–25 用 `ScrollEdgeBlur` 渐进模糊兜底。
     @ViewBuilder
     func immersiveScrollEdge(top: CGFloat = 118) -> some View {
         if #available(iOS 26.0, *) {

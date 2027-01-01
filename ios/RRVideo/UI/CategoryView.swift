@@ -312,7 +312,7 @@ struct CategoryView: View {
                         .padding(.horizontal, 2)
                         .padding(.vertical, 1)
                 }
-                .scrollBounceBehavior(.basedOnSize)
+                .compatScrollBounceBehaviorBasedOnSize()
 
                 HStack(spacing: 8) {
                     Text(model.total > 0 ? "共 \(model.total) 部" : " ")
@@ -432,7 +432,7 @@ private struct CategoryFilterMenu: View {
             .modifier(FilterGlassCapsule(isActive: !selected.isEmpty))
             .contentShape(Capsule())
         }
-        .menuOrder(.fixed)
+        .compatMenuOrderFixed()
         .accessibilityIdentifier("filter-menu-\(group.key)")
         .accessibilityLabel("\(group.name)，\(selectedName.isEmpty ? "全部" : selectedName)")
         .accessibilityHint("双击展开筛选")

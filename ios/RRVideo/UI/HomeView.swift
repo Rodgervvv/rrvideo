@@ -19,7 +19,7 @@ struct HomeView: View {
             }
         }
         .navigationTitle("发现")
-        .toolbarTitleDisplayMode(.inlineLarge)
+        .compatToolbarTitleDisplayMode(.inlineLarge)
         .sheet(isPresented: $showQuickAdd) { QuickAddSourceSheet() }
         .sheet(isPresented: $showSourceHelp) { sourceHelpSheet }
     }
@@ -66,14 +66,14 @@ struct HomeView: View {
                 .padding(24)
                 .frame(maxWidth: .infinity, minHeight: geometry.size.height)
             }
-            .defaultScrollAnchor(.center)
-            .scrollBounceBehavior(.basedOnSize)
+            .compatDefaultScrollAnchorCenter()
+            .compatScrollBounceBehaviorBasedOnSize()
         }
         .background(AppTheme.background.ignoresSafeArea())
     }
 
     private var sourceHelpSheet: some View {
-        NavigationStack {
+        CompatNavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
                     helpRow(icon: "link",
@@ -97,7 +97,7 @@ struct HomeView: View {
                 }
             }
         }
-        .presentationDetents([.medium, .large])
+        .compatPresentationDetents([.medium, .large])
     }
 
     private func helpRow(icon: String, title: String, message: String) -> some View {
@@ -193,14 +193,14 @@ struct ClassicHomeView: View {
             }
             // 片单换代（含评分缓存到齐后的重排）都回到第一张；只比 count 会漏掉
             // 「数量没变、顺序变了」的情况，导致指示器/标题和当前海报对不上。
-            .onChange(of: model.heroMovies.map(\.id)) { _, _ in
+            .onChangeCompat(of: model.heroMovies.map(\.id)) { _ in
                 heroIndex = 0
                 heroUpgradeBudget = 3
                 seedHeroCovers()
                 enqueueVisibleHeroCovers()
             }
             // 切到新一张（自动轮播或手动滑）：先补缓存，再把当前/邻位插队。
-            .onChange(of: heroIndex) { _, _ in
+            .onChangeCompat(of: heroIndex) { _ in
                 seedHeroCovers()
                 enqueueVisibleHeroCovers()
             }
@@ -737,7 +737,7 @@ struct ClassicHomeView: View {
                     .padding(.horizontal, 16)
                     .padding(.vertical, 2)
                 }
-                .scrollBounceBehavior(.basedOnSize)
+                .compatScrollBounceBehaviorBasedOnSize()
             }
             // 指示器已经挪到过渡带收尾处（`heroDotsRow`），这里只留它到标题的呼吸距离。
             // 指示器那行 8pt + 这里 4pt = 12pt，与「继续观看」那侧（8 + 4）完全一致。
@@ -768,7 +768,7 @@ struct ClassicHomeView: View {
                 }
                 .padding(.horizontal, 16)
             }
-            .scrollDisabled(true)
+            .compatScrollDisabled(true)
         }
         .padding(.top, 4)
         .padding(.bottom, 20)
@@ -874,6 +874,7 @@ struct ClassicHomeView: View {
 
 // MARK: - 流式布局
 
+@available(iOS 16.0, *)
 struct FlowLayout: Layout {
     var spacing: CGFloat = 8
 

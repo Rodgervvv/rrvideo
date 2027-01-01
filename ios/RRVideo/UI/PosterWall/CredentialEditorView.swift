@@ -72,10 +72,10 @@ struct CredentialEditorView: View {
                         .lineSpacing(3)
 
                     VStack(alignment: .leading, spacing: 8) {
-                        TextField(service.placeholder, text: $text, axis: .vertical)
+                        CompatMultilineTextField(placeholder: service.placeholder,
+                                                 text: $text)
                             .font(.system(size: AppTheme.fsBody, design: .monospaced))
                             .foregroundStyle(AppTheme.text)
-                            .lineLimit(2...4)
                             .textInputAutocapitalization(.never)
                             .autocorrectionDisabled()
                             .keyboardType(.asciiCapable)
@@ -85,7 +85,7 @@ struct CredentialEditorView: View {
                                     .fill(AppTheme.surface)
                             )
                             // 输入一改就作废上一次校验结果，避免「验的是旧值、存的是新值」。
-                            .onChange(of: text) { _, _ in
+                            .onChangeCompat(of: text) { _ in
                                 check = nil
                                 checkedText = nil
                             }
@@ -136,8 +136,8 @@ struct CredentialEditorView: View {
                 }
                 .disabled(!isDirty || !canSave)
             }
-            if !currentValue.isEmpty {
-                ToolbarItem(placement: .topBarLeading) {
+            ToolbarItem(placement: .topBarLeading) {
+                if !currentValue.isEmpty {
                     Button("清除", role: .destructive) {
                         onSave("")
                         dismiss()

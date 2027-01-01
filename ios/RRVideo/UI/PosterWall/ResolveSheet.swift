@@ -48,8 +48,8 @@ struct ResolveSheet: View {
             }
         }
         .background(AppTheme.background)
-        .presentationDetents([.medium, .large])
-        .presentationDragIndicator(.visible)
+        .compatPresentationDetents([.medium, .large])
+        .compatPresentationDragIndicator(true)
         // `.task` 在视图消失时由 SwiftUI 自动取消；`CatalogResolver.resolve` 的批次循环
         // 会在取消点退出，不会继续把后面的源一轮轮打完。
         .task { await resolve() }

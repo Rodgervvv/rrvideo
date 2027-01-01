@@ -70,7 +70,7 @@ struct SourceManageView: View {
         }
         .navigationTitle("片源列表")
         .navigationBarTitleDisplayMode(.inline)
-        .toolbarBackground(.hidden, for: .navigationBar)
+        .compatToolbarBackgroundHidden()
         .immersiveScrollEdge()
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
@@ -479,7 +479,7 @@ private struct SiteEditSheet: View {
     @State private var searchable = true
 
     var body: some View {
-        NavigationStack {
+        CompatNavigationStack {
             ScrollView {
                 VStack(spacing: 16) {
                     field(label: "名称", placeholder: "片源名称", text: $name)
@@ -528,13 +528,13 @@ private struct SiteEditSheet: View {
                         onSave(name, api, searchable)
                         dismiss()
                     }
-                    .fontWeight(.semibold)
+                    .font(.body.weight(.semibold))
                     .foregroundStyle(AppTheme.accent)
                     .disabled(name.trimmingCharacters(in: .whitespaces).isEmpty)
                 }
             }
         }
-        .presentationDetents([.large])
+        .compatPresentationDetents([.large])
         .onAppear {
             name = site.name
             api = site.api

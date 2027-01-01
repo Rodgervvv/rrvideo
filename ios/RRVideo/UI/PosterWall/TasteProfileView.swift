@@ -97,7 +97,7 @@ struct TasteProfileView: View {
         .navigationTitle("偏好与推荐")
         .navigationBarTitleDisplayMode(.inline)
         // 选项变化后立即重建推荐池（首页的「为你推荐」也跟着换）。
-        .onChange(of: profile) { _, new in
+        .onChangeCompat(of: profile) { new in
             PosterWallModel.shared.rebuildRecommendations(profile: new,
                                                          watched: store.watchHistory)
         }
@@ -154,25 +154,23 @@ struct TasteProfileView: View {
 
     private func chips(_ options: [String], selected: Set<String>,
                        onToggle: @escaping (String) -> Void) -> some View {
-        FlowLayout(spacing: 8) {
-            ForEach(options, id: \.self) { option in
-                ChipView(title: option, isSelected: selected.contains(option)) {
-                    onToggle(option)
-                }
+        CompatChipFlow(items: options.map { option in
+            CompatChipFlow.Item(title: option,
+                                isSelected: selected.contains(option)) {
+                onToggle(option)
             }
-        }
+        })
     }
 
     /// 单选胶囊行（评分 / 评价人数 / 新鲜度）。
     private func options(_ options: [String], selectedIndex: Int,
                          onSelect: @escaping (Int) -> Void) -> some View {
-        FlowLayout(spacing: 8) {
-            ForEach(Array(options.enumerated()), id: \.offset) { index, title in
-                ChipView(title: title, isSelected: index == selectedIndex) {
-                    onSelect(index)
-                }
+        CompatChipFlow(items: options.enumerated().map { index, title in
+            CompatChipFlow.Item(title: title,
+                                isSelected: index == selectedIndex) {
+                onSelect(index)
             }
-        }
+        })
     }
 
     // MARK: - 工具

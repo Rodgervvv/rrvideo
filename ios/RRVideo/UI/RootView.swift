@@ -23,23 +23,20 @@ struct RootView: View {
 
     var body: some View {
         TabView(selection: selectedTab) {
-            NavigationStack(path: router.binding(for: .discover)) {
+            CompatRouteStack(path: router.binding(for: .discover)) {
                 HomeView()
-                    .navigationDestination(for: Route.self) { RouteDestination(route: $0) }
             }
             .tabItem { Label("发现", systemImage: "film") }
             .tag(AppRouter.Tab.discover)
 
-            NavigationStack(path: router.binding(for: .library)) {
+            CompatRouteStack(path: router.binding(for: .library)) {
                 LibraryHomeView()
-                    .navigationDestination(for: Route.self) { RouteDestination(route: $0) }
             }
             .tabItem { Label("片库", systemImage: "rectangle.stack") }
             .tag(AppRouter.Tab.library)
 
-            NavigationStack(path: router.binding(for: .search)) {
+            CompatRouteStack(path: router.binding(for: .search)) {
                 SearchView()
-                    .navigationDestination(for: Route.self) { RouteDestination(route: $0) }
             }
             .tabItem { Label("搜索", systemImage: "magnifyingglass") }
             .tag(AppRouter.Tab.search)
@@ -52,7 +49,7 @@ struct RootView: View {
                     .ignoresSafeArea()
             }
         }
-        .onChange(of: playback.presentationError) { _, error in
+        .onChangeCompat(of: playback.presentationError) { error in
             guard let error else { return }
             dialogs.showAlert(title: "无法进入播放器", message: error)
             playback.consumePresentationError()

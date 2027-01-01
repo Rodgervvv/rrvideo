@@ -138,19 +138,25 @@ final class OrientationManager {
     }
 
     private func request(_ orientation: UIInterfaceOrientation) {
-        let preferences = UIWindowScene.GeometryPreferences.iOS(
-            interfaceOrientations: Self.mask(of: orientation))
         DispatchQueue.main.async {
-            for scene in UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }) {
-                Self.refreshOrientationLock(in: scene)
-                scene.requestGeometryUpdate(preferences, errorHandler: { error in
-                    // ★不要写成 `{ _ in }`：转屏失败是**静默**的，界面就停在原方向，
-                    //   看起来像「代码没生效」。这个日志是唯一能分辨「请求被拒」与「没发出」的手段。
-                    RLog.playback.error("""
-                        geometry update failed: \(error.localizedDescription, privacy: .public) \
-                        target=\(String(describing: orientation), privacy: .public)
-                        """)
-                })
+            let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+            if #available(iOS 16.0, *) {
+                let preferences = UIWindowScene.GeometryPreferences.iOS(
+                    interfaceOrientations: Self.mask(of: orientation))
+                for scene in scenes {
+                    Self.refreshOrientationLock(in: scene)
+                    scene.requestGeometryUpdate(preferences, errorHandler: { error in
+                        // ★不要写成 `{ _ in }`：转屏失败是**静默**的，界面就停在原方向，
+                        //   看起来像「代码没生效」。这个日志是唯一能分辨「请求被拒」与「没发出」的手段。
+                        RLog.playback.error("""
+                            geometry update failed: \(error.localizedDescription, privacy: .public) \
+                            target=\(String(describing: orientation), privacy: .public)
+                            """)
+                    })
+                }
+            } else {
+                UIDevice.current.setValue(orientation.rawValue, forKey: "orientation")
+                UIViewController.attemptRotationToDeviceOrientation()
             }
         }
     }
@@ -161,6 +167,7 @@ final class OrientationManager {
     /// `所有已请求的方向均不受视图控制器支持。已请求：landscapeRight；受支持：portrait`。
     /// 系统问的是**最顶层**那个 VC（这里就是 `fullScreenCover` 呈现出来的那个），
     /// 只更新根控制器等于没更新 —— 播放器自己的 VC 依旧回答「我只支持竖屏」。
+    @available(iOS 16.0, *)
     private static func refreshOrientationLock(in scene: UIWindowScene) {
         for window in scene.windows {
             var controller = window.rootViewController

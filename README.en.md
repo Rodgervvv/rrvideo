@@ -15,9 +15,9 @@
 A native iPhone player written in SwiftUI: connect your own TVBox configuration or Emby,
 and bring multi-source catalogs, source discovery, playback, and casting together in one complete flow.
 
-[![iOS 17+](https://img.shields.io/badge/iOS-17%2B-FF6A00?style=flat-square&logo=apple&logoColor=white)](https://developer.apple.com/ios/)
+[![iOS 15+](https://img.shields.io/badge/iOS-15%2B-FF6A00?style=flat-square&logo=apple&logoColor=white)](https://developer.apple.com/ios/)
 [![SwiftUI](https://img.shields.io/badge/SwiftUI-FF6A00?style=flat-square&logo=swift&logoColor=white)](https://developer.apple.com/xcode/swiftui/)
-[![Version](https://img.shields.io/badge/v3.2.0-build%2017-FF6A00?style=flat-square)](ios/RRVideo/Resources/Info.plist)
+[![Version](https://img.shields.io/badge/v3.2.1-build%2018-FF6A00?style=flat-square)](ios/RRVideo/Resources/Info.plist)
 [![Portfolio project](https://img.shields.io/badge/Portfolio%20project-1F6FEB?style=flat-square)](#project-positioning)
 [![Built-in sources](https://img.shields.io/badge/built--in%20sources-0-2EA043?style=flat-square)](#supported-configurations)
 [![License](https://img.shields.io/badge/license-MIT-3DA639?style=flat-square)](LICENSE)
@@ -69,13 +69,13 @@ series and variety recommendations, IMDb Popular, TMDB Trending, seasonal anime,
 Go to [Releases](https://github.com/Rodgervvv/rrvideo/releases/latest) and download `RRVideo-<version>-unsigned.ipa`.
 It is built from the matching release source and contains the complete app, but **no code signature or provisioning profile**.
 Sign it with your own Apple developer certificate and a provisioning profile that includes your target device's UDID,
-using any tool that can re-sign IPA files, then install it on an iOS 17+ iPhone.
+using any tool that can re-sign IPA files, then install it on an iOS 15+ iPhone.
 A free personal signing profile usually lasts 7 days; re-sign the same IPA to renew it without rebuilding.
 
 **Option B: Build from source**
 
 You need **macOS + Xcode 15 or later**, [XcodeGen](https://github.com/yonaskolb/XcodeGen), and Python 3.
-The project targets **iOS 17+ and iPhone only**, and is not available on the App Store.
+The project targets **iOS 15+ and iPhone only**, and is not available on the App Store.
 
 ```bash
 git clone https://github.com/Rodgervvv/rrvideo.git

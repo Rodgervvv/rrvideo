@@ -15,9 +15,9 @@
 一个用 SwiftUI 写的 iPhone 原生播放器：接入自己的 TVBox 配置或 Emby，
 把多源目录、找源、播放和投屏串成一套完整流程。
 
-[![iOS 17+](https://img.shields.io/badge/iOS-17%2B-FF6A00?style=flat-square&logo=apple&logoColor=white)](https://developer.apple.com/ios/)
+[![iOS 15+](https://img.shields.io/badge/iOS-15%2B-FF6A00?style=flat-square&logo=apple&logoColor=white)](https://developer.apple.com/ios/)
 [![SwiftUI](https://img.shields.io/badge/SwiftUI-FF6A00?style=flat-square&logo=swift&logoColor=white)](https://developer.apple.com/xcode/swiftui/)
-[![Version](https://img.shields.io/badge/v3.2.0-build%2017-FF6A00?style=flat-square)](ios/RRVideo/Resources/Info.plist)
+[![Version](https://img.shields.io/badge/v3.2.1-build%2018-FF6A00?style=flat-square)](ios/RRVideo/Resources/Info.plist)
 [![Portfolio project](https://img.shields.io/badge/Portfolio%20project-1F6FEB?style=flat-square)](#项目定位)
 [![Built-in sources](https://img.shields.io/badge/built--in%20sources-0-2EA043?style=flat-square)](#支持的配置)
 [![License](https://img.shields.io/badge/license-MIT-3DA639?style=flat-square)](LICENSE)
@@ -70,12 +70,12 @@ RR影视是一个**作品集项目**：把分散在多个采集站里的内容�
 前往 [Releases](https://github.com/Rodgervvv/rrvideo/releases/latest) 下载 `RRVideo-<版本>-unsigned.ipa`。
 它由对应版本的发布源码构建，包含完整 App，但**不携带代码签名或描述文件**。
 请使用自己的 Apple 开发者证书和设备 UDID 对应的描述文件，通过支持重签 IPA 的工具完成签名，
-再安装到 iOS 17+ 的 iPhone。免费个人签名通常只有 7 天有效期，到期后重新签名同一份 IPA 即可。
+再安装到 iOS 15+ 的 iPhone。免费个人签名通常只有 7 天有效期，到期后重新签名同一份 IPA 即可。
 
 **方式 B：从源码构建**
 
 需要 **macOS + Xcode 15 或更高版本**、[XcodeGen](https://github.com/yonaskolb/XcodeGen) 和 Python 3。
-工程面向 **iOS 17+、仅 iPhone**，不能直接在 App Store 下载。
+工程面向 **iOS 15+、仅 iPhone**，不能直接在 App Store 下载。
 
 ```bash
 git clone https://github.com/Rodgervvv/rrvideo.git

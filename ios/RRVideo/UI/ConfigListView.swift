@@ -36,9 +36,9 @@ struct ConfigListView: View {
         }
         .navigationTitle("我的片源")
         .navigationBarTitleDisplayMode(.inline)
-        .toolbarBackground(.hidden, for: .navigationBar)
+        .compatToolbarBackgroundHidden()
         .immersiveScrollEdge()
-        .onChange(of: store.settings) { _, _ in store.saveSettings() }
+        .onChangeCompat(of: store.settings) { _ in store.saveSettings() }
         .sheet(isPresented: $showTVBox) { TVBoxConfigSheet(initialURL: scannedURL) }
         .sheet(isPresented: $showCMS) { CMSConfigSheet() }
         .sheet(isPresented: $showEmby) { EmbyConfigSheet() }
@@ -265,7 +265,7 @@ struct QuickAddSourceSheet: View {
     private var hasAddress: Bool { !address.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 
     var body: some View {
-        NavigationStack {
+        CompatNavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
                     Text("配置链接")
@@ -313,7 +313,7 @@ struct QuickAddSourceSheet: View {
                 .padding(.horizontal, 20)
                 .padding(.vertical, 12)
             }
-            .scrollDismissesKeyboard(.interactively)
+            .compatScrollDismissesKeyboard(.interactively)
             .navigationTitle("添加片源")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -326,8 +326,8 @@ struct QuickAddSourceSheet: View {
                 }
             }
         }
-        .presentationDetents([.medium, .large])
-        .presentationDragIndicator(.visible)
+        .compatPresentationDetents([.medium, .large])
+        .compatPresentationDragIndicator(true)
         .onDisappear(perform: cancelConnection)
         .fullScreenCover(isPresented: $showScanner) {
             QRScannerScreen { code in
@@ -376,7 +376,8 @@ struct QuickAddSourceSheet: View {
             .buttonStyle(.plain)
             .accessibilityIdentifier("onboarding-connect")
         } else {
-            PasteButton(supportedContentTypes: [.url, .plainText], payloadAction: loadPaste)
+            CompatPasteButton(payloadAction: loadPaste,
+                              fallbackAction: pasteFromPasteboard)
                 .labelStyle(QuickPasteLabelStyle())
                 .buttonBorderShape(.roundedRectangle(radius: AppTheme.radiusControl))
                 .tint(AppTheme.accent)
@@ -427,6 +428,26 @@ struct QuickAddSourceSheet: View {
         } else {
             _ = provider.loadObject(ofClass: String.self) { text, _ in receive(text) }
         }
+    }
+
+    private func pasteFromPasteboard() {
+        guard !isConnecting else { return }
+        #if DEBUG
+        let arguments = ProcessInfo.processInfo.arguments
+        if let index = arguments.firstIndex(of: "-pasteURL"),
+           arguments.indices.contains(index + 1) {
+            connect(arguments[index + 1])
+            return
+        }
+        #endif
+        guard let text = CompatClipboardTextResolver.resolve(
+            urlString: UIPasteboard.general.url?.absoluteString,
+            plainText: UIPasteboard.general.string
+        ) else {
+            errorText = "剪贴板里没有配置链接。"
+            return
+        }
+        connect(ConfigListView.urlInside(text: text) ?? text)
     }
 
     private func connect(_ input: String) {
@@ -528,7 +549,7 @@ private struct ConfigFormShell<Content: View>: View {
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        NavigationStack {
+        CompatNavigationStack {
             ScrollView {
                 VStack(spacing: 16) { content }
                     .padding(16)
@@ -542,7 +563,7 @@ private struct ConfigFormShell<Content: View>: View {
                 }
             }
         }
-        .presentationDetents([.large])
+        .compatPresentationDetents([.large])
     }
 }
 

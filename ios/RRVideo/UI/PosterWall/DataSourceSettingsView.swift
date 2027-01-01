@@ -33,13 +33,13 @@ struct DataSourceSettingsView: View {
         }
         .navigationTitle("数据源与凭据")
         .navigationBarTitleDisplayMode(.inline)
-        .toolbarBackground(.hidden, for: .navigationBar)
+        .compatToolbarBackgroundHidden()
         .immersiveScrollEdge()
         .onAppear {
             refreshCacheCount()
             Task { await verifyAll() }
         }
-        .onChange(of: store.settings) { _, _ in store.saveSettings() }
+        .onChangeCompat(of: store.settings) { _ in store.saveSettings() }
     }
 
     // MARK: - 说明卡

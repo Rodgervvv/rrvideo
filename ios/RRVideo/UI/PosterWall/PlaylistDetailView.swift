@@ -82,7 +82,7 @@ struct PlaylistDetailView: View {
             if works.isEmpty { await loadNext() }
         }
         // 标记变化（长按 / 播放完成）后重贴角标。
-        .onChange(of: store.watchHistory) { _, _ in
+        .onChangeCompat(of: store.watchHistory) { _ in
             works = store.stampWatched(works)
         }
     }

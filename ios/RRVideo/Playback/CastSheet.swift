@@ -50,6 +50,7 @@ struct CastMenu: View {
         if devices.isEmpty && !scanning { height += 40 }
         if host.isDLNACasting { height += 56 }
         if host.engineKind != .av { height += 44 }
+        if CompatPopoverPresentation.usesSheetFallback { height += 56 }
         return min(360, max(220, height))
     }
 
@@ -116,6 +117,17 @@ struct CastMenu: View {
             }
         }
         .listStyle(.insetGrouped)
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if CompatPopoverPresentation.usesSheetFallback {
+                Button("完成") {
+                    dismiss()
+                }
+                .font(.body.weight(.semibold))
+                .frame(maxWidth: .infinity, minHeight: 44)
+                .background(.ultraThinMaterial)
+                .accessibilityIdentifier("cast-menu-done")
+            }
+        }
         .frame(width: 320, height: estimatedHeight)
         .task { scan() }
     }

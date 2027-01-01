@@ -103,7 +103,7 @@ struct ContinueWatchingRail: View {
                     .padding(.horizontal, AppTheme.horizontalPadding)
                     .padding(.vertical, 2)
                 }
-                .scrollBounceBehavior(.basedOnSize)
+                .compatScrollBounceBehaviorBasedOnSize()
             }
         }
     }
@@ -239,7 +239,7 @@ struct ContinueWatchingListView: View {
             }
         }
         .listStyle(.insetGrouped)
-        .scrollContentBackground(.hidden)
+        .compatScrollContentBackgroundHidden()
         .background(AppTheme.background)
         .navigationTitle("继续观看")
         .navigationBarTitleDisplayMode(.inline)

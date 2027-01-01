@@ -72,7 +72,7 @@ struct RecommendView: View {
             }
         }
         // 「已看过」变化：剔除已看过的、重贴角标。
-        .onChange(of: store.watchHistory) { _, new in
+        .onChangeCompat(of: store.watchHistory) { new in
             model.applyWatched(new, profile: profile)
         }
     }

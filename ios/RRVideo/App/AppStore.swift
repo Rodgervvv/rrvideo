@@ -408,7 +408,7 @@ final class AppStore: ObservableObject {
         return await withTaskGroup(of: LibraryCheck.self) { group in
             defer { group.cancelAll() }
             group.addTask {
-                try? await Task.sleep(for: .seconds(10))
+                try? await Task.sleep(nanoseconds: 10_000_000_000)
                 return .deadline
             }
             let concurrency = min(3, candidates.count)

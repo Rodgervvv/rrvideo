@@ -21,6 +21,13 @@ struct RRVideoApp: App {
         UINavigationBar.appearance().scrollEdgeAppearance = appearance
         UINavigationBar.appearance().compactAppearance = appearance
         UINavigationBar.appearance().tintColor = .white
+
+        if #available(iOS 16.0, *) {
+        } else {
+            UITableView.appearance().backgroundColor = .clear
+            UICollectionView.appearance().backgroundColor = .clear
+            UITextView.appearance().backgroundColor = .clear
+        }
     }
 
     var body: some Scene {

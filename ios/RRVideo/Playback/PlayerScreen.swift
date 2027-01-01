@@ -163,27 +163,27 @@ struct PlayerScreen: View {
             //   PlayerStatusRow 显示（位置固定在顶部中央，横竖屏一致，且支持常驻开关）。
             //   Home 指示条仍跟播放器控件同步显隐。
             .statusBarHidden(true)
-            .persistentSystemOverlays(controlsVisible ? .visible : .hidden)
-            .onChange(of: controlsVisible) { _, _ in
+            .compatPersistentSystemOverlays(controlsVisible)
+            .onChangeCompat(of: controlsVisible) { _ in
                 // 状态栏出现/消失会改变 top inset；等系统栏落地后重读一次。
                 refreshInsets(stage: "controls")
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
                     refreshInsets(stage: "controls settled")
                 }
             }
-            .onChange(of: host.recoveryNotice) { _, notice in
+            .onChangeCompat(of: host.recoveryNotice) { notice in
             guard let notice else { return }
             showHint(notice)
             host.consumeRecoveryNotice()
         }
-        .onChange(of: showCastSheet) { _, open in
+        .onChangeCompat(of: showCastSheet) { open in
             // 菜单关上后恢复正常的自动隐藏节奏。
             if !open { scheduleHide() }
         }
-        .onChange(of: host.isPreparingPlayback) { _, preparing in
+        .onChangeCompat(of: host.isPreparingPlayback) { preparing in
             if !preparing { scheduleHide() }
         }
-        .onChange(of: geo.size) { _, newValue in
+        .onChangeCompat(of: geo.size) { newValue in
                 // 尺寸变化 = 转了屏（或分屏尺寸变了）。安全区此刻可能还没跟上，
                 // 立刻读一次 + 0.35s 后再读一次（转场结束才是最终值）。
                 refreshInsets(stage: "size \(Int(newValue.width))x\(Int(newValue.height))")
@@ -204,7 +204,7 @@ struct PlayerScreen: View {
         // ★播放失败（自动恢复用尽）→ 系统 alert，带 重试/切换线路/返回 三个出口。
         //   挂在外层节点：与 ZStack 链上的「无法直接投屏」alert 分开，
         //   同一个 view 节点挂两个 .alert 会互相顶掉。
-        .onChange(of: host.errorText) { _, value in
+        .onChangeCompat(of: host.errorText) { value in
             showFailureAlert = value != nil
         }
         .alert("播放失败", isPresented: $showFailureAlert) {
@@ -422,7 +422,7 @@ struct PlayerScreen: View {
             .accessibilityLabel("投屏")
             .popover(isPresented: $showCastSheet, arrowEdge: .top) {
                 CastMenu()
-                    .presentationCompactAdaptation(.popover)
+                    .compatPresentationPopoverAdaptation()
             }
 
             Button {
@@ -479,7 +479,7 @@ struct PlayerScreen: View {
                 .modifier(PlayerGlassCircle())
                 .contentShape(Circle())
         }
-        .menuOrder(.fixed)
+        .compatMenuOrderFixed()
         .accessibilityIdentifier("player-speed")
         .accessibilityLabel("播放速度 \(rateLabel(host.rate))")
     }
@@ -721,7 +721,7 @@ struct PlayerScreen: View {
                 .accessibilityLabel("投屏设备")
                 .popover(isPresented: $showCastSheet, arrowEdge: .top) {
                     CastMenu()
-                        .presentationCompactAdaptation(.popover)
+                        .compatPresentationPopoverAdaptation()
                 }
 
                 // 设置：与正常播放同一个按钮、同一个面板（2026-12-01 用户要求复用入口）。
@@ -814,7 +814,7 @@ struct PlayerScreen: View {
             }
             .tint(.white)
             .accessibilityLabel("播放进度")
-            .onChange(of: host.position) { _, value in
+            .onChangeCompat(of: host.position) { value in
                 if !castScrubbing {
                     castScrubValue = value
                 }
@@ -1086,7 +1086,7 @@ private struct PlayerSettingsPanel: View {
                         }
                         .pickerStyle(.menu)
                         .disabled(host.audioTracks.isEmpty)
-                        .onChange(of: audioIndex) { _, index in
+                        .onChangeCompat(of: audioIndex) { index in
                             if index >= 0 { host.selectAudioTrack(index) }
                         }
 
@@ -1098,7 +1098,7 @@ private struct PlayerSettingsPanel: View {
                         }
                         .pickerStyle(.menu)
                         .disabled(host.subtitleTracks.isEmpty)
-                        .onChange(of: subtitleIndex) { _, index in
+                        .onChangeCompat(of: subtitleIndex) { index in
                             host.selectSubtitleTrack(index)
                         }
                     } header: {
@@ -1114,7 +1114,7 @@ private struct PlayerSettingsPanel: View {
                         }
                     }
                     .pickerStyle(.menu)
-                    .onChange(of: sleepMinutes) { _, minutes in
+                    .onChangeCompat(of: sleepMinutes) { minutes in
                         if minutes == 0 {
                             host.cancelSleepTimer()
                         } else {
@@ -1122,8 +1122,11 @@ private struct PlayerSettingsPanel: View {
                         }
                     }
                     if let deadline = host.sleepDeadline {
-                        LabeledContent("剩余时间",
-                                       value: TitleMeta.durationText(deadline.timeIntervalSinceNow))
+                        HStack {
+                            Text("剩余时间")
+                            Spacer()
+                            Text(TitleMeta.durationText(deadline.timeIntervalSinceNow))
+                        }
                             .foregroundStyle(AppTheme.tertiary)
                         Button("取消定时关闭", role: .destructive) {
                             host.cancelSleepTimer()
@@ -1164,7 +1167,7 @@ private struct PlayerSettingsPanel: View {
                 }
             }
             .listStyle(.insetGrouped)
-            .scrollContentBackground(.hidden)
+            .compatScrollContentBackgroundHidden()
             .background(AppTheme.background)
             .tint(AppTheme.accent)
         }
@@ -1174,15 +1177,15 @@ private struct PlayerSettingsPanel: View {
             subtitleIndex = -1
             sleepMinutes = 0
         }
-        .onChange(of: host.sleepDeadline) { _, deadline in
+        .onChangeCompat(of: host.sleepDeadline) { deadline in
             if deadline == nil { sleepMinutes = 0 }
         }
-        .onChange(of: store.settings.keepAwake) { _, enabled in
+        .onChangeCompat(of: store.settings.keepAwake) { enabled in
             // 播放中切换要立刻生效，不能等下一次播放。
             guard host.isPlaying else { return }
             UIApplication.shared.isIdleTimerDisabled = enabled
         }
-        .onChange(of: store.settings) { _, _ in store.saveSettings() }
+        .onChangeCompat(of: store.settings) { _ in store.saveSettings() }
     }
 }
 
