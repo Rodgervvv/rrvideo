@@ -21,6 +21,7 @@
 [![Portfolio project](https://img.shields.io/badge/Portfolio%20project-1F6FEB?style=flat-square)](#项目定位)
 [![Built-in sources](https://img.shields.io/badge/built--in%20sources-0-2EA043?style=flat-square)](#支持的配置)
 [![License](https://img.shields.io/badge/license-MIT-3DA639?style=flat-square)](LICENSE)
+[![Downloads](https://img.shields.io/github/downloads/Rodgervvv/rrvideo/total?style=flat-square&label=downloads)](https://github.com/Rodgervvv/rrvideo/releases)
 
 **不内置片源 · 不上架 App Store · 下载无签名 IPA 自行签名，或从源码构建**
 
